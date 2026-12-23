@@ -1,0 +1,18 @@
+InfeKTIr-FM1 @VERSION@: source code of the MPL-2.0 platform files
+=============================================================
+
+InfeKTIr-FM1 is a fork of InfeKt-FM1 1.26.0 (https://github.com/j0kerpack/InfeKt-FM1). Like it, the firmware is built
+on two MPL-2.0 projects:
+
+  fm1-base     https://github.com/charlesvestal/fm1-base   (Charles Vestal and contributors)
+  felucca-bsp  https://github.com/hugelton/felucca-bsp     (Leo Kuroshita, Hugelton Instruments; fm1-base's bsp/)
+
+The firmware in this repository's installer page (index.html) and releases is built with them exactly as InfeKt-FM1
+1.26.0 published them, without further changes:
+
+  infekt-fm1-1.26.0-fm1-base-src.tar.gz      (in this folder; its own notes say what it changes against upstream)
+
+The JieLi AC79 SDK files a build needs are not in it (bsp/tools/get_sdk.sh fetches them; Apache-2.0).
+
+What is not in the archive: the synthesizer engine and the application (GPL-3.0-only), whose source code is in this
+repository's firmware/ folder.

@@ -34,9 +34,15 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 - No factory patches and no factory wavetables: the device starts empty.
 - No Shimmer effect (its memory is the reverb's and the delay's now).
 - The TI effects run on part A only.
-- Not played yet: the grain and formant oscillator models (they play their table plainly), the TI's further delay
-  and reverb details, Bluetooth.
+- Not played yet: the grain and formant oscillator models (they play their table plainly) and the TI's further
+  delay and reverb details.
 - Heavy patches (unison + HyperSaw + analog filter) can use most of the processor.
+
+## Before you install: back up
+
+InfeKTIr-FM1 stores patches and wavetable frames in its own layout. Installing it over InfeKt-FM1 or another firmware
+can lose the patches, user waves and projects that firmware saved, and going back does not bring them back. Save
+them to files first.
 
 ## Sounds and wavetables are not included
 
@@ -58,10 +64,11 @@ in `downloads/` as built), then:
 
     cd firmware/cleaner/fm1 && sh build_infektir.sh        # the FM-1 firmware (USB, two parts)
     cd firmware/cleaner/tools/web && python3 make_page.py OUT.html --fwsc ../../fm1/build/infektir-fm1-usb.fwsc \
-        --lang en --brand infektir                           # the installer page
+        --lang en --brand infektir                         # the installer page
 
+The package's identity is `FM-1_2005` followed by the version (1.0.10: `FM-1_2005010010`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
-the float reverb).
+the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 
 ## Licence and credits
 

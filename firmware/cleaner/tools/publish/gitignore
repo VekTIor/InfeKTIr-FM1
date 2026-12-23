@@ -1,0 +1,14 @@
+# build outputs
+build/
+__pycache__/
+*.pyc
+# private data: never publish (Virus TI wavetables, sound sets, reference recordings)
+private/
+*wavetables*.json
+*.mid
+*.syx
+ti-ref/
+# toolchain, SDK and work archives
+*.zip
+*.tar.xz
+fw-AC79_AIoT_SDK*/

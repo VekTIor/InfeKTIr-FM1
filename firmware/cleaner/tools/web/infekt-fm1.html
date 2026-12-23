@@ -1235,7 +1235,16 @@ function ufwEntries(image) {
 const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
 const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
 const MAXDATA = 512;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// (InfeKTIr 1.0.11) a wait a browser does not stretch. In a tab that is hidden or covered, browsers hold timers back
+// to one a second or slower, and the firmware update waits 10 ms before every block it answers: the update all but
+// stood still while the page was in the background. There a short wait (up to 100 ms) is passed by messages to
+// itself until its time is up (messages are not held back); a long one may come a second late, which no caller minds
+const sleep = (ms) => new Promise((r) => {
+  if (ms > 100 || typeof document === "undefined" || !document.hidden || typeof MessageChannel === "undefined") { setTimeout(r, ms); return; }
+  const end = performance.now() + ms, ch = new MessageChannel();
+  ch.port1.onmessage = () => { if (performance.now() >= end) { ch.port1.close(); r(); } else ch.port2.postMessage(0); };
+  ch.port2.postMessage(0);
+});
 const IS_OTA = (id) => /^ota-/i.test(id.model);
 
 // The maker's FM1 Open firmware (V10, 2026-10): its updater takes only a package it has been told about
@@ -2984,7 +2993,16 @@ const TEXT = {
 // ---- small helpers ----
 const $ = (id) => document.getElementById(id);
 const $i = (id) => $("i-" + id), $w = (id) => $("w-" + id), $b = (id) => $("b-" + id);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// (InfeKTIr 1.0.11) a wait a browser does not stretch. In a tab that is hidden or covered, browsers hold timers back
+// to one a second or slower, and the firmware update waits 10 ms before every block it answers: the update all but
+// stood still while the page was in the background. There a short wait (up to 100 ms) is passed by messages to
+// itself until its time is up (messages are not held back); a long one may come a second late, which no caller minds
+const sleep = (ms) => new Promise((r) => {
+  if (ms > 100 || typeof document === "undefined" || !document.hidden || typeof MessageChannel === "undefined") { setTimeout(r, ms); return; }
+  const end = performance.now() + ms, ch = new MessageChannel();
+  ch.port1.onmessage = () => { if (performance.now() >= end) { ch.port1.close(); r(); } else ch.port2.postMessage(0); };
+  ch.port2.postMessage(0);
+});
 const store = {                          // per-viewer conveniences (may be unavailable: then the defaults)
   get(k, area = "local") { try { return window[area + "Storage"].getItem(k); } catch (_) { return null; } },
   set(k, v, area = "local") { try { window[area + "Storage"].setItem(k, v); } catch (_) { /* until the page is closed */ } },

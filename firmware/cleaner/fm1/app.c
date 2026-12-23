@@ -4966,7 +4966,15 @@ static volatile uint8_t prof_shown;      /* HOME held: the times are smoothed (e
 #endif
 
 /* the governor (app_render): the share of the block it keeps the voices under, % */
+#ifdef INFEKTIR                          /* (1.0.12) the bigger model's things cost time the model below does not see (its
+                                          * effects, the table oscillator's waves), and its singles are heavy: on the
+                                          * device CX Nexus clipped and crackled at 90 %, CX SH-200 crackled. The
+                                          * voices held lower, the budget (BUD_ON, BUD_PCT) acting sooner: the
+                                          * reference itself plays about 12 voices on such a single */
+#define GOV_PCT 84.f
+#else
 #define GOV_PCT 95.f                     /* (A013, one key, three voices: about 94 % on the device, played clean) */
+#endif
 #define GOV_XR_BLOCKS 69u                /* the governor: one step for the xruns of ~200 ms at most (128-frame blocks) */
 #define GOV_SLOT_MIN 4u                  /* the voices sounding for a voice's cost to be taken */
 #define GOV_CALM_PCT 60u                 /* calm: the load under this, */
@@ -4974,6 +4982,13 @@ static volatile uint8_t prof_shown;      /* HOME held: the times are smoothed (e
                                           * and the host's own clock; GOV_CALM_PKF in every LATENCY since 1.19.42), */
 #define GOV_CALM_BLOCKS 690u             /* and no dropout, for ~2 s */
 #define GOV_FLOOR 4                      /* the limit after dropouts at the least (or the cap) */
+#if defined(INFEKTIR) && !defined(GOV_FLOOR2)
+#define GOV_FLOOR2 0                     /* (1.0.13) the floor is GOV_FLOOR voices, not two notes' worth: CX SH-200 (unison 4,
+                                          * HyperSaw, an analog mode, tape delay and reverb) crackled hard on the device
+                                          * in 1.0.12: two of its notes are eight such voices, more than the block
+                                          * holds, and the floor kept the governor from going under them. Under it the
+                                          * unison caps give a new note fewer voices */
+#endif
 #ifndef GOV_FLOOR2
 #define GOV_FLOOR2 1                     /* (after 1.18C34) 1: the floor two notes' worth at the least, a note's voices as
                                           * the patch and the unison caps give them now (sy_note_voices: a test patch with
@@ -5011,9 +5026,15 @@ static volatile uint8_t prof_shown;      /* HOME held: the times are smoothed (e
                                           * 1.18C48 */
 #endif
 #if GOV_BUD
+#ifdef INFEKTIR
+#define BUD_ON 76u
+#define BUD_ONN 32u
+#define BUD_PCT 62.f
+#else
 #define BUD_ON 88u                       /* (% of a block, the average) the budget acts from this, */
 #define BUD_ONN 32u                      /* for this many blocks in a row (~90 ms: a chord's onset alone never) */
 #define BUD_PCT 72.f                     /* the governor's share of the block while it acts */
+#endif
 #define BUD_FADE 15                      /* an early fade's blocks (~41 ms) */
 #define BUD_GAP 8u                       /* blocks between two early fades */
 static uint8_t bud_on;                   /* the budget acts */

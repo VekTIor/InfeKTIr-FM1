@@ -3,7 +3,7 @@
 # InfeKTIr-FM1
 
 *A Virus TI inspired fork of [InfeKt-FM1](https://github.com/j0kerpack/InfeKt-FM1), the virtual analog synthesizer
-firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.11, an early build tested on one device: errors are possible.
+firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.13, an early build tested on one device: errors are possible.
 
 InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from there: it converts the complete TI's
 512-byte singles and plays as much of what they use as the FM-1's processor and memory allow.
@@ -67,7 +67,7 @@ in `downloads/` as built), then:
     cd firmware/cleaner/tools/web && python3 make_page.py OUT.html --fwsc ../../fm1/build/infektir-fm1-usb.fwsc \
         --lang en --brand infektir                         # the installer page
 
-The package's identity is `FM-1_2005` followed by the version (1.0.11: `FM-1_2005010011`).
+The package's identity is `FM-1_2005` followed by the version (1.0.13: `FM-1_2005010013`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 

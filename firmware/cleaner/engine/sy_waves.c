@@ -188,69 +188,149 @@ void sy_waves_build(sy_wtab_t *w, int id)
 }
 
 #ifdef SY_TI_WTL
-/* The bigger model's other table models on the FM-1's small table oscillator (InfeKTIr 1.0.11): a built wave w made
- * into the wave model xk >> 12 gives from it, once, in place, so that the oscillator plays it as any wave. The models
- * as the S3 variant's oscillator runs them a sample at a time (sy_voice.c wt_run; MEASURED there, docs/s3-port.md):
+/* The bigger model's other table models on the FM-1's small table oscillator (InfeKTIr 1.0.11; in slices from 1.0.12):
+ * wave id made into the wave model xk >> 12 gives from it, in table w, so that the oscillator plays it as any wave. The
+ * models as the S3 variant's oscillator runs them a sample at a time (sy_voice.c wt_run; MEASURED there,
+ * docs/s3-port.md):
  *   3 Wave PWM          0.707 x (wave(t) - wave(t + d)), d = half a period x (1 - pulse width / 127)
  *   4, 6 simple         a raised cosine over the period x the wave run r times as fast about its middle
  *   5, 7 complex        two such grains of two periods, a period apart, each wave running from its grain's start
  * r = 2^(v / 12), v = (xk & 511) - 128 semitones: the Formant Shift for the grains; for the formants the caller has
  * taken the note out of it (the wave stands at C4 + the shift: synth.c WTL_XK), so their wave is one note's. The
  * wave is read from the level that keeps r x its harmonics within the table's 64; the result's own harmonics (to 64,
- * its mean dropped) are then laid into every level. Sums by rotation, no sine a point. */
-void sy_waves_model(sy_wtab_t *w, int xk)
+ * its mean dropped) are then laid into every level.
+ * A job in slices (1.0.12: 1.0.11 made a wave in one go, the plain wave's 33 000 sines and this on top, in the audio's
+ * block: a formant patch, which wants a wave for every new note, stuttered when played fast on the device). One job at
+ * a time; a call of sy_waves_job_step does WJ_H harmonics' worth of sums (by rotation, no sine a point) and returns;
+ * the table keeps its old wave until a level is whole, then takes it at once, level by level; its id and model are
+ * set at the end. About nine calls a wave. */
+#ifndef WJ_H
+#define WJ_H 32
+#endif
+SY_WORK_ATTR static struct {
+    float base[SY_WAVE_N + 1], y[SY_WAVE_N + 1], A[65], B[65];
+    float trim;
+    sy_wtab_t *w;
+    const void *owner;
+    int16_t id, xk;
+    uint8_t ph, n, lvl, user, L;
+} wj;
+int sy_waves_job_owner(const void *owner) { return wj.ph != 0 && wj.owner == owner; }
+int sy_waves_job_busy(void) { return wj.ph != 0; }
+void sy_waves_job_cancel(const void *owner) { if (wj.owner == owner) wj.ph = 0; }
+static void wj_sum(float *o, int n0, int n1, int pts)   /* o += the harmonics n0 .. n1 of A sin + B cos, at pts points */
 {
-    const int model = xk >> 12, v = (xk & 511) - 128;
-    float A[65], B[65], rho = 1.f, d = 0.f;
-    float *y;
-    const float *b;
-    int L = 0, i, n, lvl;
-    w->xk = (uint16_t)xk;
-    if (model < 3 || model > 7) { w->xk = 0; return; }
-    if (model == 3) d = 0.5f * (1.f - (float)((xk & 511) > 127 ? 127 : (xk & 511)) * (1.f / 127.f));
-    else {
-        rho = sy_exp2((float)v * (1.f / 12.f));
-        while (L < SY_WAVE_LEVELS - 1 && (float)(64 >> L) * rho > 64.f) L++;
-    }
-    b = w->tab[L];
-    y = w->tab[L == SY_WAVE_LEVELS - 1 ? 0 : SY_WAVE_LEVELS - 1];   /* (a level that is not read here: written anew below) */
-#define WM_AT(u, o) { float x_ = (u); int k_; x_ = (x_ - (float)(int)x_); if (x_ < 0.f) x_ += 1.f; x_ *= (float)SY_WAVE_N; k_ = (int)x_; \
-                      if (k_ >= SY_WAVE_N) k_ = SY_WAVE_N - 1; (o) = b[k_] + (x_ - (float)k_) * (b[k_ + 1] - b[k_]); }
-    for (i = 0; i < SY_WAVE_N; i++) {
-        const float t = (float)i * (1.f / SY_WAVE_N);
-        float p, q;
-        if (model == 3) { WM_AT(t, p); WM_AT(t + d, q); y[i] = 0.70710678f * (p - q); }
-        else if (model == 4 || model == 6) { WM_AT(0.5f + (t - 0.5f) * rho + 64.f, p); y[i] = (0.5f - 0.5f * FSIN2PI(t + 0.25f)) * p; }
-        else {
-            WM_AT(t * rho, p); WM_AT((t + 1.f) * rho, q);
-            y[i] = (0.5f - 0.5f * FSIN2PI(0.5f * t + 0.25f)) * p + (0.5f - 0.5f * FSIN2PI(0.5f * (t + 1.f) + 0.25f)) * q;
-        }
-    }
-#undef WM_AT
-    for (n = 1; n <= 64; n++) {         /* its harmonics: A sin + B cos */
-        const float ds = FSIN2PI((float)n * (1.f / SY_WAVE_N)), dc = FSIN2PI((float)n * (1.f / SY_WAVE_N) + 0.25f);
-        float s = 0.f, c = 1.f, sa = 0.f, sb = 0.f;
-        for (i = 0; i < SY_WAVE_N; i++) {
+    int n, i;
+    for (n = n0; n <= n1; n++) {
+        const float ds = FSIN2PI((float)n * (1.f / SY_WAVE_N)), dc = FSIN2PI((float)n * (1.f / SY_WAVE_N) + 0.25f), a = wj.A[n], b = wj.B[n];
+        float s = 0.f, c = 1.f;
+        if (a == 0.f && b == 0.f) continue;
+        for (i = 0; i < pts; i++) {
             const float s1 = s * dc + c * ds;
-            sa += y[i] * s; sb += y[i] * c;
+            o[i] += a * s + b * c;
             c = c * dc - s * ds; s = s1;
         }
-        A[n] = sa * (2.f / SY_WAVE_N); B[n] = sb * (2.f / SY_WAVE_N);
     }
-    for (lvl = 0; lvl < SY_WAVE_LEVELS; lvl++) {
-        const int top = 64 >> lvl;
-        float *o = w->tab[lvl];
-        for (i = 0; i <= SY_WAVE_N; i++) o[i] = 0.f;
-        for (n = 1; n <= top; n++) {
-            const float ds = FSIN2PI((float)n * (1.f / SY_WAVE_N)), dc = FSIN2PI((float)n * (1.f / SY_WAVE_N) + 0.25f), a = A[n], bb = B[n];
-            float s = 0.f, c = 1.f;
-            for (i = 0; i <= SY_WAVE_N; i++) {
-                const float s1 = s * dc + c * ds;
-                o[i] += a * s + bb * c;
-                c = c * dc - s * ds; s = s1;
+}
+void sy_waves_job(sy_wtab_t *w, const void *owner, int id, int xk)
+{
+    float amp[65], phs[65], tot = 0.f, rho;
+    const uint8_t *u = sy_user_wave ? sy_user_wave(id) : 0;
+    const int model = xk >> 12;
+    int n, i;
+    wj.ph = 0;
+    if (model < 3 || model > 7) { sy_waves_build(w, id); return; }
+    if (u) {                            /* (the record's harmonics: as sy_waves_build reads them) */
+        const uint8_t *h = u + SY_UW_HARM;
+        if (u[11] == 0xC8) for (n = 1; n <= 64; n++, h += 2) { amp[n] = h[0] ? 2.f * FDB2LIN(-0.3f * (float)(255 - h[0])) : 0.f; phs[n] = (float)h[1] * (1.f / 256.f); tot += amp[n]; }
+        else for (n = 1; n <= 64; n++, h += 4) {
+            amp[n] = half2f((uint32_t)h[0] | (uint32_t)h[1] << 8);
+            if (!(amp[n] > 0.f) || amp[n] > 60000.f) amp[n] = 0.f;
+            phs[n] = (float)((uint32_t)h[2] | (uint32_t)h[3] << 8) * (1.f / 65536.f);
+            tot += amp[n];
+        }
+        if (!(tot > 0.f)) { amp[1] = 1.f; phs[1] = 0.f; }
+        wj.trim = FDB2LIN((float)(int8_t)u[SY_UW_TRIM] * 0.1f);
+    } else if (id > 63) { for (n = 1; n <= 64; n++) amp[n] = phs[n] = 0.f; amp[1] = 1.f; }
+    else sy_waves_harm(id, amp, phs);
+    for (n = 1; n <= 64; n++) { wj.A[n] = amp[n] * FSIN2PI(phs[n] + 0.25f); wj.B[n] = amp[n] * FSIN2PI(phs[n]); }
+    rho = model == 3 ? 1.f : sy_exp2((float)((xk & 511) - 128) * (1.f / 12.f));
+    wj.L = 0;
+    while (wj.L < SY_WAVE_LEVELS - 1 && (float)(64 >> wj.L) * rho > 64.f) wj.L++;
+    for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] = wj.y[i] = 0.f;
+    wj.w = w; wj.owner = owner; wj.id = (int16_t)id; wj.xk = (int16_t)xk; wj.user = u != 0; wj.n = 1; wj.lvl = 0; wj.ph = 1;
+}
+int sy_waves_job_step(void)             /* 1: more to do; 0: none running, or this call ended it */
+{
+    const int model = wj.xk >> 12, v = (wj.xk & 511) - 128;
+    int i, n1, budget = WJ_H;
+    if (!wj.ph) return 0;
+    if (wj.ph == 1) {                   /* the wave itself: whole into y (its peak: the level), its level L into base */
+        const int top = 64 >> wj.L;
+        n1 = wj.n + WJ_H - 1 > 64 ? 64 : wj.n + WJ_H - 1;
+        wj_sum(wj.y, wj.n, n1, SY_WAVE_N + 1);
+        if (wj.n <= top) wj_sum(wj.base, wj.n, n1 > top ? top : n1, SY_WAVE_N + 1);
+        wj.n = (uint8_t)(n1 + 1);
+        if (wj.n > 64) {
+            float pk = 0.f, sc = 1.f;
+            if (wj.user) { for (i = 0; i <= SY_WAVE_N; i++) if (sy_absf(wj.y[i]) > pk) pk = sy_absf(wj.y[i]); sc = wj.trim / (pk > 1e-9f ? pk : 1.f); }
+            for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] *= sc;
+            wj.ph = 2;
+        }
+        return 1;
+    }
+    if (wj.ph == 2) {                   /* the model's wave from it, a period at SY_WAVE_N points */
+        const float *b = wj.base, rho = model == 3 ? 1.f : sy_exp2((float)v * (1.f / 12.f));
+        const float d = 0.5f * (1.f - (float)((wj.xk & 511) > 127 ? 127 : (wj.xk & 511)) * (1.f / 127.f));
+#define WM_AT(u, o) { float x_ = (u); int k_; x_ = (x_ - (float)(int)x_); if (x_ < 0.f) x_ += 1.f; x_ *= (float)SY_WAVE_N; k_ = (int)x_; \
+                      if (k_ >= SY_WAVE_N) k_ = SY_WAVE_N - 1; (o) = b[k_] + (x_ - (float)k_) * (b[k_ + 1] - b[k_]); }
+        for (i = 0; i < SY_WAVE_N; i++) {
+            const float t = (float)i * (1.f / SY_WAVE_N);
+            float p, q;
+            if (model == 3) { WM_AT(t, p); WM_AT(t + d, q); wj.y[i] = 0.70710678f * (p - q); }
+            else if (model == 4 || model == 6) { WM_AT(0.5f + (t - 0.5f) * rho, p); wj.y[i] = (0.5f - 0.5f * FSIN2PI(t + 0.25f)) * p; }
+            else {
+                WM_AT(t * rho, p); WM_AT((t + 1.f) * rho, q);
+                wj.y[i] = (0.5f - 0.5f * FSIN2PI(0.5f * t + 0.25f)) * p + (0.5f - 0.5f * FSIN2PI(0.5f * (t + 1.f) + 0.25f)) * q;
             }
         }
+#undef WM_AT
+        wj.n = 1; wj.ph = 3;
+        return 1;
     }
+    if (wj.ph == 3) {                   /* its harmonics: A sin + B cos */
+        int n;
+        n1 = wj.n + WJ_H - 1 > 64 ? 64 : wj.n + WJ_H - 1;
+        for (n = wj.n; n <= n1; n++) {
+            const float ds = FSIN2PI((float)n * (1.f / SY_WAVE_N)), dc = FSIN2PI((float)n * (1.f / SY_WAVE_N) + 0.25f);
+            float s = 0.f, c = 1.f, sa = 0.f, sb = 0.f;
+            for (i = 0; i < SY_WAVE_N; i++) {
+                const float s1 = s * dc + c * ds;
+                sa += wj.y[i] * s; sb += wj.y[i] * c;
+                c = c * dc - s * ds; s = s1;
+            }
+            wj.A[n] = sa * (2.f / SY_WAVE_N); wj.B[n] = sb * (2.f / SY_WAVE_N);
+        }
+        wj.n = (uint8_t)(n1 + 1);
+        if (wj.n > 64) { wj.n = 1; wj.lvl = 0; wj.ph = 4; for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] = 0.f; }
+        return 1;
+    }
+    while (budget > 0 && wj.lvl < SY_WAVE_LEVELS) {   /* the levels: summed aside, a whole level into the table at once */
+        const int top = 64 >> wj.lvl;
+        n1 = wj.n + budget - 1 > top ? top : wj.n + budget - 1;
+        wj_sum(wj.base, wj.n, n1, SY_WAVE_N + 1);
+        budget -= n1 - wj.n + 1;
+        wj.n = (uint8_t)(n1 + 1);
+        if (wj.n > top) {
+            float *o = wj.w->tab[wj.lvl];
+            for (i = 0; i <= SY_WAVE_N; i++) { o[i] = wj.base[i]; wj.base[i] = 0.f; }
+            wj.lvl++; wj.n = 1;
+        }
+    }
+    if (wj.lvl < SY_WAVE_LEVELS) return 1;
+    wj.w->id = wj.id; wj.w->xk = (uint16_t)wj.xk; wj.w->stale = 0;
+    wj.ph = 0;
+    return 0;
 }
 #endif
 

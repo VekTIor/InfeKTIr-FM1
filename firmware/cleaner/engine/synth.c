@@ -446,17 +446,28 @@ SY_CTLI static int WTL_XK(const sy_synth *s, int wo)
     if (wo < 0 || model < 3) return 0;
     if (model == 3) return 3 << 12 | pwb;
     v = pwb - 64;
-    if (model >= 6) v -= ((int)s->wtl_key - 60) + ((int)s->patch[wo ? O2_SEMI : O1_SEMI] - 64);
+    if (model >= 6) v -= (((int)s->wtl_key - 60) & ~1) + ((int)s->patch[wo ? O2_SEMI : O1_SEMI] - 64);   /* (1.0.12: a wave
+                                         * every two keys, fewer to make) */
     return model << 12 | ((v < -128 ? -128 : v > 127 ? 127 : v) + 128);
 }
 SY_COLD __attribute__((noinline)) int sy_wtl_service(sy_synth *s)
 {
     int k;
+    if (sy_waves_job_busy()) {          /* (a model's wave on its way: its next slice, or another part's job: nothing here) */
+        if (!sy_waves_job_owner(s)) return 0;   /* (the other part's: its own call goes on with it) */
+        (void)sy_waves_job_step();
+        return 1;
+    }
     for (k = 0; k < 2; k++) {
         const int wo = WTL_OSC(s), id = wo < 0 ? 0 : s->wtl_req[k], t = k ? 2 : wo, xk = WTL_XK(s, wo);
         if (id >= 2 && id < WTL_TOP && (s->wt[t].id != id || s->wt[t].xk != xk)) {
+            if (xk) {                   /* (a model's wave: a job in slices, sy_waves.c; the table plays its old wave on) */
+                sy_waves_job(&s->wt[t], s, id, xk);
+                (void)sy_waves_job_step();
+                s->wtl_req[k] = 0;
+                return 1;
+            }
             sy_waves_build(&s->wt[t], id);
-            if (xk) sy_waves_model(&s->wt[t], xk);
             s->wt[t].id = (int16_t)id;
             s->wt[t].stale = 0;
             s->wtl_req[k] = 0;
@@ -479,13 +490,14 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
                                          * osc 3's, unless the two hold frames of the row already: the index's asks
                                          * keep them) */
         const int wo = WTL_OSC(s), b0 = WTL_BASE(s, wo), n = WTL_N(s, wo, b0);
+        sy_waves_job_cancel(s);        /* (a wave on its way for the patch before) */
         if (!(s->wt[wo].id >= b0 && s->wt[wo].id < b0 + n && s->wt[2].id >= b0 && s->wt[2].id < b0 + n && s->wt[wo].id != s->wt[2].id)) {
             s->wtl_req[0] = s->wtl_req[1] = 0;
             id[wo] = b0; id[2] = b0 + 1;
             for (i = wo; i < 3; i += 2 - wo)
                 if (s->wt[i].id != id[i]) {
                     sy_waves_build(&s->wt[i], id[i]); s->wt[i].id = (int16_t)id[i]; s->wt[i].stale = 0;
-                    if (WTL_XK(s, wo)) sy_waves_model(&s->wt[i], WTL_XK(s, wo));
+                    if (WTL_XK(s, wo)) { sy_waves_job(&s->wt[i], s, id[i], WTL_XK(s, wo)); while (sy_waves_job_step()) {} }   /* (a patch's load: at once) */
                 }
         }
         id[wo] = id[2] = 0;             /* (theirs are built: the loop below has the other oscillator's alone) */

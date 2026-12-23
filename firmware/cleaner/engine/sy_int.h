@@ -279,7 +279,11 @@ void sy_voice_render_w(sy_synth *s, sy_voice_t *v, const sy_vblk_t *b, float *ou
 void sy_sat_build(sy_synth *s, int type, float drive);
 void sy_waves_build(sy_wtab_t *w, int id);
 #ifdef SY_TI_WTL
-void sy_waves_model(sy_wtab_t *w, int xk);
+void sy_waves_job(sy_wtab_t *w, const void *owner, int id, int xk);
+int sy_waves_job_step(void);
+int sy_waves_job_owner(const void *owner);
+int sy_waves_job_busy(void);
+void sy_waves_job_cancel(const void *owner);
 #endif
 void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const float *mr);
 void sy_fx_reset(sy_synth *s);

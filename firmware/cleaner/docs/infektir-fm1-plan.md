@@ -180,3 +180,76 @@ of the instrument) stays public and is not ignored; README and fmhub.json say wh
 Host: `peakmark` (peak, DC, level), `capon FILE` / `capoff` (the output into a raw file). FM-1 flags: 37 scripts
 pass, the same 14 fail as in 1.0.9. S3: 51 pass. Not tried on the device.
 - The clone (Documents/GitHub/InfeKTIr-FM1) is connected to the session from 2026-12-23: the publishable files are written into it directly (never .git, never wavetables/); the user commits and pushes in GitHub Desktop.
+
+## Where things stand (2026-12-23, evening): for whoever takes over
+
+- 1.0.11 is built (identity FM-1_2005010011) and NOT yet tried on the user's FM-1. Installer: `infektir-build/
+  infektir-fm1.html`; release file `infektir-build/infektir-fm1-1.0.11.fwsc`. The clone (Documents/GitHub/
+  InfeKTIr-FM1, connected) holds 1.0.11's files, uncommitted: the user commits and pushes after the device test, then
+  makes release v1.0.11. Live site and release are still 1.0.10. The hub (thefirmwarehub.com) listing is pending:
+  fmhub.json with the verify code is in the repository; the hub asks for tests on a device before mailing
+  zven@thefirmwarehub.com (install from V15 and from another firmware, leave again, an interrupted update).
+- To test on the device: A008 (the chord that distorted), a Wavetable patch's index sweep (A050), a Formant / Grain
+  patch (A006) and its processor load, a firmware update with the page in the background (the page's wait fix).
+- Not verified: the Grain / Formant / Wave PWM models against the S3 variant or the reference; the processor load
+  of their table builds; an update from FM-1_4900 to the new identity on a device.
+- Open, by the user's order of interest: an intro animation at boot (later; options: fade and glow, a reveal, an
+  animated icon; the display's full redraw is slow, flash has about 200 KB free, no RAM needed); the TI settings
+  editable on the device (menu pages); wavetables following patches in the organizer; the reference's voice limit
+  on heavy singles; Formant Spread and Local Detune; bank E's comparison on the FM-1 flags.
+- Machines: this PC builds the firmware (scratch: ~/work/firmware/{cleaner,fm1-base}, toolchain ~/.jieli; /tmp/hostfm.sh
+  HOSTDIR builds the simulator with the FM-1's flags; a new session may have to set the scratch up again from the
+  connected folder: firmware/cleaner there is complete). The Mac mini has REAPER + the reference and ti-ref/ (reports,
+  tests, the patch reports/levels_fix_2026-12-23.patch already applied here). One machine at a time.
+- Rules that stay: nothing from the instrument's firmware goes into the source (audio and patch dumps only); the user
+  commits, pushes and publishes, not the assistant; `infektir-build/private/` (sound sets, the table pack as
+  example.json) is the user's; the user chose to publish wavetables/example.json in the repository and to keep it.
+
+### 1.0.11 on the device (the user, 2026-12-23 19:58)
+
+- A008 CX Nexus: still clips with several notes or one note played very fast; 90 % of the processor.
+- A050 CX DX7 (wavetable): "a bit loud but ok". A004: ok.
+- A006 CX 8205 (Formant): "sounds reasonable", but stutters with fast play.
+- A017 CX SH-200: too many notes or fast play crackles.
+
+Read as (not yet acted on):
+1. Voices. A008 and A017 run the processor out (90 %; crackle) and stack more voices than the reference plays
+   (about 12 on A008's oscillators and filters, nx9; here 14, and a fast repeated note keeps the old note's release
+   under the new one). One thing would answer both: a voice budget by the single's weight (unison x HyperSaw x analog
+   mode x ring / osc 3), taken from the newest notes, releases first. app.c has a governor (GOV_BUD, the unison caps
+   SY_UNI_CAP: look there first: its costs do not know the bigger model's things).
+2. The formant models' table. A new note builds two tables anew (sy_waves_build's 33 000 sines + sy_waves_model, in
+   app_render, one a block): more than a block's time, so the audio stutters. To do: the base wave by rotation too
+   (no sine a point) and its one level only; the build in slices over several blocks (in place, level by level: a
+   short morph, not a stall), or a spare table if the pool finds 7.2 KB; a note's key quantised (a table per two or
+   three semitones) and no new build while one runs.
+3. Levels: A050 a little loud (the table oscillator's level against the reference on the FM-1's small oscillator was
+   never compared).
+
+## 1.0.12 (2026-12-23)
+
+After 1.0.11 on the device (above): two changes, neither tried on the device yet.
+- The governor and the budget hold the voices lower (app.c, under INFEKTIR): GOV_PCT 95 -> 84, BUD_ON 88 -> 76,
+  BUD_PCT 72 -> 62. The mechanism is the original's (the voices that fit from a voice's measured cost; over BUD_ON
+  the quietest release tails fade first, then extra unison voices); the numbers are a first setting, to be tuned by
+  what the device shows on A008 and A017.
+- A model's wave is made by a job in slices (sy_waves.c sy_waves_job, sy_waves_job_step: 32 harmonics' sums a call,
+  by rotation; the plain wave's sines are not computed for it any more; a level goes into the table whole), about
+  nine blocks (26 ms) a wave, the old wave playing meanwhile; one job at a time over both parts; a patch's load runs
+  it to the end at once. The formants' wave is made per two keys. The job's work space is 3.1 KB of the pool
+  (299,240 of 311,296). Simulator: the models' levels as in 1.0.11, the sweep as smooth; 37 scripts pass as before.
+
+### 1.0.12 on the device (the user, 20:07) and 1.0.13
+
+A006, A050, A004 ok (the formant stutter gone). A008: a slight clip, high processor use. A017: "cracking hard".
+- A017 in the simulator (no processor limit there): four notes 13.7 dB under the ceiling, no sample near it: not the
+  level. It is the processor: unison 4 x HyperSaw x analog 1-pole, with tape delay and reverb (both on since 1.0.9;
+  the tape delay and the filter bank run from the flash). The governor's floor was two notes' worth (8 such voices),
+  more than fits; 1.0.12's lower targets only pressed it onto that floor.
+- 1.0.13: GOV_FLOOR2 0 under INFEKTIR (the floor GOV_FLOOR = 4 voices; the unison caps give later notes fewer
+  voices). Not tried on the device.
+- Not done, to look at next with numbers from the device (HOME held shows the block's parts): the RAM code has about
+  4.6 KB left (0x1c00000 .. 0x1c15dce of 92 KB); ti_tape is about 4 KB, ti_fbank about 5 KB in the flash: one of
+  them could move if the times say the effects are the cost; the 1-pole tap's limiter (1.0.11) is a table read a
+  sample a voice more.
+- 1.0.13 on the device (the user, 20:12): A017 and A008 "both acceptable". 1.0.13 is the version to publish (the clone holds it, uncommitted; release file infektir-build/infektir-fm1-1.0.13.fwsc).

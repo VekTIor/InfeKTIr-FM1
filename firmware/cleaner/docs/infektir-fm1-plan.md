@@ -130,3 +130,9 @@ and `ram_kb = 68`. Image 448 KB; RAM 67.1 of 68 KB; pool 302.4 KB of 304 (its 8 
   The publishable tree is `InfeKTIr-FM1-github/` beside the project (README.md, index.html = the installer page,
   firmware/, downloads/ with the fm1-base source as built, .gitignore); left out: `infektir-build/private`, the work
   zips, the toolchain and SDK archives, the original's site pages and installers, the superseded infekti files.
+- 1.0.10 (2026-12-23): the package's own identity, FM-1_2005 + XXYYZZ (1.0.10: FM-1_2005010010), a release build
+  (`build_infektir.sh`: `--set id_prefix=FM-1_2005 --release` with app.h's version). Chosen from the firmware hub's
+  table (thefirmwarehub.com/kb/#ids: nothing there begins with 2005). The page: ID_PREFIX FM-1_2005, the former ids
+  FM-1_49 and FM-1_13 still its own for updating (named InfeKt-FM1 x.y, or "before 1.0.10" for our development
+  builds). Also: the list emptied after a whole bank upload; bank choices A to D only. To do: tell the hub
+  (zven@thefirmwarehub.com) once released. Not tried: an update on the device from FM-1_4900 to the new identity.

@@ -2,13 +2,13 @@
 
 # InfeKTIr-FM1
 
-*A Virus TI inspired fork of [InfeKt-FM1](https://github.com/j0kerpack/InfeKt-FM1), the virtual analog synthesizer
-firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.9, an early build tested on one device: errors are possible.
+*A Virus TI oriented fork of [InfeKt-FM1](https://github.com/j0kerpack/InfeKt-FM1), the virtual analog synthesizer
+firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.10, an early build tested on one device: errors are possible.
 
-InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from there: it converts extends these patches to the full 
+InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from there: it converts the TI's
 512-byte singles and plays as much of what they use as the FM-1's processor and memory allow.
 
-**Installer: open `index.html` (this repository's page) in Chrome or Edge with the FM-1 on USB.**
+**Installer: https://vektior.github.io/InfeKTIr-FM1/** (open it in Chrome or Edge with the FM-1 on USB)
 
 <img src="docs/img/screen-home.png" alt="The home screen" width="240">
 
@@ -17,7 +17,7 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 - **TI single import** in the installer page: `.syx` / `.mid` files of TI singles are converted, their TI settings
   are sent with them and stored with each patch.
 - **HyperSaw** oscillators.
-- **Wavetable oscillators** (a lite version: one table oscillator per patch, up to 16 frames per table; tables are
+- **Wavetable oscillator** (a lite version: one table oscillator per patch, up to 16 frames per table; tables are
   loaded from your own file, see below).
 - **Analog filter modes** (1-pole and 3-pole), the **filter bank** (ring modulator, frequency shifter, vowel filter,
   comb filter, further filter types).
@@ -29,7 +29,7 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 
 ## What is different from InfeKt-FM1, and what is missing
 
-- This is a USB build only due to hardware constraints: no Bluetooth MIDI.
+- USB build only: no Bluetooth MIDI.
 - Four patch banks (A to D) instead of six; the rest of the flash holds wavetable frames.
 - No factory patches and no factory wavetables: the device starts empty.
 - No Shimmer effect (its memory is the reverb's and the delay's now).
@@ -38,10 +38,10 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
   and reverb details, Bluetooth.
 - Heavy patches (unison + HyperSaw + analog filter) can use most of the processor.
 
-## Sounds are not included
+## Sounds and wavetables are not included
 
-This repository contains **no patches, no sound sets** of the Virus TI, and no part of its
-firmware. To use TI wavetables you need your own data or use the example data from wavetable folder: the installer's Wavetables tab loads a wavetable file that you
+This repository contains **no patches, no sound sets and no wavetables** of the Virus TI, and no part of its
+firmware. To use TI wavetables you need your own data: the installer's Wavetables tab loads a wavetable file that you
 make from your own instrument. Patches are imported from your own `.syx` / `.mid` files.
 
 ## How it was made
@@ -58,7 +58,7 @@ in `downloads/` as built), then:
 
     cd firmware/cleaner/fm1 && sh build_infektir.sh        # the FM-1 firmware (USB, two parts)
     cd firmware/cleaner/tools/web && python3 make_page.py OUT.html --fwsc ../../fm1/build/infektir-fm1-usb.fwsc \
-        --version 1.0.9 --lang en --brand infektir         # the installer page
+        --lang en --brand infektir                           # the installer page
 
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb).

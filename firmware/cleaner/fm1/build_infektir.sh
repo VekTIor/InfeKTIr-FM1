@@ -18,7 +18,11 @@ CF=
 for d in $TI_DEFS; do CF="$CF --cflag=$d"; done
 python3 "$HERE/make_engine.py" >/dev/null
 cd "$FM1_BASE"
-python3 "$HERE/build_variant.py" --name infektir --set ram_text_kb=92 --set ram_kb=68 --set usb_product=InfeKTIr-FM1 $CF -- "$HERE" --no-ble "$@"
+# the package's identity: InfeKTIr-FM1's own prefix (the firmware hub's table: no other firmware's begins so) and the
+# version of app.h (HYB_VERSION under INFEKTIR), as a release build: FM-1_2005 + XXYYZZ (1.0.10: FM-1_2005010010)
+REL=$(sed -n 's/^#define HYB_VERSION "\(1\.0\.[0-9]*\)".*/\1/p' "$HERE/app.h" | head -1)
+[ -n "$REL" ] || { echo "no version in app.h"; exit 1; }
+python3 "$HERE/build_variant.py" --name infektir --set ram_text_kb=92 --set ram_kb=68 --set usb_product=InfeKTIr-FM1 --set id_prefix=FM-1_2005 $CF -- "$HERE" --no-ble --release "$REL" "$@"
 python3 "$HERE/stack_check.py" "$HERE/build/infektir-usb.dis"
-cp "$HERE/build/infektir-usb.fwsc" "$HERE/build/infektir-fm1-usb.fwsc"
+cp "$HERE/build/infektir-usb-$REL.fwsc" "$HERE/build/infektir-fm1-usb.fwsc"
 echo "copied   $HERE/build/infektir-fm1-usb.fwsc"

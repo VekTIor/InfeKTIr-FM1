@@ -80,6 +80,9 @@ def product_of(raw):
 
 
 def version_of(product):
+    m = re.fullmatch(r'FM-1_2005(\d\d)(\d\d)(\d\d)', product)      # (InfeKTIr-FM1's own identity: plain X.Y.Z)
+    if m:
+        return f'{int(m[1])}.{int(m[2])}.{int(m[3])}'
     m = re.fullmatch(r'FM-1_(?:49|13)(\d\d)(\d\d)(\d\d)', product)   # (OWN_IDS: FM-1_49, the former FM-1_13)
     if not m:
         return ''
@@ -141,6 +144,14 @@ def brand(html, logo):
     html = html.replace(ft, ft + '  <p style="margin: 0 0 6px; font-size: 13px; opacity: .8">InfeKTIr-FM1 is a fork of '
                         'InfeKt-FM1 by j0kerpack (GPL-3.0).</p>\n')
     for old, new, n in (('const NAME = "InfeKt-FM1";', 'const NAME = "InfeKTIr-FM1";', 1),     # (the name the texts show)
+                        # (the fork's identity, FM-1_2005 + XXYYZZ, its version plain X.Y.Z; the original's prefixes
+                        # stay known, so that an FM-1 with InfeKt-FM1 or an InfeKTIr build before 1.0.10 is updated
+                        # as the page's own, named as what it is)
+                        ('const ID_PREFIX = "FM-1_49";', 'const ID_PREFIX = "FM-1_2005";', 1),
+                        ('const FORMER_IDS = ["FM-1_13"];', 'const FORMER_IDS = ["FM-1_49", "FM-1_13"];', 1),
+                        ('    if (m) return { family: true, version: `', '    if (m && p === ID_PREFIX) return { family: true, version: `${+m[1]}.${+m[2]}.${+m[3]}` };\n    if (m) return { family: true, version: `', 1),
+                        ('  if (v.family) return NAME + " " + (v.version || t("d_dev"));',
+                         '  if (v.family) return id.text.startsWith(FW.ID_PREFIX) ? NAME + " " + (v.version || t("d_dev")) : v.version ? "InfeKt-FM1 " + v.version : NAME + " (before 1.0.10)";', 1),
                         ('<h1 class="sr">InfeKt-FM1</h1>', '<h1 class="sr">InfeKTIr-FM1</h1>', 1),
                         ('kofiwhy: "Want to support this project? Want more synths?"', 'kofiwhy: "Want to support these projects?"', 1),
                         ('kofiwhy: "Du m\u00f6chtest dieses Projekt unterst\u00fctzen? Mehr Synths?"', 'kofiwhy: "Du m\u00f6chtest diese Projekte unterst\u00fctzen?"', 1),
@@ -227,7 +238,7 @@ def main():
     if a.fwsc:
         raw = pathlib.Path(a.fwsc).read_bytes()
         product = product_of(raw)
-        if not product.startswith(('FM-1_49', 'FM-1_13')):
+        if not product.startswith(('FM-1_2005', 'FM-1_49', 'FM-1_13')):
             raise SystemExit(f'{a.fwsc}: identity {product!r} is not this firmware (FM-1_49..., FM-1_13...)')
         data = {'product': product, 'version': a.version or version_of(product),
                 'pkg': base64.b64encode(raw).decode('ascii')}

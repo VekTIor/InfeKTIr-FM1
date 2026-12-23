@@ -1,4 +1,4 @@
-InfeKTIr-FM1 1.0.9: source code of the MPL-2.0 platform files
+InfeKTIr-FM1 1.0.10: source code of the MPL-2.0 platform files
 =============================================================
 
 InfeKTIr-FM1 is a fork of InfeKt-FM1 1.26.0 (https://github.com/j0kerpack/InfeKt-FM1). Like it, the firmware is built

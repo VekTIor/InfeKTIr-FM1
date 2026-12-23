@@ -34,7 +34,7 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 - No factory patches and no factory wavetables: the device starts empty.
 - No Shimmer effect (its memory is the reverb's and the delay's now).
 - The TI effects run on part A only due to hardware constraints.
-- The grain and formant oscillator models (they play their table plainly) and the TI's further
+- Pending: The grain and formant oscillator models (they play their table plainly) and the TI's further
   delay and reverb details.
 - Heavy patches (unison + HyperSaw + analog filter) can use most of the processor.
 

@@ -41,10 +41,18 @@ static uint32_t bi_t0 = ~0u;              /* (1.19.63) when the logo was up (pla
 /* (1.19.62) the built-in logo: the IKSP stream compiled in (splash_logo.h, BI_LOGO; mk_splash.py --page
  * cleaner/tools/web/infekt-fm1.html; 1.19.70, the owner's artwork with "j0kerpack's" above the left word: mk_splash.py
  * cleaner/tools/splash/boot_logo.png, the command in splash_logo.h); the version under it (BI_VER_Y, FONT_B) */
+#ifdef UI_TI_LOOK
+#include "splash_logo_infektir.h"       /* (InfeKTIr-FM1: its own picture, tools/splash/boot_logo_infektir.png) */
+#else
 #include "splash_logo.h"
+#endif
 _Static_assert(sizeof BI_LOGO > 20u + 2u * BI_LOGO_NCOL && BI_LOGO_K <= 6u && BI_LOGO_NCOL <= 64u, "BI_LOGO: an IKSP stream");
 #define BI_VER_Y 178                      /* the version's top row (the logo: rows 56 .. 154) */
+#ifdef UI_TI_LOOK
+#define BI_VER_RGB RGB(110, 180, 240)     /* (the picture's blue) */
+#else
 #define BI_VER_RGB RGB(150, 150, 156)     /* (the logo's chrome, darker) */
+#endif
 
 UI_LATE int app_splash(void)              /* fm1-base at power-on: the built-in logo and the version (1: drawn) */
 {

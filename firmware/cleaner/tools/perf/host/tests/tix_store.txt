@@ -1,0 +1,36 @@
+# requires: nofactory tix
+# InfeKTIr (SY_TI_X): a slot's page C bytes (app.c tix_frame): the frame after a single's upload stages them, the frame
+# with bank 7E writes them; loading the slot reads them back, unedited; they are there after a restart; the edit
+# buffer's frame puts them on the patch up
+wait 1500
+pw46
+ubput C001 Alpha 10
+ubput C002 Bravo 20
+wsx F07D49580200000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C18F7
+wsx F07D4958027E000000000000000000000000000000000000000000000000000000000000F7
+turn PRESET 1
+wait 200
+turn PRESET 1 300
+patchis A001 0 1
+tixis 0 1
+tixis 27 28
+editedis 0
+turn PRESET 1 300
+patchis A002 0 1
+tixis 0 0
+tixis 27 0
+turn PRESET -1 300
+tixis 5 6
+echo == the edit buffer's frame
+wsx F07D4958027F00050505050505050505050505050505050505050505050505050505050DF7
+wait 200
+tixis 0 5
+tixis 27 5
+echo == after a restart
+reboot
+wait 1500
+turn PRESET 1 300
+turn PRESET -1 300
+patchis A001 0 1
+tixis 0 1
+tixis 27 28

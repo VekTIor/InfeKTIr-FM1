@@ -1,0 +1,52 @@
+/* panel: BODY=#d7d9dc TRAY=#bfc2c6 KEY_W=#f5f6f7 KEY_B=#3b3e43 KNOB=#2a2c30 BTNC=#eceef0 LABEL=#25272b */
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* The S3 emulator page's look (tools/web/make_s3_page.py --theme puts it after the page's own style and takes the
+   drawn panel's colours from the first line): a silver panel between wooden cheeks, dark knobs with a pale blue ring,
+   dark heading bars, blue for what is lit or chosen. One look, day and night. */
+html:root, html:root[data-theme="dark"], html:root[data-theme="light"] {
+  --ground: #c9ccd0; --ink: #1f2124; --muted: #4a4e54; --rule: #a9adb2; --accent: #1b5f9e; --teal: #1b5f9e; --card: #e3e5e8;
+  --bad: #a3271b; --focus: #0b57d0; --blue: #8ec9f5; --bar: #44474c; color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  html:root:not([data-theme="light"]) { --ground: #c9ccd0; --ink: #1f2124; --muted: #4a4e54; --rule: #a9adb2; --accent: #1b5f9e; --teal: #1b5f9e;
+    --card: #e3e5e8; --bad: #a3271b; --focus: #0b57d0; color-scheme: light; }
+}
+body { background: linear-gradient(#d3d6d9, #bfc2c6) fixed; }
+header { background: var(--bar); border-radius: 8px; padding: .55rem 1rem; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
+h1 { color: #f4f5f6; letter-spacing: .14em; font-weight: 600; }
+header p, header a { color: #d5e9fb; }
+/* the cheeks: wood either side of the panel */
+.devicebox { padding: 0 30px; border-radius: 12px;
+  background:
+    repeating-linear-gradient(92deg, rgba(0, 0, 0, .10) 0 2px, rgba(255, 255, 255, .04) 2px 5px, rgba(0, 0, 0, .06) 5px 9px),
+    linear-gradient(90deg, #5a3d27, #7a5536 8%, #6a4a2f 50%, #7a5536 92%, #5a3d27);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35); }
+.device { filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .5)); }
+.ctl.knob circle:nth-of-type(1) { fill: #aeb2b7; }
+.ctl.knob circle:nth-of-type(2) { stroke: var(--blue); stroke-width: 4; }
+.ctl.knob line { stroke: #f4f5f6; }
+.btnface { stroke: #8a8e94; }
+.lit .btnface { fill: var(--blue); }
+.lit text.btn { fill: #0b2238; }
+.dim .btnface { fill: #c4dff5; }
+.held .btnface, .held .keyface { stroke: #1b5f9e; stroke-width: 3; }
+.latched .btnface, .latched .keyface { stroke: #0b57d0; stroke-width: 3; }
+.lit .keyface.white { fill: #a9d8fb; }
+.lit .keyface.black { fill: #4a9fe0; }
+.dim .keyface.white { fill: #d6ebfb; }
+.dim .keyface.black { fill: #5f7f9b; }
+.hit:focus-visible { outline: 3px solid #0b57d0; box-shadow: 0 0 0 6px #f4f5f6; }
+.start { background: rgba(215, 217, 220, .45); }
+.start button { background: var(--blue); color: #0b2238; border: 1px solid #5a9fd4; border-radius: 8px; letter-spacing: .1em; text-transform: uppercase; }
+.bar { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: .5rem .8rem; color: var(--ink); }
+.bar button, .speak button { background: linear-gradient(#5a5d62, #3f4246); color: #f4f5f6; border: 1px solid #2c2e32; border-radius: 6px;
+  text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.bar button[aria-pressed="true"] { background: var(--blue); color: #0b2238; border-color: #5a9fd4; }
+.speak { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 0 1rem .9rem; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6); }
+.speak summary { background: var(--bar); color: #f4f5f6; margin: 0 -1rem; padding: .35rem 1rem; border-radius: 9px 9px 0 0; }
+.speak:not([open]) summary { border-radius: 9px; }
+.speak:not([open]) { padding-bottom: 0; }
+.speak[open] summary { margin: 0 -1rem .8rem; }
+.speak summary h2, .help h2 { text-transform: uppercase; letter-spacing: .1em; font-weight: 600; }
+.speak select, .speak input[type="number"] { background: #f4f5f6 !important; color: var(--ink) !important; border: 1px solid #8a8e94 !important; border-radius: 6px !important; }
+.speak select option:checked { background: var(--blue); color: #0b2238; }
+kbd { background: #f4f5f6; border-color: #8a8e94; }

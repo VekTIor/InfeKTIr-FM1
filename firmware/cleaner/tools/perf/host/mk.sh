@@ -12,7 +12,7 @@ R=${HYB_ROOT:-$(cd "$(dirname "$0")/../../../.." && pwd)}
 M=${HOST_M:-/tmp/infekt/seqb}
 KC=${HOST_KC:-hcc}
 rm -rf $M/h/fm1t; mkdir -p $M/h/fm1t; cd $R/cleaner/fm1
-cp app.c app.h bankstore.c ui.c waves.c splash.c splash_logo.h remote.c patchx.c bench.c bench.h bench_big.inc bench_tab.inc bench_tab_s.inc init_patch.h fm1.toml words.tsv $M/h/fm1t/
+cp app.c app.h bankstore.c ui.c waves.c splash.c splash_logo.h splash_logo_infektir.h remote.c patchx.c bench.c bench.h bench_big.inc bench_tab.inc bench_tab_s.inc init_patch.h fm1.toml words.tsv $M/h/fm1t/
 ln -s $R/cleaner/fm1/hat $M/h/fm1t/hat
 NB=; [ "$1" = multi ] && NB=--no-ble
 cat >> $M/h/fm1t/app.h <<'EOT'

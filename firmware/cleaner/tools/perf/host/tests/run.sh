@@ -19,6 +19,10 @@ NF=$(echo "$SHX" | grep -c "NOFACT yes")
 for t in "$D"/*.txt; do
     if [ "$NF" = 0 ] && head -1 "$t" | grep -q "^# requires: nofactory"; then echo "skip $(basename "$t") (factory banks)"; continue; fi
     if [ "$NF" = 1 ] && ! head -1 "$t" | grep -q "^# requires: nofactory"; then continue; fi
+    if [ "${BANKS:-6}" != 6 ] && head -1 "$t" | grep -q "^# requires: .*banks6"; then echo "skip $(basename "$t") (six banks)"; continue; fi
+    if [ "${BANKS:-6}" != 5 ] && head -1 "$t" | grep -q "^# requires: .*banks5"; then continue; fi
+    if [ "${BANKS:-6}" != 4 ] && head -1 "$t" | grep -q "^# requires: .*banks4"; then continue; fi
+    if [ "${BANKS:-6}" = 6 ] && head -1 "$t" | grep -q "^# requires: .* tix"; then continue; fi
     if [ "$SH" = 0 ] && head -1 "$t" | grep -q "^# requires: shimmer"; then echo "skip $(basename "$t") (no shimmer)"; continue; fi
     if [ "$MU" = 0 ] && head -1 "$t" | grep -q "^# requires: .*multi"; then echo "skip $(basename "$t") (one part)"; continue; fi
     if [ "$HT" = 0 ] && head -1 "$t" | grep -q "^# requires: hat"; then echo "skip $(basename "$t") (no hat table)"; continue; fi

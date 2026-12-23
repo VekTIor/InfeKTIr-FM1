@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (C) 2026 J0KERPACK */
 #include <time.h>
+#ifndef P_EXT                            /* (a build without the shimmer: ui.c has none of its knobs) */
+#define P_EXT(p) 0
+#endif
 #undef plat_midi_send
 static uint32_t host_wr0;                  /* (after 1.00) the store's writes at wrmark (wris) */
 static int host_jv(const char *a)          /* (jrn, drpokes) "h-10": JR_N / 2 - 10, "f-20": JR_N - 20 */
@@ -212,7 +215,7 @@ static FILE *host_sx_out;
  * would hold it from the dumps (42) and chunks (49), the last state (STAT), the last set's answer (43), the last
  * controllers' frame (4A) */
 static uint32_t host_re_n[16];
-static uint8_t host_re_mir[SH_LEN], host_re_st[8], host_re_ack[2] = {0xFF, 0xFF}, host_re_cc[256];
+static uint8_t host_re_mir[RE_SHLEN], host_re_st[8], host_re_ack[2] = {0xFF, 0xFF}, host_re_cc[256];
 static uint32_t host_re_ccn;
 static uint8_t host_re_lv[9];             /* (the last 4B: the matrix's slots live) */
 static void host_re_unpack(const uint8_t *s, uint8_t *d, uint32_t n)
@@ -229,12 +232,12 @@ static void host_re_tap(const uint8_t *f, uint32_t n)
     if ((c == 0x42u || c == 0x45u || c == 0x46u || c == 0x48u) && n >= 14u) for (k = 0; k < 8u; k++) host_re_st[k] = f[5u + k];
     if (c == 0x42u && n >= 16u) {
         const uint32_t m = (uint32_t)f[13] << 7 | f[14];
-        if (m == SH_LEN && n == 16u + m + (m + 6u) / 7u) host_re_unpack(f + 15, host_re_mir, m);
+        if (m == RE_SHLEN && n == 16u + m + (m + 6u) / 7u) host_re_unpack(f + 15, host_re_mir, m);
         else printf("FAIL re dump: %u bytes for %u\n", n, m);
     }
     if (c == 0x49u && n >= 8u) {
-        const uint32_t i = f[6], m = i * 32u + 32u <= SH_LEN ? 32u : SH_LEN - i * 32u;
-        if (i * 32u < SH_LEN && n == 8u + m + (m + 6u) / 7u) host_re_unpack(f + 7, host_re_mir + i * 32u, m);
+        const uint32_t i = f[6], m = i * 32u + 32u <= RE_SHLEN ? 32u : RE_SHLEN - i * 32u;
+        if (i * 32u < RE_SHLEN && n == 8u + m + (m + 6u) / 7u) host_re_unpack(f + 7, host_re_mir + i * 32u, m);
         else printf("FAIL re chunk %u: %u bytes\n", i, n);
     }
     if (c == 0x4Bu && n == 16u) for (k = 0; k < 9u; k++) host_re_lv[k] = f[6u + k];
@@ -571,7 +574,9 @@ static int host_px_cmd(const char *cmd, const char *a, const char *b, const char
             host_px_want(bank, slot, want, wx);
             if (host_px_sn != 267u || !host_px_sum_ok(host_px_s, 5u, 267u)) bad |= 2;
             for (k = 0; k < 256u && host_px_sn == 267u; k++) if (host_px_s[9u + k] != want[k]) { bad |= 4; break; }
+#ifdef HYB_SHIMMER
             for (k = 0; k < xn; k++) has |= wx[k] != SHX_DEF0[k];
+#endif
             if (has != (host_px_xn != 0u) || (d[0] == 'x' && !has) || (d[0] == '-' && has)) bad |= 8;
             if (host_px_xn && (host_px_xn != 10u + xn || !host_px_sum_ok(host_px_x, 4u, host_px_xn) || host_px_x[7] != xn
                                || host_px_x[5] != host_px_s[7] || host_px_x[6] != host_px_s[8] || (host_px_r[8] & 1u) == 0u)) bad |= 16;
@@ -618,7 +623,9 @@ static int host_px_cmd(const char *cmd, const char *a, const char *b, const char
             if (host_sx_n != 9u || host_sx_last[4] != 0x51 || host_sx_last[5] != ts || host_sx_last[6]) bad |= 2;
         }
         host_sx_in(end, sizeof end);
+#ifdef HYB_SHIMMER
         if (noext) for (k = 0; k < xn; k++) wx[k] = SHX_DEF0[k];
+#endif
         ub_cached = 0;
         got = ub_bytes(u);
         for (k = 0; k < 256u; k++) if (got[k] != want[k]) { bad |= 4; break; }
@@ -641,7 +648,9 @@ static int host_px_cmd(const char *cmd, const char *a, const char *b, const char
         host_sx_n = 0;
         host_sx_in(fx, nx);
         if (host_sx_n != 9u || host_sx_last[4] != 0x51 || host_sx_last[6] != (c[0] ? 4 : 0)) bad |= 2;
+#ifdef HYB_SHIMMER
         if (c[0]) for (k = 0; k < xn; k++) wx[k] = SHX_DEF0[k];
+#endif
     }
     for (k = 0; k < 256u; k++) {
         uint32_t v = want[k];
@@ -955,7 +964,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         const uint8_t f[12] = {0xF0, 0x7D, 0x52, 0x45, 0x03, (uint8_t)(d[0] ? atoi(d) & 0x7F : 1), (uint8_t)pt,
                                (uint8_t)(by >> 7), (uint8_t)(by & 0x7Fu), (uint8_t)(v >> 7 & 0x7Fu), (uint8_t)(v & 0x7Fu), 0xF7};
         host_sx_in(f, sizeof f);
-        if (host_re_ack[1] == 0u && by < SH_LEN) host_re_mir[by] = (uint8_t)v;   /* (the editor's own copy, as the page) */
+        if (host_re_ack[1] == 0u && by < RE_SHLEN) host_re_mir[by] = (uint8_t)v;   /* (the editor's own copy, as the page) */
         return 1;
     }
     if (!strcmp(cmd, "reclr")) { uint32_t k; for (k = 0; k < 16u; k++) host_re_n[k] = 0; host_re_ccn = 0; return 1; }
@@ -982,7 +991,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     if (!strcmp(cmd, "remirror")) {      /* a check (0.98): the editor's copy (the dumps and chunks out) is the panel's
                                           * edit buffer, every byte; FAIL else */
         uint32_t k, bad = 0;
-        for (k = 0; k < SH_LEN; k++)
+        for (k = 0; k < RE_SHLEN; k++)
             if (host_re_mir[k] != shadow[k]) { if (!bad) printf("  remirror: byte %u editor %u panel %u\n", k, host_re_mir[k], shadow[k]); bad++; }
         printf("%s remirror (%u bytes differ)\n", bad ? "FAIL" : "  ok", bad);
         return 1;
@@ -1207,7 +1216,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
                host_ohk[atoi(a) & 3], host_on);
         return 1;
     }
-#ifdef HYB_RV_LEND
+#if defined(HYB_RV_LEND) || FM1B_BLE   /* (the S3 build: Bluetooth without the lent memory; bt_lent stays 0) */
     if (!strcmp(cmd, "bleoff")) {        /* (1.04) GLO > BLUETOOTH to a (1 OFF, 0 ON) as its line sets it, GLO's settings
                                           * saved: the next reboot lends Bluetooth's memory (OFF) or not */
         if ((uint32_t)(atoi(a) != 0) != set.ble_off) ble_toggle();
@@ -1227,10 +1236,12 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
                && (uint32_t)atoi(b) != s.ble_auto) ? "FAIL" : "  ok", a, b, s.ble_off, s.ble_auto);
         return 1;
     }
+#ifdef HYB_RV_LEND
     if (!strcmp(cmd, "lentis")) {        /* a check (1.04): Bluetooth's memory lent (a 1) or not (0); FAIL else */
         printf("%s lentis %s (%u)\n", (uint32_t)atoi(a) != bt_lent ? "FAIL" : "  ok", a, bt_lent);
         return 1;
     }
+#endif
 #endif
     if (!strcmp(cmd, "shimhas")) {       /* (0.89) this build has the shimmer (run.sh skips "# requires: shimmer" else;
                                           * 0.98: "hat" / "nohat", the sampled hat's table) */
@@ -3218,11 +3229,18 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
     /* (1.18C33) the favorites (app.c fv_*) */
+#ifdef SY_TI_X
+    if (!strcmp(cmd, "tixis")) {         /* (InfeKTIr) a check: the patch up's page C byte C(80 + a) is b; FAIL else */
+        printf("%s tixis %s %s (%u)\n", shadow[SH_TIX + atoi(a)] != atoi(b) ? "FAIL" : "  ok", a, b, shadow[SH_TIX + atoi(a)]);
+        return 1;
+    }
+#endif
     if (!strcmp(cmd, "ubput")) {         /* ubput TAG NAME [V [A]]: slot TAG ("C001": the first user bank, shown A001) saved
                                           * as SAVE does with the init patch named NAME, its cutoff (byte 40) V (default
                                           * 64); 1.19.70: A (given) its Arp Mode (byte 129) */
         uint8_t sh[SH_LEN];
         uint32_t k;
+        for (k = 256u; k < SH_LEN; k++) sh[k] = 0;   /* (past the patch: no extension, no page C bytes) */
         for (k = 0; k < 256u; k++) sh[k] = INIT_PATCH[k];
 #ifdef HYB_SHIMMER
         for (k = 0; k < SHX_N; k++) sh[256u + k] = SHX_DEF[k];

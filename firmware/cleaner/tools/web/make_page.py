@@ -87,6 +87,101 @@ def version_of(product):
     return f'{int(m[1])}.{m[2]}' + (f'.{int(m[3])}' if three else '')
 
 
+def brand(html, logo):
+    """InfeKTIr-FM1's look on the page as made: every colour written in it (#rgb, #rrggbb, rgb()/rgba() with
+    numbers) whose hue is the original's red goes to the fork's blue (hue 205 degrees, its lightness and saturation
+    kept), every near-grey takes a navy cast (the logo's ground); the header's logo and the title are the fork's.
+    Ambers and greens (warnings, the good state) stay. The texts keep the firmware's USB name: the page finds the
+    port by it."""
+    import base64
+    import colorsys
+    import io
+    import re
+
+    def turn(r, g, b):
+        h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        if s > 0.25 and (h < 0.06 or h > 0.94):          # the reds
+            r2, g2, b2 = colorsys.hls_to_rgb(205 / 360, l, min(s, 0.95))
+            return round(r2 * 255), round(g2 * 255), round(b2 * 255)
+        if s <= 0.25 and l < 0.5:                         # the dark greys: navy
+            return round(r * 0.62), round(g * 0.92), min(255, round(b * 1.45 + 4))
+        return r, g, b
+
+    def hexc(m):
+        v = m.group(1)
+        if len(v) == 3:
+            v = ''.join(c * 2 for c in v)
+        return '#%02x%02x%02x' % turn(int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16))
+
+    def rgbc(m):
+        r, g, b = turn(int(m.group(2)), int(m.group(3)), int(m.group(4)))
+        return f'{m.group(1)}({r}, {g}, {b}'
+
+    cut = html.index('<img class="logo"')
+    end = html.index('>', cut) + 1
+    from PIL import Image
+    im = Image.open(logo).convert('RGB')
+    im = im.resize((560, round(im.height * 560 / im.width)), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, 'PNG', optimize=True)
+    img = (f'<img class="logo" width="{im.width}" height="{im.height}" alt="InfeKTIr-FM1" style="mix-blend-mode: lighten" '
+           f'src="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}">')
+    parts = [html[:cut], html[end:]]
+    for k in (0, 1):                                      # (colours only outside the embedded data: none has a '#', but
+        p = parts[k]                                      # the firmware's base64 has no "rgb(" either; kept apart anyway)
+        p = re.sub(r'#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b(?![0-9a-zA-Z_-])', hexc, p)
+        p = re.sub(r'\b(rgba?)\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})', rgbc, p)
+        parts[k] = p
+    html = parts[0] + img + parts[1]
+    by = '<span class="byline" aria-hidden="true">j0kerpack\'s</span>'      # (the original's byline over its logo: the
+    assert html.count(by) == 1                                              # fork's logo has its own; the credit
+    html = html.replace(by, '')                                             # goes to the footer instead)
+    ft = '<footer>\n'
+    assert html.count(ft) == 1
+    html = html.replace(ft, ft + '  <p style="margin: 0 0 6px; font-size: 13px; opacity: .8">InfeKTIr-FM1 is a fork of '
+                        'InfeKt-FM1 by j0kerpack (GPL-3.0).</p>\n')
+    for old, new, n in (('const NAME = "InfeKt-FM1";', 'const NAME = "InfeKTIr-FM1";', 1),     # (the name the texts show)
+                        ('<h1 class="sr">InfeKt-FM1</h1>', '<h1 class="sr">InfeKTIr-FM1</h1>', 1),
+                        ('kofiwhy: "Want to support this project? Want more synths?"', 'kofiwhy: "Want to support these projects?"', 1),
+                        ('kofiwhy: "Du m\u00f6chtest dieses Projekt unterst\u00fctzen? Mehr Synths?"', 'kofiwhy: "Du m\u00f6chtest diese Projekte unterst\u00fctzen?"', 1),
+                        ('"InfeKt_', '"InfeKTIr_', 0)):                         # (the files it saves)
+        assert not n or html.count(old) == n, old
+        html = html.replace(old, new)
+    # (the owner's page: no Editor tab, no Guide tab, English alone. The elements stay, hidden, for the code that
+    # names them; the tabs' list is the three left, so nothing shows the two panels)
+    for old, new in (('const TABS = ["install", "waves", "patches", "editor", "guide"];', 'const TABS = ["install", "waves", "patches"];'),
+                     ('class="tab" id="tab-editor"', 'class="tab" id="tab-editor" hidden'),
+                     ('class="tab" id="tab-guide"', 'class="tab" id="tab-guide" hidden'),
+                     ('class="plain small lang" id="lang"', 'class="plain small lang" id="lang" hidden'),
+                     ('let lang = store.get("infekt.lang") === "de" ? "de" : "en";', 'let lang = "en";')):
+        assert html.count(old) == 1, old
+        html = html.replace(old, new)
+    html = html.replace('A\u2013F', 'A\u2013D')              # (four banks: the texts' "A-F")
+    # (the fork's own words where the original's name its versions, its shimmer or what this firmware does not have:
+    # the English text of a key, the second of its two, de then en)
+    mono = lambda x: '<span class=\\"mono\\">' + x + '</span>'
+    for key, new in (
+            ('d_dev', 'firmware'),          # (the identity is a development build's, without a version: fm1.toml)
+            ('e_noanswer', 'No answer: InfeKTIr-FM1 over USB needed.'),
+            ('w_introshort', 'Single-cycle WAVs \u2192 waves 2\u201363 \u00b7 USB'),
+            ('b_intro', f'Single dumps from {mono(".syx")}/{mono(".mid")} \u2192 bank A\u2013D or edit buffer \u00b7 TI singles (512 bytes) '
+                        'are converted with their TI settings \u00b7 USB only'),
+            ('b_introshort', f'Single dumps from {mono(".syx")}/{mono(".mid")} \u2192 bank A\u2013D or edit buffer'),
+            ('b_conv_title', 'A TI patch: converted, with the TI settings this firmware plays'),
+            ('b_log_big', ' ({k} TI singles, converted)'),
+            ('x_help_ix', 'InfeKTIr format: each patch as a single dump (256 bytes), followed by its own message with the '
+                          'TI settings; other software skips it. Use this one for backups.'),
+            ('x_help_compat', 'Compatible: the classic single format (256 bytes) alone \u00b7 the extra TI settings '
+                              '(Envelope 3 and 4, the further modulation slots) are not saved.'),
+            ('x_compatwarn', 'Compatible: without the extra TI settings (Envelope 3 and 4, the further modulation slots).'),
+            ('x_tag_drop', 'no TI extras')):
+        ms = list(re.finditer(r'\b' + key + r': "((?:[^"\\]|\\.)*)"', html))
+        assert len(ms) == 2, (key, len(ms))
+        html = html[:ms[1].start(1)] + new + html[ms[1].end(1):]
+    assert html.count('<title>InfeKt-FM1</title>') == 1
+    return html.replace('<title>InfeKt-FM1</title>', '<title>InfeKTIr-FM1</title>')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out')
@@ -100,6 +195,9 @@ def main():
     ap.add_argument('--synth', action='store_true', help='the sound in the browser (the engine as WebAssembly)')
     ap.add_argument('--wasm', help='--synth: the module (wasm/build.sh); default: built now')
     ap.add_argument('--lang', choices=('de', 'en'), default='de', help='the language the page starts in')
+    ap.add_argument('--brand', choices=('infektir',), help="the fork's look: the reds turned to its blue, the greys to its "
+                    "navy, its logo (--logo) and its name in the title")
+    ap.add_argument('--logo', help='--brand: the logo picture (default: ../splash/boot_logo_infektir_crop.png)')
     a = ap.parse_args()
     html = pathlib.Path(a.template).read_text(encoding='utf-8')
     if a.lang == 'en':                   # (the template starts in German; a stored choice still wins)
@@ -201,7 +299,13 @@ def main():
     html = html.replace(EDSLOT, '<script id="eddata" type="application/json">' + ed.replace('</', '<\\/') + '</script>')
     # the Guide tab: the quickstart in both languages (../quickstart/fragment.py)
     sys.path.insert(0, str(QUICKSTART))
-    import fragment
+    try:
+        import fragment
+    except ModuleNotFoundError:          # (the quickstart's sources are not in this tree: the Guide tab says so)
+        class fragment:                  # noqa: N801
+            @staticmethod
+            def fragment(lang):
+                return '<p>The guide is not part of this build. See the original project\'s guide (guide.html).</p>'
     for lang in ('de', 'en'):
         slot = GUIDESLOT.format(lang)
         if html.count(slot) != 1:
@@ -210,6 +314,8 @@ def main():
         if '</template' in g or '</script' in g:
             raise SystemExit(f'the {lang} guide would end its template early')
         html = html.replace(slot, f'<template id="guide-{lang}">{g}</template>')
+    if a.brand:
+        html = brand(html, a.logo or str(HERE.parent / 'splash' / 'boot_logo_infektir_crop.png'))
     pathlib.Path(a.out).write_text(html, encoding='utf-8')
     what = f"{data['product']} ({data['version']}){' + m-bootloader' if 'boot' in data else ''}" if data else 'no firmware'
     if fact:

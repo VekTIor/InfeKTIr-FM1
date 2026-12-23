@@ -91,6 +91,9 @@ static const uint8_t *uw_get(int id)      /* the engine's sy_user_wave (in the a
 {
     uint32_t e;
     const uint8_t *r;
+#ifdef SY_TI_WTL
+    if (id >= 64) return wf_get((uint32_t)id - 64u);   /* (a table's frame: app.c wf_get) */
+#endif
     if (id < (int)UW_FIRST || id >= (int)(UW_FIRST + UW_SLOTS) || !(e = uw_idx[id - (int)UW_FIRST])) return 0;
     e--;
     r = plat_data(uw_addr(e / UW_N, e % UW_N));

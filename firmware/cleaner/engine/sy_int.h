@@ -28,6 +28,19 @@
 #define SPLIT_PAN 1                     /* CLEANER: the split routing's two sides panned apart (synth.c split_pan) */
 #endif
 #define PB 128                          /* page B */
+#ifdef SY_TI_WT
+typedef struct { const float *p; uint16_t nf; } sy_ti_wt_t;   /* a loaded wavetable: its levels (sy_ti_wt.inc), its frames */
+extern sy_ti_wt_t sy_ti_wt_tab[];
+#endif
+/* filter 1's analog modes. The classic reference has two, 5 and 7 (the ladder's stage 2 and 4); its mode 4 is silent
+ * in a voice and its mode 6 a bypass (synth.c f1_stale, F1M6_DIST). SY_TI_F1 (the S3 variant): modes 4 .. 7 as the
+ * bigger model names them, analog 1 .. 4 pole: the same ladder, stage 1 .. 4. ASSUMPTION for 4 and 6 (the ladder's
+ * values are the classic 5 and 7's; docs/s3-port.md has what was compared) */
+#ifdef SY_TI_F1
+#define SY_ANA(m) ((m) >= 4)
+#else
+#define SY_ANA(m) ((m) == 5 || (m) == 7)
+#endif
 #define REF_FS 46875.f                  /* the reference's rate: frame counts in the spec are at this rate */
 
 typedef struct {
@@ -39,6 +52,10 @@ typedef struct {
     uint32_t d;                         /* second saw's offset (pulse width) */
     int wave;                           /* 0 sine, 1 triangle, 2-63 table, 64 narrow pulse */
     const float *wt;                    /* the table level for this pitch */
+#ifdef SY_TI_WTL
+    const float *wt2;                   /* (SY_TI_WTL) the second frame's table level, or 0; wx its share */
+    float wx;
+#endif
     float raw;                          /* 1/G: the output with a unit fundamental (FM, ring) */
     float ring;                         /* the ring modulator's factor on this oscillator */
     float tkn, tkm, tkf;                /* (tick clock) ticks per cycle (0: not on ticks), the pulse edge's whole
@@ -126,6 +143,28 @@ typedef struct {
     uint8_t tk;                         /* (HYB_OSC_TICK) osc 1 and 2 run on the tick clock (sy_voice.c) */
     uint8_t co_v6;                      /* (CLN_OSC) the 6-voice state (synth.c CO_V6): half the ticks, their own responses */
     uint8_t pl_v6;                      /* the 6-voice state on the plain oscillators (sync, FM: sy_voice.c pl6) */
+#ifdef SY_TI_WT
+    struct {
+        const float *tab;               /* the table's level for this pitch (0: not a wavetable oscillator) */
+        float pos, g;                   /* the frame position at the block's end, the level */
+        uint16_t nf;                    /* its frames */
+        uint8_t lb;                     /* log2 of a frame's samples at this level */
+        uint8_t model;                  /* 2 wavetable, 3 wave PWM, 4 / 5 grain simple / complex, 6 / 7 formant simple / complex */
+        float rho;                      /* (4-7) the wave's cycles per period of the note; (3) the second copy's phase, turns */
+        float spr;                      /* (5, 7) the two grains' rates apart: x spr and / spr */
+        const float *tab2;              /* (5, 7) the slower grain's level of the table, lb2 its log2 samples */
+        uint8_t lb2;
+        float ga;                       /* (5, 7) the faster grain's level: 0 once its wave is above half the rate */
+    } wt[2];
+#endif
+#ifdef SY_TI_HS
+    struct {
+        uint8_t n;                      /* saws this block (0: the oscillator is not a HyperSaw) */
+        float a[SY_HS_N];               /* each saw's level (the newest fades in with the density) */
+        uint32_t inc[SY_HS_N];          /* each saw's phase step */
+        float wg, sg;                   /* the saws' and their subs' share (the Sub Oscillator Volume: hs_setup) */
+    } hs[2];
+#endif
 } sy_vblk_t;
 
 /* the amp attack sample by sample (read through the voice with a constant input): the ramp's first frame is

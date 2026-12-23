@@ -816,6 +816,12 @@
         </div>
       </div>
       <input id="w-file" type="file" accept=".wav,audio/wav" multiple hidden>
+      <div style="margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px">
+        <b>TI wavetables</b> &middot; your own table file, for patches that play a wavetable on oscillator 1<br>
+        <input id="w-wtpack" type="file" accept=".json,application/json" style="margin-top: 6px"> <span id="w-wtinfo">none loaded: those patches play the classic oscillator</span><br>
+        <span style="opacity: .75; font-size: 13px">Load it here, then upload patches in the Patches tab: the frames they need go to the FM-1 first (375 frames on the device, shared by all banks).</span><br>
+        <button type="button" class="plain small" id="w-wtread" style="margin-top: 8px">Read from FM-1</button> <button type="button" class="plain small" id="w-wtclear">Clear wavetables on FM-1</button> <span id="w-wtdev">the FM-1's tables: not read</span>
+      </div>
       <p class="legend small" id="w-legend" hidden><span data-t="w_legend0"></span><span class="sw" style="background:#8d8d96"></span><span data-t="w_legend1"></span>
         <span class="sw" style="background:#ff4a3c"></span><span data-t="w_legend2"></span></p>
       <div id="w-list"></div>
@@ -957,7 +963,7 @@
     <div class="panel">
       <h2><span class="num">3</span><span data-t="b_up_h"></span><span class="hsub hwarn" data-t="b_overwrite"></span></h2>
       <div class="row">
-        <label><span data-t="b_into"></span> <select id="b-bank"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option><option value="4">E</option><option value="5">F</option></select></label>
+        <label><span data-t="b_into"></span> <select id="b-bank"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></label>
         <button type="button" id="b-upload" disabled data-t="upload"></button>
         <button type="button" class="plain" id="b-cancel" hidden data-t="stop"></button>
       </div>
@@ -972,7 +978,7 @@
         <span class="tip"><button type="button" class="tipb" data-tl="moreinfo">?</button><span class="tipt" hidden><span class="tp" data-th="x_intro"></span></span></span></span></h2>
       <div class="row">
         <label><span data-t="x_from"></span> <select id="x-bank"><option value="0">A</option><option value="1">B</option>
-          <option value="2">C</option><option value="3">D</option><option value="4">E</option><option value="5">F</option>
+          <option value="2">C</option><option value="3">D</option>
           <option value="127" data-t="x_edit"></option></select></label>
         <label><span data-t="x_slots"></span> <input id="x-range" type="text" value="1-128" size="10" spellcheck="false" data-tl="x_rangelbl"></label>
         <button type="button" id="x-read" data-t="x_read"></button>
@@ -1697,8 +1703,9 @@ const BK = (() => {
 const SX = { LEN: 267, HEAD: [0x00, 0x20, 0x33, 0x01], SINGLE: 0x10 };
 // the page's own messages to the firmware and its answers: F0 7D 42 55 cmd ... F7
 const BU = { HELLO: 0x01, ARM: 0x02, END: 0x03, CANCEL: 0x04, DUMP: 0x05,
-             R_HELLO: 0x41, R_ARM: 0x42, R_END: 0x43, R_ACK: 0x50, R_XACK: 0x51, R_DUMP: 0x53,
-             EDIT: 0x7F, BANKS: [0, 1, 2, 3, 4, 5], BANKS_OLD: 3, V_BANKS6: 3 };
+             R_HELLO: 0x41, R_ARM: 0x42, R_END: 0x43, R_ACK: 0x50, R_XACK: 0x51, R_DUMP: 0x53, R_TACK: 0x56,
+             EDIT: 0x7F, BANKS: [0, 1, 2, 3],   // (InfeKTIr-FM1 with the table oscillator: four banks, A..D; R_TACK: a page C frame's answer)
+             BANKS_OLD: 3, V_BANKS6: 3 };
              // (the user banks, shown as A..F: 0..5 from the hello's version V_BANKS6 (1.18C30), 0..2 before it;
              //  DUMP's banks: these, 0x10 A, 0x11 B (the factory's, hidden here; 3, 4 before version 3); EDIT the
              //  edit buffer)
@@ -1778,6 +1785,12 @@ function framesOfMid(b) {
 // every single in a file: [{data (256 bytes), prog, bank, ok (checksum), name, file, index}]; a 512-byte single of the
 // bigger successor model converted (data ours; conv, notes, orig: its block 1)
 function parseFile(bytes, file = "") {
+  const r = parseFile0(bytes, file);
+  r.tiN = 0;
+  if (TI_CAPS) try { r.tiN = tiMap(r, bytes, TI_CAPS); } catch (_) { r.tiN = 0; }   // (setTiCaps(null): the conversion as it was)
+  return r;
+}
+function parseFile0(bytes, file = "") {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let frames;
   if (b.length >= 4 && b[0] === 0x4D && b[1] === 0x54 && b[2] === 0x68 && b[3] === 0x64) frames = framesOfMid(b);
@@ -1799,13 +1812,20 @@ function parseFile(bytes, file = "") {
                 name: nameOf(orig), file, index: out.length, x: null };
     const nx = frames[frames.indexOf(f) + 1], e = !big && nx ? parseExt(nx) : null;   // (its extension frame, if one
     if (e && e.ok && e.prog === f[8] && e.bank === f[7]) s.x = e.x;                     // follows it: the same pp, bb)
+    // InfeKTIr's own export: the single's page C frame (tixOf) after it, or after its extension frame. A single with
+    // one is ours as it stands (s.ours: tiMap leaves the bytes the engine reads the bigger model's things from)
+    if (!big) for (let k = frames.indexOf(f) + 1, n = 0; n < 2 && k < frames.length; k++, n++) {
+      const tx = tixOf(frames[k]);
+      if (tx && tx.prog === f[8] && tx.bank === f[7]) { s.tix = tx.tix; s.ours = true; break; }
+      if (!parseExt(frames[k])) break;
+    }
     if (big) {
       const cv = bigConvert(orig, f.subarray(266, 522));
       Object.assign(s, { data: cv.data, notes: cv.notes, conv: true, orig });
     }
     out.push(s);
   }
-  const nx = frames.filter((f) => parseExt(f)).length;   // (extension frames: not "other")
+  const nx = frames.filter((f) => tixOf(f) || parseExt(f)).length;   // (extension and page C frames: not "other")
   return { singles: out, other: frames.length - out.length - dup - nx, big: out.filter((s) => s.conv).length, multi,
            ext: out.filter((s) => s.x).length };
 }
@@ -1813,7 +1833,7 @@ function parseFile(bytes, file = "") {
 function plan(singles, mode, start) {
   return singles.map((s, k) => (mode === "keep" ? s.prog : start + k));
 }
-const LETTERS = "ABCDEF";                 // (the user banks' letters on the cleaner's screen)
+const LETTERS = "ABCD";                   // (the user banks' letters on the cleaner's screen)
 function slotName(bank, slot) { return LETTERS[bank] + String(slot + 1).padStart(3, "0"); }
 // the user banks a firmware takes (its hello's version; unknown: all six)
 const banksOf = (ver) => (ver == null || ver >= BU.V_BANKS6 ? BU.BANKS.length : BU.BANKS_OLD);
@@ -1846,8 +1866,16 @@ function buildExt(x, prog, bank = 1) {
   f[8 + n] = s & 0x7F; f[9 + n] = 0xF7;
   return f;
 }
+// a page C frame (tixFrame below; an InfeKTIr export has one after every single): {bank, prog, tix} or null
+function tixOf(f) {
+  if (!f || f.length !== 37 || f[0] !== 0xF0 || f[1] !== 0x7D || f[2] !== 0x49 || f[3] !== 0x58 || f[4] !== 0x02 || f[36] !== 0xF7) return null;
+  let c = 0;
+  for (let i = 4; i < 35; i++) c += f[i];
+  return (c & 0x7F) === f[35] ? { bank: f[5], prog: f[6], tix: Array.from(f.subarray(7, 35)) } : null;
+}
 // an extension frame: {prog, bank, x (EXT.N bytes: a shorter frame's rest the defaults), ok (checksum)} or null
 function parseExt(f) {
+  if (tixOf(f)) return null;             // (InfeKTIr's page C frame: the same head, its type 02)
   if (f.length < 10 || f[0] !== 0xF0 || f[1] !== 0x7D || f[2] !== 0x49 || f[3] !== 0x58 || f[4] < 1 || f[f.length - 1] !== 0xF7) return null;
   const n = f[7];
   if (f.length !== 10 + n) return null;
@@ -1876,6 +1904,9 @@ function exportFrames(items, opts = {}) {
     const d = opts.compat ? compatData(it.data, it.x).data : it.data;
     out.push(buildSingle(d, it.prog, it.bank == null ? 1 : it.bank));
     if (!opts.compat && !isDefaultExt(it.x)) out.push(buildExt(it.x, it.prog, it.bank == null ? 1 : it.bank));
+    // (InfeKTIr) the single's page C bytes after it, zeros too: the frame says the single is ours, so that a file
+    // read back keeps what the 256 bytes carry of the bigger model (parseFile0, tiMap)
+    if (!opts.compat && TI_CAPS) out.push(tixFrame(it.tix, it.bank == null ? 1 : it.bank, it.prog));
   }
   return out;
 }
@@ -2018,9 +2049,155 @@ function previewNotes(mode, root) {      // mode "off" | "note" | "chord" (a maj
   return mode === "note" ? [root] : mode === "chord" ? [root, root + 4, root + 7].filter((x) => x < 128) : [];
 }
 function chMsg(status, ch, a, b) { return Uint8Array.from([status | (ch & 15), a & 0x7F, b & 0x7F]); }
+// ---- the bigger model's singles for the engine's own bytes (InfeKTIr-FM1; measured against the reference, firmware
+// docs/s3-port.md). parseFile runs tiMap on what it read: a converted single gets the bytes the engine reads the bigger
+// model's things from, and its page C bytes (tix) for their frame; caps names what the firmware at hand plays of the
+// parts that need memory (wt the table oscillators, tape, rv its reverb, fb its filter bank): the FM-1's none, the
+// S3 variant's emulator all (setTiCaps)
+let TI_CAPS = { fb: 1, tape: 1, rv: 1 };   // (InfeKTIr-FM1: the filter bank from 1.0.8, the tape delay and the reverb from 1.0.9; not wt: its tables are WTL's)
+function setTiCaps(c) { TI_CAPS = c; }
+// a single's page C for the engine (app.c tix_frame): F0 7D 49 58 02 bb pp <28 bytes> cs F7; bb 7F the edit buffer
+function tixFrame(tix, bank, slot) {
+  const b = [0x02, bank, slot, ...(tix && tix.length === 28 ? tix : new Array(28).fill(0))];
+  return Uint8Array.from([0xF0, 0x7D, 0x49, 0x58, ...b, b.reduce((x, y) => x + y, 0) & 0x7F, 0xF7]);
+}
+function tiMap(r, bytes, caps = {}) {
+  const mid = bytes[0] === 0x4D && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64;
+  const big = (mid ? framesOfMid(bytes) : framesOfSyx(bytes)).filter(isBigSingle);
+  const conv = r.singles.filter((s) => s.conv);
+  // A classic single (one block) has no use for the bytes this variant reads the bigger model's things from, and
+  // may hold anything there: cleared, so that none of them is played by accident; and its boost's tune is held
+  // to 111 (112 and up with an intensity is the Character types' code here: sy_fx.c ti_chr)
+  r.singles.filter((s) => !s.conv && !s.ours && s.data).forEach((s) => {
+    for (const k of [1, 2, 103, 128 + 29, 128 + 59, 128 + 62, 128 + 63]) s.data[k] = 0;
+    if (s.data[128 + 98] > 111) s.data[128 + 98] = 111;
+  });
+  if (big.length !== conv.length) return 0;                  // (a multi dump's repeats left out: not matched up)
+  let n = 0;
+  conv.forEach((s, k) => {
+    const d = big[k].subarray(266 + 248, 266 + 252);
+    for (let i = 0; i < 4; i++) s.data[97 + i] = d[i];
+    if (d[0]) { s.notes.push(`unison from the second block: ${d[0] + 1} voices`); n++; }
+    // Page B 99 is the classic model's input ring modulator, which fades the patch itself out as it rises. The
+    // bigger model has a "Ring Modulator Mix" there that does nothing by itself (measured: a sine at 32, 64, 127
+    // comes out unchanged, with its filter bank off and on), so it is cleared: 38 of a 128-single set were silent
+    if (s.data[128 + 99]) s.data[128 + 99] = 0;
+    // the oscillators' models (C30, C35) into the two bytes the engine's HyperSaw reads (synth.h SY_TI_HS: page B
+    // 62, 63; 1 = HyperSaw, played; the other models still play as the classic oscillator)
+    const m1 = big[k][266 + 30], m2 = big[k][266 + 35], c = big[k].subarray(266, 266 + 128);
+    s.data[128 + 62] = m1 === 1 ? 1 : 0; s.data[128 + 63] = m2 === 1 ? 1 : 0;
+    // 2 = Wavetable and the other models that play a table: 3 Wave PWM, 4 / 5 Grain Simple / Complex, 6 / 7
+    // Formant Simple / Complex (synth.h SY_TI_WT: B 62 bit 5, B 63 bit 6; the table in the oscillator's wave byte,
+    // the index in its shape byte, as the bigger model has them; B 23 / B 24: the model - 2 in bits 4-6, the
+    // Interpolation / 8 in bits 0-3; for 4-7 the Formant Shift goes into the oscillator's pulse-width byte, which
+    // those models do not use). Played once the table is in the emulator (s.wt: the tables)
+    s.wt = [];
+    s.wtl = m1 >= 2 && m1 <= 7 ? big[k][9 + 19] : m2 >= 2 && m2 <= 7 ? big[k][9 + 24] : null; s.wtlo = s.wtl != null && !(m1 >= 2 && m1 <= 7) ? 1 : 0;   // (osc 1's table, for the FM-1's small table oscillator: the page's wtlData)
+    const MODEL = ["", "", "wavetable", "wave PWM", "grain simple", "grain complex", "formant simple", "formant complex"];
+    // (the table numbers from the dump itself: the conversion holds a wave byte to the classic 0 .. 64)
+    if (caps.wt && m1 >= 2 && m1 <= 7) { s.data[128 + 62] |= 32; s.data[128 + 23] = (m1 - 2) << 4 | Math.min(c[44] >> 3, 15); s.data[19] = Math.min(big[k][9 + 19], 99);
+                              if (m1 >= 4) s.data[18] = c[42]; s.wt.push(s.data[19]);
+                              s.data[1] = m1 === 5 || m1 === 7 ? c[37] : 0;   // (the complex models' Formant Spread: A1, osc 2's A2)
+                              if ((m1 === 5 || m1 === 7) && c[43]) s.notes.push(`osc 1 local detune ${c[43]} not played`); }
+    if (caps.wt && m2 >= 2 && m2 <= 7) { s.data[128 + 63] |= 64; s.data[128 + 24] = (m2 - 2) << 4 | Math.min(c[64] >> 3, 15); s.data[24] = Math.min(big[k][9 + 24], 99);
+                              if (m2 >= 4) s.data[23] = c[62]; s.wt.push(s.data[24]);
+                              s.data[2] = m2 === 5 || m2 === 7 ? c[57] : 0;
+                              if ((m2 === 5 || m2 === 7) && c[63]) s.notes.push(`osc 2 local detune ${c[63]} not played`); }
+    if (!caps.wt) [m1, m2].forEach((m, o) => { if (m >= 2 && m <= 7) s.notes.push(`osc ${o + 1} ${MODEL[m]}: played as the classic oscillator`); });
+    if (s.wt.length) s.notes.push([m1, m2].map((m, o) => m >= 2 && m <= 7 ? `osc ${o + 1} ${MODEL[m]} (table ${o ? s.data[24] : s.data[19]})` : "").filter((x) => x).join(", "));
+    // the bigger model's delay modes have no reverbs among them: Off, Simple, the four ratios, the 17 patterns;
+    // the classic byte has its three reverbs at 2-4, so 2 and up sit 3 higher there
+    if (s.data[112] >= 2) s.data[112] = Math.min(s.data[112] + 3, 25);
+    // its tape delay (C10: 1 Tape Clocked, 2 Tape Free, 3 Tape Doppler) in place of the classic one
+    // (sy_ti_tape.inc reads: B62 bit 6 tape; B20 the type and the ratio; A116 the send; A114 the time or the two
+    // clocks; A118 the bandwidth; A115, A117, A119 as they are). The classic delay's mode and send go to 0
+    s.tape = !!caps.tape && c[10] >= 1 && c[10] <= 3 && s.data[112] > 0 && s.data[113] > 0;
+    if (s.tape) {
+      s.data[128 + 62] |= 64;
+      s.data[128 + 20] = c[10] | Math.min(c[12], 6) << 2;
+      s.data[116] = s.data[113]; s.data[113] = 0; s.data[112] = 0;
+      if (c[10] === 1) s.data[114] = Math.min(c[13], 5) | Math.min(c[14], 5) << 3;
+      s.data[118] = c[17];
+      s.notes.push("tape delay: " + ["", "clocked", "free", "doppler (as free)"][c[10]]);
+    }
+    // its reverb, beside the delay (sy_fx.c SY_TI_RV): C1 mode, C2 send, C3 room, C4 time, C5 damping, C6 colour,
+    // C7 pre-delay or C8 its clock, C9 feedback into the bytes that engine reads
+    if (caps.rv && c[1] >= 1 && c[1] <= 3 && c[2] > 0) {
+      s.data[128 + 62] |= c[1] << 1 | (c[3] & 3) << 3; s.data[128 + 63] |= (c[9] >> 2) << 1;
+      s.data[128 + 28] = c[2]; s.data[128 + 51] = c[4]; s.data[128 + 52] = c[5]; s.data[128 + 53] = c[6]; s.data[128 + 122] = c[8] ? 96 + Math.min(c[8], 16) : Math.min(c[7], 92);   // (its clock C8, else its pre-delay: past 92 the longest room's limit)
+      s.notes.push("reverb beside the delay");
+    } else { s.data[128 + 28] = 0; s.data[128 + 51] = 0; s.data[128 + 52] = 0; s.data[128 + 53] = 64; s.data[128 + 122] = 0; }
+    // its filter bank (C19 the type, C20 mix, C21 frequency, C22 stereo phase, C25 resonance, C23 / C24 the shifter's
+    // shapes) into the bytes sy_ti_fbank.inc reads; four types are played: ring modulator, frequency shifter,
+    // vowel, comb
+    {
+      // (types 5 to 11, the filters: their type or poles byte C23 in B29's bits 4-6, seven steps; 9 to 11's slope
+      // C24 in the stereo phase's byte, which does nothing to them)
+      const ft = c[19], on = !!caps.fb && ft >= 1 && ft <= 11 && c[20] > 0, flt = ft >= 5;
+      s.data[128 + 29] = on ? ft | (ft === 2 ? (c[24] >> 4) << 4 : flt ? Math.round(c[23] * 6 / 127) << 4 : 0) : 0;
+      s.data[128 + 37] = on ? c[20] : 0; s.data[128 + 38] = on ? c[21] : 0; s.data[128 + 39] = on ? (ft >= 9 ? c[24] : c[22]) : 64;
+      s.data[128 + 40] = on ? (ft === 2 ? c[23] : c[25]) : 0;
+      if (on) s.notes.push("filter bank: " + ["", "ring modulator", "frequency shifter", "vowel filter", "comb filter", "1 pole filter (played as 2 pole)", "2 pole filter",
+                                               "4 pole filter", "6 pole filter", "low pass, variable slope", "high pass, variable slope", "band pass, variable slope"][ft]);
+    }
+    {
+      // its Character type (C26): 0 is the classic boost (B97 intensity, B98 tune, the tune held to 111); 1 to 6 are
+      // fixed responses, given as B98 = 112 with the type in B97; 7, the stereo widener, as B98 = 113 + its tune in
+      // eight steps with its intensity in B97; 8, the speaker cabinet, as B98 = 121 + its tune in five steps with its
+      // intensity in B97 (sy_fx.c SY_TI_CHR)
+      const ct = big[k][266 + 26], CN = ["", "vintage 1", "vintage 2", "vintage 3", "pad", "lead", "bass", "stereo widener", "speaker cabinet"];
+      if (ct >= 1 && ct <= 6) { s.data[128 + 97] = ct; s.data[128 + 98] = 112; s.notes.push("character: " + CN[ct]); }
+      else if (ct === 7) { if (s.data[128 + 97]) s.notes.push("character: stereo widener"); s.data[128 + 98] = 113 + Math.round(Math.min(s.data[128 + 98], 127) * 7 / 127); }
+      else if (ct === 8) { if (s.data[128 + 97]) s.notes.push("character: speaker cabinet (from a table: rough)"); s.data[128 + 98] = 121 + Math.round(Math.min(s.data[128 + 98], 127) * 4 / 127); }
+      else if (ct > 8) { s.data[128 + 97] = 0; s.data[128 + 98] = 32; }
+      else if (s.data[128 + 98] > 111) s.data[128 + 98] = 111;
+    }
+    {
+      // its chorus type (A103): 1 is the classic chorus; 0 is none whatever the mix says (MEASURED, cho1); 3 to 6
+      // (hyper, air, vibrato, rotary) are other effects, which the engine plays by that byte (sy_fx.c ti_cho2) with
+      // the mix that switches each of them in A105: Mix 2 (A104) for hyper and rotary, always on for vibrato
+      // (MEASURED, cho4, cho5, cho8)
+      const cy = s.data[103], YN = ["", "", "vintage", "hyper", "air", "vibrato", "rotary"];
+      if (cy === 2 && s.data[105]) {
+        // the vintage chorus through the classic one. MEASURED (cho2, cho3): standing still it is a comb of 3.05 ms
+        // and a gain of 0.7 at Mix 2 = 127, whatever its Mix says; none at Mix 2 = 0 or with the cross-over at 127;
+        // the classic chorus gives that comb at a delay of 18 and a mix of 56. ASSUMPTION: its rate, depth and
+        // shape as the classic one's, the two bytes between their ends along a line
+        const m = Math.round(56 * s.data[104] / 127 * (1 - s.data[111] / 127));
+        s.data[105] = m; s.data[108] = 18; s.data[109] = 64;
+        if (m) s.notes.push("chorus: vintage, played through the classic chorus");
+      } else if (cy >= 3 && cy <= 6) {
+        if (cy !== 4) s.data[105] = cy === 5 ? 127 : s.data[104];
+        if (cy === 6 && s.data[105]) s.notes.push("chorus: rotary, approximate");
+      } else if (cy !== 1) s.data[105] = 0;
+      if (cy < 3 || cy > 6) s.data[103] = 0;
+    }
+    // its ring modulator's volume is A50, where the classic model has it at A38 (MEASURED, rm1: on the bigger model
+    // A38 does nothing, A50 at 127 adds the ring modulator; the engine reads A38)
+    s.data[38] = s.data[50]; s.data[50] = 0;
+    if (s.data[38]) s.notes.push(`ring modulator volume ${s.data[38]}`);
+    // the bytes of its page C that the engine reads by themselves (synth.h SY_TI_X: Envelope 3 and 4, C80-C89, and
+    // the matrix's further destinations and amounts, C90-C107): kept with the single and sent after it (tixFrame)
+    s.tix = Array.from(c.subarray(80, 108));
+    {
+      const used = [64, 67, 72, 103, 106, 109].some((b) => s.data[128 + b] === 38 || s.data[128 + b] === 39);
+      let more = 0;
+      for (let q = 90; q <= 106; q += 2) if (c[q] && c[q + 1] !== 64) more++;
+      if (used) s.notes.push("modulation from Envelope 3 or 4");
+      if (more) s.notes.push(`${more} further modulation destination${more > 1 ? "s" : ""}`);
+    }
+    // its Distortion Mix (C72; sy_fx.c SY_TI_DMIX reads 127 - mix in B59)
+    s.data[128 + 59] = s.data[128 + 100] ? 127 - big[k][266 + 72] : 0;
+    if (s.data[128 + 59] && s.data[128 + 100]) s.notes.push(`distortion mix ${big[k][266 + 72]}`);
+    if (m1 === 1 || m2 === 1) s.notes.push("HyperSaw: osc " + [m1 === 1 ? "1" : "", m2 === 1 ? "2" : ""].filter((x) => x).join(" and "));
+  });
+  return n;
+}
+
+
 return { SX, BU, sxSum, isSingle, nameOf, buildSingle, framesOfSyx, framesOfMid, parseFile, plan, slotName, buMsg, buReply,
          EXT, isDefaultExt, buildExt, parseExt, compatData, exportFrames, syxOf, midOf, fileSafe, dumpLetter, bankByte, backupBanks, banksOf, parseSlots,
-         BIG, isBigSingle, bigConvert, BIG_SPEC, pyRound, noteName, previewNotes, chMsg };
+         BIG, isBigSingle, bigConvert, BIG_SPEC, pyRound, noteName, previewNotes, chMsg, tixFrame, tixOf, tiMap, setTiCaps };
 })();
 if (typeof module !== "undefined") module.exports = BK;
 </script>
@@ -4134,6 +4311,156 @@ const bk = (() => {
     return !!r && (r.args[1] === 0 || (retry && r.args[1] === 4));
   }
   self.sendExt = sendExt;
+  // a patch's page C bytes (InfeKTIr-FM1: BK.tixFrame; tix null: none, zeros) for slot prog of bank (0x7F: the edit
+  // buffer; 0x7E: the store writes what was staged): true when taken. A firmware without them does not answer: false
+  async function sendTix(L, tix, bank, prog) {
+    const want = (r) => r.cmd === BU.R_TACK && r.args[0] === bank && r.args[1] === prog;
+    let r = await L.ask(BK.tixFrame(tix, bank, prog), want, ACK_MS);
+    if (!r) r = await L.ask(BK.tixFrame(tix, bank, prog), want, ACK_MS);
+    return !!r && r.args[2] === 0;
+  }
+  self.sendTix = sendTix;
+  // ---- InfeKTIr-FM1: the table oscillator's frames (firmware app.c wf_get; engine synth.h SY_TI_WTL). The FM-1 keeps
+  // WTL.N records of the user-wave form (64 harmonics); osc 1 of a patch plays a row of them as its table (wave 64 +
+  // frame). The tables are the player's own (a file: { names, t: { number: { n, len, b64: zlib-packed 16-bit frames } } },
+  // never part of this page). Before an upload the page puts the frames of the tables its patches name on the FM-1,
+  // as many of each as the room allows, and keeps the list of them in the last record ("D1", count, then table, first
+  // frame, frames). A patch whose table is there goes out with osc 1 pointed at it (wtlData); any other as it is.
+  // (1.0.6: the short record, 140 bytes: the wave record's head, its byte 11 = C8, then a byte a harmonic for the
+  // level, 0 none, else 2 x 10^(-(255 - a) x 0.3 / 20), and a byte for the phase; 378 of them, the last three the list:
+  // "D1", count, then table, first frame low and high, frames)
+  const WTL = { N: 378, DIR: 375, REC: 140, pack: null, dir: null, link: null };
+  function wtlRec(amp, phs, name, trimDb) {
+    const r = new Uint8Array(WTL.REC), w = WV.record(amp, phs, name, trimDb);
+    r.set(w.subarray(0, 11)); r[11] = 0xC8;
+    for (let k = 0; k < 64; k++) {
+      const a = amp[k] > 0 ? Math.round(255 + 20 * Math.log10(amp[k] / 2) / 0.3) : 0;
+      r[12 + 2 * k] = Math.max(0, Math.min(255, a)); r[13 + 2 * k] = Math.round(phs[k] * 256) & 0xFF;
+    }
+    return r;
+  }
+  const wtlMsg = (cmd, fi, body = []) => {
+    const b = [cmd, fi >> 7, fi & 0x7F, ...body];
+    return Uint8Array.from([0xF0, 0x7D, 0x49, 0x58, ...b, ...(cmd === 3 ? [b.reduce((x, y) => x + y, 0) & 0x7F] : []), 0xF7]);
+  };
+  const wtlAck = (fi) => (r) => r.cmd === 0x57 && r.args[0] === (fi >> 7) && r.args[1] === (fi & 0x7F);
+  async function wtlWrite(L, fi, rec) {
+    const m = wtlMsg(3, fi, WV.pack7(Array.from(rec)));
+    let r = await L.ask(m, wtlAck(fi), ACK_MS);
+    if (!r) r = await L.ask(m, wtlAck(fi), ACK_MS);
+    return !!r && r.args[2] === 0;
+  }
+  async function wtlRead(L, fi) {          // a record's 268 bytes, or null (no answer: a firmware without them)
+    let got = null;
+    const off = listen(L.input, (e) => {
+      const f = e.data;
+      if (f.length > 9 && f[1] === 0x7D && f[2] === 0x49 && f[3] === 0x58 && f[4] === 3 && f[5] === (fi >> 7) && f[6] === (fi & 0x7F))
+        try { got = Uint8Array.from(WV.unpack7(Array.from(f.subarray(7, f.length - 2)), WTL.REC)); } catch (_) { got = null; }
+    });
+    try { const r = await L.ask(wtlMsg(4, fi), wtlAck(fi), ACK_MS); return r && r.args[2] === 0 ? got : null; } finally { off(); }
+  }
+  function wtlDirParse(r) {                // (r: the three list records, one after another)
+    const d = new Map();
+    if (r && r[0] === 0x44 && r[1] === 0x31) for (let k = 0; k < r[2] && 6 + 4 * k < r.length; k++) d.set(r[3 + 4 * k], { base: r[4 + 4 * k] | r[5 + 4 * k] << 8, n: r[6 + 4 * k] });
+    return d;
+  }
+  function wtlDirBuild(d) {
+    const r = new Uint8Array(3 * WTL.REC);
+    r[0] = 0x44; r[1] = 0x31; r[2] = d.size;
+    [...d].forEach(([t, v], k) => { r[3 + 4 * k] = t; r[4 + 4 * k] = v.base & 0xFF; r[5 + 4 * k] = v.base >> 8; r[6 + 4 * k] = v.n; });
+    return r;
+  }
+  async function wtlDirRead(L) {           // the list on the FM-1 (WTL.dir), or null: a firmware without the frames
+    const r = new Uint8Array(3 * WTL.REC);
+    for (let k = 0; k < 3; k++) {
+      const p = await wtlRead(L, WTL.DIR + k);
+      if (!p) { WTL.dir = null; return null; }
+      r.set(p, k * WTL.REC);
+    }
+    WTL.dir = wtlDirParse(r); WTL.link = L;
+    return WTL.dir;
+  }
+  async function wtlDirWrite(L, d) {
+    const r = wtlDirBuild(d);
+    let ok = true;
+    for (let k = 0; k < 3; k++) ok = (await wtlWrite(L, WTL.DIR + k, r.subarray(k * WTL.REC, (k + 1) * WTL.REC))) && ok;
+    return (await sendTix(L, null, 0x7E, 0)) && ok;
+  }
+  const wtlUsed = (d) => { let u = 0; for (const v of d.values()) u = Math.max(u, v.base + v.n); return u; };
+  async function wtlFrames(e) {            // a table of the file: its frames as Int16Array
+    const bin = Uint8Array.from(atob(e.b64), (c) => c.charCodeAt(0));
+    const buf = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+    const s = new Int16Array(buf);
+    return Array.from({ length: Math.min(e.n, Math.floor(s.length / e.len)) }, (_, k) => s.subarray(k * e.len, (k + 1) * e.len));
+  }
+  async function wtlEnsure(L, list) {      // the tables of these singles on the FM-1, as far as there is room
+    const want = [...new Set(list.map((s) => s.wtl).filter((t) => t != null))];   // (s.wtl: the table osc 1 plays, or else osc 2: tiMap)
+    if (!want.length) return;
+    if ((!WTL.dir || WTL.link !== L) && !(await wtlDirRead(L))) return;   // (none: this firmware has no table oscillator)
+    const dir = WTL.dir;
+    if (!WTL.pack) { if (want.some((t) => !dir.has(t))) log("Wavetables: no file loaded, " + want.filter((t) => !dir.has(t)).length + " table(s) not on the FM-1: those patches play the classic oscillator"); return; }
+    const add = want.filter((t) => !dir.has(t) && WTL.pack.t[t]);
+    if (!add.length) return;
+    let used = wtlUsed(dir), wrote = 0;
+    const per = Math.max(2, Math.min(16, Math.floor((WTL.DIR - used) / add.length)));
+    for (const t of add) {
+      const fr = await wtlFrames(WTL.pack.t[t]), n = Math.max(2, Math.min(per, fr.length));
+      if (!fr.length) continue;
+      if (used + n > WTL.DIR) { log("Wavetables: no room left on the FM-1 for table " + t + " and those after it"); break; }
+      const pk = fr.map((x) => x.reduce((a, v) => Math.max(a, Math.abs(v)), 0)), top = Math.max(1, ...pk);
+      st.say("b_ext_sending", { k: wrote + 1, n: add.length });
+      for (let j = 0; j < n; j++) {
+        const k = fr.length === 1 ? 0 : Math.round(j * (fr.length - 1) / (n - 1));
+        let rec;
+        try {
+          const hm = WV.harmonics(Array.from(fr[k], (v) => v / 32768));
+          rec = wtlRec(hm.amp, hm.phs, "T" + t + " " + (j + 1) + "/" + n, 20 * Math.log10(Math.max(pk[k], 1) / top));
+        } catch (_) { rec = new Uint8Array(WTL.REC); }       // (a silent frame: none, the FM-1 plays a sine there)
+        if (!(await wtlWrite(L, used + j, rec))) { log("Wavetables: the FM-1 did not take a frame of table " + t); return; }
+      }
+      dir.set(t, { base: used, n }); used += n; wrote++;
+    }
+    if (wrote) {
+      await wtlDirWrite(L, dir);
+      wtlShow();
+      log("Wavetables: " + wrote + " table(s) sent, " + used + " of " + WTL.DIR + " frames used on the FM-1");
+    }
+  }
+  function wtlData(s) {                    // the single's bytes as they go out: osc 1 on its table's frames, if there
+    const d = WTL.dir && s.wtl != null ? WTL.dir.get(s.wtl) : null;
+    if (!d) return s.data;
+    const o = Uint8Array.from(s.data), id = 64 + d.base;
+    if (s.wtlo) { o[128 + 63] |= 64; o[24] = id & 0x7F; o[128 + 24] = d.n | (id >> 7) << 5; }   // (osc 2 plays it)
+    else { o[128 + 62] |= 32; o[19] = id & 0x7F; o[128 + 23] = d.n | (id >> 7) << 5; }
+    return o;
+  }
+  function wtlShow() {                     // the Wavetables tab's line on what the FM-1 holds
+    const d = WTL.dir;
+    $w("wtdev").textContent = d ? d.size + " table(s) on the FM-1, " + wtlUsed(d) + " of " + WTL.DIR + " frames used" : "the FM-1's tables: not read";
+  }
+  $w("wtread").onclick = async () => {
+    if (busy || !(await ensureLink())) return;
+    if (!(await wtlDirRead(self.link))) $w("wtdev").textContent = "this firmware has no table oscillator (or it did not answer)";
+    else wtlShow();
+  };
+  $w("wtclear").onclick = async () => {
+    if (busy || !(await ensureLink())) return;
+    if (!confirm("Remove all TI wavetables from the FM-1? Patches that use one play the classic oscillator until they are uploaded again.")) return;
+    const ok = await wtlDirWrite(self.link, new Map());
+    WTL.dir = ok ? new Map() : null; WTL.link = self.link;
+    if (ok) wtlShow(); else $w("wtdev").textContent = "the FM-1 did not take it";
+  };
+  self.wtl = { WTL, wtlEnsure, wtlData, wtlDirParse, wtlDirBuild, wtlMsg };
+  $w("wtpack").onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const p = JSON.parse(await f.text());
+      if (!p || !p.t) throw new Error("no tables in it");
+      WTL.pack = p;
+      $w("wtinfo").textContent = Object.keys(p.t).length + " tables loaded (sent to the FM-1 as patches need them)";
+    } catch (err) { WTL.pack = null; $w("wtinfo").textContent = "not a wavetable file: " + (err && err.message || err); }
+  };
   const errKey = (e) => ERR[e] || "b_refused";
 
   async function upload() {
@@ -4153,6 +4480,7 @@ const bk = (() => {
     $b("prog").hidden = false; $b("prog").max = send.length; $b("prog").value = 0;
     let saved = 0, failed = null;        // failed: () => its text
     const L = self.link;                 // (this upload's link: a port lost meanwhile answers null)
+    await wtlEnsure(L, send.map((x) => x.s));   // (the tables these patches play, first)
     const armed = await L.ask(BK.buMsg(BU.ARM, bank, send.length >> 7, send.length), (r) => r.cmd === BU.R_ARM, ACK_MS);
     if (!armed || armed.args[1] !== 0) {
       failed = armed ? () => t("b_refusedbank") : () => t("b_noanswer");
@@ -4162,8 +4490,8 @@ const bk = (() => {
         const { s, slot } = send[k], sn = BK.slotName(bank, slot);
         st.say("b_sending", { k: k + 1, n: send.length, slot: sn, name: s.name, p: DEV.port });
         s.st = { k: "b_st_sending" }; render();
-        let r = await L.ask(BK.buildSingle(s.data, slot), ackFor(slot), ACK_MS);
-        if (!r) r = await L.ask(BK.buildSingle(s.data, slot), ackFor(slot), ACK_MS);   // (once more: a frame lost)
+        let r = await L.ask(BK.buildSingle(wtlData(s), slot), ackFor(slot), ACK_MS);
+        if (!r) r = await L.ask(BK.buildSingle(wtlData(s), slot), ackFor(slot), ACK_MS);   // (once more: a frame lost)
         if (!r) { s.st = { c: "err", k: "b_st_noanswer" }; failed = () => t("b_stopped_at", { slot: sn }); break; }
         if (r.args[1] !== 0) {
           const ek = errKey(r.args[1]);
@@ -4183,6 +4511,11 @@ const bk = (() => {
         st.say("b_ext_sending", { k: k + 1, n: xs.length });
         if (!(await sendExt(L, s.x, slot))) log(t("b_ext_err", { slot: BK.slotName(bank, slot) }));
       }
+      // and every written slot's page C bytes (a classic single's: zeros, so that none stay from the patch before)
+      for (const { s, slot } of send) {
+        if (stop || !(s.st && s.st.c === "ok")) continue;
+        if (!(await sendTix(L, s.tix, bank, slot))) { log("TI bytes not taken: " + BK.slotName(bank, slot)); break; }
+      }
     }
     if (armed) {                         // the end: the last store object written, the count confirmed
       st.say("b_flashing");
@@ -4196,6 +4529,9 @@ const bk = (() => {
     }
     busy = false;
     $b("prog").hidden = true;
+    // (InfeKTIr) a bank written whole: the list is done with, emptied as "Clear list" does (the log stays: it says
+    // what was saved); after a failure or a stop it stays, to try again
+    if (!failed && !stop && armed) { pvStop(); singles = []; cur = -1; }
     render();
     const n = saved;
     if (failed) { const f = failed; st.fn(() => f() + (n ? t("b_saved_in", { n, bank: B }) : ""), true); }
@@ -4270,13 +4606,14 @@ const bk = (() => {
       const x = pvWant, seq = pvSeq;
       pvWant = null;
       const L = self.link;
-      let r = await L.ask(BK.buildSingle(x.data, x.prog, 0), ackFor(x.prog), ACK_MS);
-      if (!r && seq === pvSeq && self.link === L) r = await L.ask(BK.buildSingle(x.data, x.prog, 0), ackFor(x.prog), ACK_MS);
+      let r = await L.ask(BK.buildSingle(wtlData(x), x.prog, 0), ackFor(x.prog), ACK_MS);
+      if (!r && seq === pvSeq && self.link === L) r = await L.ask(BK.buildSingle(wtlData(x), x.prog, 0), ackFor(x.prog), ACK_MS);
       if (seq !== pvSeq) continue;       // (a newer one asked meanwhile: that one)
       if (!r) { st.say("b_noanswer", null, true); break; }
       if (r.args[1]) { st.say(errKey(r.args[1]), null, true); continue; }
       if (r.args[2]) { st.say("b_inupload", { bank: BK.dumpLetter(r.args[2] - 1) }, true); continue; }
       if (!BK.isDefaultExt(x.x) && (L.ver | 0) >= 2) await sendExt(L, x.x, x.prog);   // (its shimmer too)
+      if (x.tix && x.tix.some((v) => v)) await sendTix(L, x.tix, BU.EDIT, 0);        // (and its page C bytes)
       if (seq !== pvSeq) continue;
       st.say("b_pvok", { name: x.name, conv: x.conv ? t("b_pvconv") : "" });
       pvPlay(x, seq);
@@ -4332,21 +4669,22 @@ const bk = (() => {
   let xItems = [], xBank = 0, xFull = false, xStop = false;
   // one patch from the FM-1: {status (0 sent, 1 empty, 2 none such), data, x (null: none), name} or null (no answer)
   async function dump(L, bank, slot) {
-    let single = null, ext = null;
+    let single = null, ext = null, tix = null;
     const off = listen(L.input, (e) => {
       const f = e.data;
       if (BK.isSingle(f)) single = Uint8Array.from(f);
+      else if (f.length === 37 && f[1] === 0x7D && f[2] === 0x49 && f[3] === 0x58 && f[4] === 0x02) tix = Array.from(f.subarray(7, 35));
       else { const p = BK.parseExt(f); if (p && p.ok) ext = p; }
     });
     try {
       const want = (r) => r.cmd === BU.R_DUMP && r.args[0] === (bank & 0x7F) && r.args[1] === (slot & 0x7F);
       let r = await L.ask(BK.buMsg(BU.DUMP, bank, slot), want, ACK_MS);
-      if (!r) { single = ext = null; r = await L.ask(BK.buMsg(BU.DUMP, bank, slot), want, ACK_MS); }
+      if (!r) { single = ext = tix = null; r = await L.ask(BK.buMsg(BU.DUMP, bank, slot), want, ACK_MS); }
       if (!r) return null;
       const status = r.args[2] | 0;
       if (status || !single || BK.sxSum(single) !== single[265]) return { status: status || 3 };
       const data = single.slice(9, 265);
-      return { status: 0, data, x: (r.args[3] & 1) && ext ? ext.x : null, name: BK.nameOf(data) };
+      return { status: 0, data, x: (r.args[3] & 1) && ext ? ext.x : null, tix: (r.args[3] & 2) && tix ? tix : null, name: BK.nameOf(data) };
     } finally { off(); }
   }
   self.dump = dump;
@@ -4359,7 +4697,7 @@ const bk = (() => {
       onEach(k, slots.length, slots[k]);
       const r = await dump(L, bank, slots[k]);
       if (!r) { failed = slots[k]; break; }
-      if (r.status === 0) items.push({ bank, slot: slots[k], data: r.data, x: r.x, name: r.name, sel: true });
+      if (r.status === 0) items.push({ bank, slot: slots[k], data: r.data, x: r.x, tix: r.tix, name: r.name, sel: true });
       else empty++;
     }
     return { items, empty, failed };
@@ -4370,7 +4708,7 @@ const bk = (() => {
   const xCompat = () => $("x-compat").checked;
   const xExt = () => (xCompat() ? "_compat." : ".") + $("x-fmt").value;
   // the items as frames: their slots as program numbers, the bank byte of their bank (the edit buffer: 00, 00)
-  const xFrames = (items) => BK.exportFrames(items.map((it) => ({ data: it.data, x: it.x, prog: it.bank === BU.EDIT ? 0 : it.slot,
+  const xFrames = (items) => BK.exportFrames(items.map((it) => ({ data: it.data, x: it.x, tix: it.tix, prog: it.bank === BU.EDIT ? 0 : it.slot,
                                                                    bank: BK.bankByte(it.bank) })), { compat: xCompat() });
   function xFile(frames) { return $("x-fmt").value === "mid" ? BK.midOf(frames) : BK.syxOf(frames); }
   function save(name, bytes) {
@@ -4541,7 +4879,8 @@ const org = (() => {
     return { ...it, data: d, name: BK.nameOf(d) };
   }
   const same = (a, b) => (!a && !b) || (!!a && !!b && !!a.data && !!b.data && a.data.every((v, i) => v === b.data[i]) &&
-                          BK.EXT.DEF.every((v, i) => (a.x && i < a.x.length ? a.x[i] : v) === (b.x && i < b.x.length ? b.x[i] : v)));
+                          BK.EXT.DEF.every((v, i) => (a.x && i < a.x.length ? a.x[i] : v) === (b.x && i < b.x.length ? b.x[i] : v)) &&
+                          Array.from({ length: 28 }, (_, i) => ((a.tix && a.tix[i]) | 0) === ((b.tix && b.tix[i]) | 0)).every((v) => v));
   // local banks: {name, file, slots: Array(N) of item or null, dirty}
   const LB = { banks: [], cur: -1 };
   // the FM-1's banks: slots as read (null empty, else {name, data?, x?}; data null until read), pending: slot -> item
@@ -4642,7 +4981,7 @@ const org = (() => {
         const r = await bk.readSlots(L, b, [...Array(N).keys()], (k) => { prog(k, N); st.say("x_reading", { slot: slotName(b, k), k: k + 1, n: N }); }, () => stop);
         if (r.failed >= 0 || stop) { st.say(stop ? "org_stopped" : "x_noanswer", { slot: slotName(b, r.failed) }, !stop); ok = false; break; }
         const s = new Array(N).fill(null);
-        for (const it of r.items) s[it.slot] = { name: it.name, data: it.data, x: it.x && !BK.isDefaultExt(it.x) ? it.x : null };
+        for (const it of r.items) s[it.slot] = { name: it.name, data: it.data, x: it.x && !BK.isDefaultExt(it.x) ? it.x : null, tix: it.tix || null };
         DB.banks[b].slots = s; DB.banks[b].read = true;
       }
       render();
@@ -4667,7 +5006,7 @@ const org = (() => {
       st.say("x_reading", { slot: slotName(b, want[k]), k: k + 1, n: want.length });
       const r = await bk.dump(L, b, want[k]);
       if (!r) { st.say("x_noanswer", { slot: slotName(b, want[k]) }, true); ok = false; break; }
-      if (r.status === 0) DB.banks[b].slots[want[k]] = { name: r.name, data: r.data, x: r.x && !BK.isDefaultExt(r.x) ? r.x : null };
+      if (r.status === 0) DB.banks[b].slots[want[k]] = { name: r.name, data: r.data, x: r.x && !BK.isDefaultExt(r.x) ? r.x : null, tix: r.tix || null };
       else DB.banks[b].slots[want[k]] = null;   // (emptied on the FM-1 meanwhile)
     }
     busy = was; prog(null); render();
@@ -4697,7 +5036,7 @@ const org = (() => {
     }
     return out;
   }
-  const itemOf = (s, file) => item(s.data, s.x, { conv: !!s.conv, notes: s.notes || null, src: file });
+  const itemOf = (s, file) => item(s.data, s.x, { conv: !!s.conv, notes: s.notes || null, src: file, tix: s.tix || null });
   function groups(singles) {             // by bank byte when the same program comes in more than one bank
     const by = new Map();
     for (const s of singles) { if (!by.has(s.bank)) by.set(s.bank, []); by.get(s.bank).push(s); }
@@ -4935,12 +5274,16 @@ const org = (() => {
       }
       const xs = done.filter(([, it]) => it && it.x);   // (the extensions after all singles: one flash write)
       for (const [s, it] of xs) if (!stop && !(await bk.sendExt(L, it.x, s))) log(t("b_ext_err", { slot: slotName(b, s) }));
+      for (const [s, it] of done) {      // (each written slot's page C bytes; an emptied slot's: zeros)
+        if (stop) break;
+        if (!(await bk.sendTix(L, it ? it.tix : null, b, s))) { log("TI bytes not taken: " + slotName(b, s)); break; }
+      }
       st.say("b_flashing");
       const e = await L.ask(BK.buMsg(stop ? BU.CANCEL : BU.END), (r) => r.cmd === BU.R_END, END_MS);
       if (!e) { failed = failed || t("b_noend"); break; }
       if (e.args[3] === 3) { failed = failed || t("b_flashfail"); break; }
       for (const [s, it] of done) {      // (written: what the FM-1 holds now)
-        DB.banks[b].slots[s] = it ? { name: it.name, data: it.data, x: it.x } : null;
+        DB.banks[b].slots[s] = it ? { name: it.name, data: it.data, x: it.x, tix: it.tix || null } : null;
         DB.banks[b].pending.delete(s);
       }
       log(t("org_log_written", { bank: B, n: done.length }));
@@ -5068,7 +5411,7 @@ const org = (() => {
   const compat = () => $o("compat").checked;
   const ext = () => (compat() ? "_compat." : ".") + $o("fmt").value;
   function file(list) {                  // [{it, prog, bank}] -> the file's bytes
-    const fr = BK.exportFrames(list.map(({ it, prog, bank }) => ({ data: it.data, x: it.x, prog, bank })), { compat: compat() });
+    const fr = BK.exportFrames(list.map(({ it, prog, bank }) => ({ data: it.data, x: it.x, tix: it.tix, prog, bank })), { compat: compat() });
     return $o("fmt").value === "mid" ? BK.midOf(fr) : BK.syxOf(fr);
   }
   function saveAs(name, list) {
@@ -5121,7 +5464,7 @@ const org = (() => {
     if (!r || r.status) { st.say("b_noanswer", null, true); return; }
     if (!lbank()) newBank(t("org_newname", { n: LB.banks.length + 1 }));
     snap();
-    if (!place("L", [item(r.data, r.x, { src: "EDIT" })], sel.L.size === 1 ? [...sel.L][0] : -1)) { undo.pop(); return; }
+    if (!place("L", [item(r.data, r.x, { src: "EDIT", tix: r.tix || null })], sel.L.size === 1 ? [...sel.L][0] : -1)) { undo.pop(); return; }
     side = "L";
     st.say("org_copied", { n: 1 });
     render();
@@ -6411,7 +6754,7 @@ const PCT = (() => {
   }
   function fillBank() {
     const sel = $("pc-bank"), keep = sel.value;
-    sel.replaceChildren(new Option(t("pc_nobank"), ""), ...[..."ABCDEF"].map((l, k) => new Option(l, String(k))));
+    sel.replaceChildren(new Option(t("pc_nobank"), ""), ...[..."ABCD"].map((l, k) => new Option(l, String(k))));
     sel.value = keep;
   }
   function logLine(msgs) {

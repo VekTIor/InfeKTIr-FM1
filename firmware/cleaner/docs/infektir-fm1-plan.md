@@ -1,0 +1,132 @@
+# InfeKTIr-FM1: plan for the original FM-1 (decided 2026-12-23)
+
+InfeKTIr-FM1 is a separate fork of InfeKt-FM1 that aims at the bigger model (TI) instead of the classic reference.
+Where the two differ, the fork takes the TI's meaning. Nothing below is built for the original FM-1 yet; the S3
+variant (docs/s3-port.md) has each piece behind its own build switch.
+
+**The build: USB only.** No Bluetooth in InfeKTIr-FM1 on the original FM-1 (decided 2026-12-23): no radio code, so its
+flash and memory go to the synth. A USB MIDI keyboard still plays through the USB host mode. The S3 board later gets
+everything, Bluetooth included.
+
+| Item | Decision for the FM-1 | S3 switch / place |
+| --- | --- | --- |
+| TI singles: unison, delay mode, ring modulator mix | Always converted as the TI plays them (no switch) | `fm1/web/emu/s3_patches.js` |
+| Filter 1 analog 1 and 3 pole | Real modes in the firmware, TI meaning for every patch | `SY_TI_F1` |
+| HyperSaw | Full (nine saws), it costs voices; unison gives way first when a HyperSaw is on | `SY_TI_HS` |
+| Reverb beside the delay | Both, on the memory a build without Bluetooth has (to be measured); if the second ring does not fit, the one with the higher send | `SY_TI_RV` |
+| Wavetable oscillator | Proposed: the frame at the patch's index as a user wave, in the converter (not confirmed) | not built |
+
+Also decided: classic singles are translated to the TI's meaning on import (a classic reverb mode becomes the
+reverb slot, and so on); a native 512-byte patch is possible in the fork (on the FM-1 it halves the bank store).
+
+To measure before building, on the Windows PC (JieLi toolchain; the Bluetooth build needs AC79 SDK V1.2.1):
+1. the processor cost of a nine-saw voice on the device or its benchmark build;
+2. the free RAM, pool and flash of the two-part USB build with the three switches on (the plain USB build: 8.0 KB
+   of RAM, 10.3 KB of pool free, the image 436 KB of a 568 KB slot);
+3. whether a second reverb ring fits there (128 KB float, 64 KB in 16 bit), and what a single-part build frees;
+4. delay and reverb together on the second core.
+
+Open: the fork's name is one letter from the original's (ask its author); GPL-3 and MPL-2.0 duties stay; no data
+of the reference instrument in anything published.
+
+## Name (2026-12-23)
+
+The fork's name is **InfeKTIr-FM1** (the owner's decision; InfeKTI-FM1 before). The firmware build: `fm1/build_infektir.sh`,
+its package `fm1/build/infektir-fm1-usb.fwsc`. The device's USB name and the package identity are still the original's,
+so that the page finds the port and the installer takes the package; they change with the page.
+
+## The first build (2026-12-23)
+
+`fm1/build_infektir.sh` makes `fm1/build/infektir-fm1-usb.fwsc`: build_usb.sh's build (no Bluetooth, two parts) with
+`-DSY_TI_HS -DSY_TI_DS -DSY_TI_CHR -DSY_TI_X -DSY_TI_CH2 -DSY_TI_KNEE -DSY_TI_DMIX -DSY_TI_UNI -DUI_TI_LOOK -DINFEKTIR`
+and `ram_kb = 68`. Image 448 KB; RAM 67.1 of 68 KB; pool 302.4 KB of 304 (its 8 KB spare kept).
+
+- Not in it, for memory: the bigger model's reverb, the table oscillators, the filter bank, the tape delay.
+- **Five banks** (A to E). The store was full; the sixth bank's sectors hold every slot's 28 page C bytes (Envelope 3
+  and 4, the matrix's further destinations), a sector a bank. In RAM they sit in `shadow` past the patch, so the
+  parts' swap, the undo and SAVE carry them. Frame `F0 7D 49 58 02 bb pp <28> cs F7` (bb 0..4 a bank, 7F the edit
+  buffer, 7E: write what was staged), answered `F0 7D 42 55 56 bb pp st F7`; a dump (05) sends the frame after the
+  single when the slot has any (flags bit 1).
+- The page (`tools/web/infekt-fm1.html`): the conversion of the bigger model's singles is in its patch core (`tiMap`,
+  run by `parseFile`; `setTiCaps` says what the firmware plays: the FM-1 none of the four above, the S3 emulator
+  all). The bank upload, the patch manager and the preview send the page C frames; reading a slot takes them back.
+  A file exported from the page does not carry them yet.
+- The boot picture `tools/splash/boot_logo_infektir.png` (`splash_logo_infektir.h`), version 1.0, name INFEKTIR-FM1;
+  the light screen themes.
+- Checked: the host simulator's scripts (48 of 51 pass with this build's switches; the three that fail, latency and
+  two of the USB host's, fail on the unchanged source in that mode too); `tests/tix_store.txt`; the page's patch core
+  on a made-up single and its upload's frames through the simulator (`tools/web/test_ti_upload.mjs`): taken, loaded,
+  kept over a restart, read back. Not checked: anything on the device itself; the page in a browser.
+- Still the original's: the USB name and the package identity (the page finds the port and takes the package by them).
+- Open: the boost's tune above 111 with an intensity reads as a Character type; `make_page.py` has no guide text
+  (the quickstart's sources are not in this tree) and was run without the boot loader's package.
+
+## On the device (2026-12-23, the owner's FM-1)
+
+- 1.0 installs from the page, boots and plays. CX Hypersa (a HyperSaw patch of the first set): 53 to 87 % of the
+  processor, 87 % with four notes held; nothing broke.
+- 1.0.1: the HyperSaw asks for its step's correction only near a saw's wrap (`sy_voice.c` HS_WIN: the same bits) and
+  sums the saws' ramps as integers when its sub is off (HS_SUM: 120 dB under a saw apart). The same patch: more
+  voices than before at a steady 67 %.
+- Decided: one heavy patch at a time is enough on the FM-1 (the second part need not carry a HyperSaw patch too).
+- Next: the table oscillators in a small form (frames in the flash, the user wave bank's way).
+
+## The table oscillator on the FM-1 (2026-12-23, 1.0.2 to 1.0.4)
+
+- `SY_TI_WTL` (synth.h): osc 1 plays a row of user-wave records as a table's frames, two at a time, crossfaded by the
+  index (osc 1's shape byte); the second frame sits in osc 3's table, so it costs no memory. Page B 62 bit 5 switches
+  it; the first frame's wave in osc 1's wave byte with bits 7 and 8 in page B 23's bits 5 and 6; the frames' count in
+  B 23's bits 0 to 4. A frame is built when the index leaves the pair (`sy_wtl_service`, a table a block).
+- Four banks, A to D (the owner's decision); the store's other 14 sectors hold 196 frames (`app.c wf_get`, waves
+  64 ..), frame `F0 7D 49 58 03 fh fl ..` to write, `04` to read, answered `57`. The last frame is the page's list of
+  the tables on the device.
+- The page: Wavetables tab > TI wavetables takes the player's table file (`infektir-build/private/`, never
+  published); a bank upload or a preview sends the frames of the tables its patches name first, then the patches
+  pointed at them (`wtlEnsure`, `wtlData`).
+- On the device (the owner, 1.0.4): the first set uploaded with its tables: "11 table(s) sent, 105 of 195 frames
+  used"; CX DX7 (A050, the set's one plain wavetable patch) plays. 1.0.1's HyperSaw: six notes at 67 %.
+- Limits: osc 1 only; the grain, formant and wave-PWM models play their table plainly; the patch manager does not
+  send tables; the pool is 44 bytes over its spare.
+
+### Memo: later (the owner: "keep it as memo for now")
+
+1. **More frames in the same flash**: a frame's 64 harmonics with a byte each for level and phase (about 140 bytes
+   instead of 268): about 380 frames. The first set's 105 would leave about 275 for the 39 other tables of sets D and
+   E (about 7 each); today 90 are left (about 2 each). To check against the present format by ear and by level.
+   Or: the page shares the frames evenly (a cap a table) instead of first come, first served. Either needs the
+   tables and patches sent again.
+2. A "clear wavetables" action and the frames used on the connected device, in the Wavetables tab.
+3. Whether the grain / formant / wave-PWM patches should play their table plainly (as now) or the classic oscillator.
+4. A table on osc 2; the frames through the patch manager; whether a frame's build clicks in a fast sweep.
+5. The page's wording inherited from the original ("from 0.90" and the like), its Support card (the original author's
+   Ko-fi), the package identity (still the development one), a file exported from the page without the page C bytes,
+   the boost's tune above 111.
+
+
+## 1.0.8 and 1.0.9: filter bank, reverb, tape delay (2026-12-23)
+
+- 1.0.8 `-DSY_TI_FB -DFBK_N=1024`: the filter bank, its state in the pool, not in the RAM code (called far). The comb's
+  line 1024 frames a side: lowest note 43 Hz. Page: `TI_CAPS.fb`. On the device: CPU acceptable (the user).
+- 1.0.9 `-DHYB_RV_BITS=16 -DSY_TI_RV -DSY_TI_TD -DSY_TI_TD16`: the reverb's ring in 16-bit words (the Bluetooth
+  two-part build's path), so the 128 KB the float ring had hold the delay's loop and the ring side by side
+  (`SY_TI_RV_SH`, synth.h): a TI single's delay and reverb play together. The tape delay's loop is the classic delay's
+  memory in 16-bit words (743 ms: a clocked time longer than that is halved). Both are far functions, not RAM code.
+  Page: `TI_CAPS = {fb, tape, rv}`.
+- The price: no shimmer (it needs the float ring), so its menu rows are gone; 11 host scripts that count menu lines
+  or name shimmer rows fail in this flag set for that reason (edit_lists, env_slopes, filt_velo, glo_autosave,
+  lfo_blocks, lfo_dest_hide, menu_edit_scroll, param_sort, user_blocks, user_blocks_old, voice_blocks), beside the
+  three that failed before. Pool 296,284 of 311,296.
+- Not measured against the reference in this flag set: the 16-bit ring and the 16-bit tape loop (the S3 build's
+  figures are the float versions').
+- On the device (the user, 2026-12-23): 1.0.9 "works/sounds good"; the roadmap's steps 1-5 are done.
+- Exports (page, 2026-12-23): an InfeKTIr-format file has a page C frame (type 02) after every single, zeros too;
+  a single followed by one is read back as ours (`s.ours`: `tiMap` leaves its borrowed bytes, `s.tix` from the frame).
+  The compatible format: the single alone. Not carried: the wavetable frames a single's table ids point at (they stay
+  on the FM-1; a cleared frame store needs the original bank uploaded again).
+- Site words (make_page.py brand): the fork's own for the versions, the shimmer, the successor model. The identity
+  stays the development one (FM-1_4900): a release identity would put our 1.0.x under the page's version gates,
+  which are the original's numbers; shown as "InfeKTIr-FM1 firmware". Open: the Support card's link (j0kerpack's Ko-fi).
+- GitHub (2026-12-23): to be a real fork of j0kerpack/InfeKt-FM1, its site our installer alone, uploaded by the user.
+  The publishable tree is `InfeKTIr-FM1-github/` beside the project (README.md, index.html = the installer page,
+  firmware/, downloads/ with the fm1-base source as built, .gitignore); left out: `infektir-build/private`, the work
+  zips, the toolchain and SDK archives, the original's site pages and installers, the superseded infekti files.

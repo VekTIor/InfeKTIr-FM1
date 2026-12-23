@@ -537,6 +537,12 @@ static inline __attribute__((always_inline)) float wave_at(const sy_osc_t *o, ui
         float x = t * (float)SY_WAVE_N, f;
         int i = (int)x;
         f = x - (float)i;
+#ifdef SY_TI_WTL
+        if (o->wt2) {                   /* (two frames of a table, crossfaded by the index: synth.h SY_TI_WTL) */
+            const float y = o->wt[i] + f * (o->wt[i + 1] - o->wt[i]);
+            return y + o->wx * (o->wt2[i] + f * (o->wt2[i + 1] - o->wt2[i]) - y);
+        }
+#endif
         return o->wt[i] + f * (o->wt[i + 1] - o->wt[i]);
     }
     }
@@ -1173,6 +1179,131 @@ static SY_HOT __attribute__((noinline)) void lpn(sy_voice_t *v, const sy_vblk_t 
 #endif
 /* the voice in three stages, each its own function: the compiler gives each loop its registers (one function
  * of all three spilled in one loop whatever changed in another) */
+#ifdef SY_TI_WT
+/* the wavetable oscillator (synth.c wt_setup): the two frames around the position, each read by a straight line, and
+ * a straight line between them; the position glides over the block from where the last one ended. Its other models
+ * (wave PWM, the grains, the formants: wt_setup) read the same wave at other phases */
+static inline __attribute__((always_inline)) float wt_at(const float *A, const float *B, float w, float u, int len)
+{                                       /* the wave at u turns (any u >= 0) */
+    const float x = (u - (float)(int)u) * (float)len;
+    const int i0 = (int)x & (len - 1), i1 = (i0 + 1) & (len - 1);
+    const float fr = x - (float)(int)x, a = A[i0] + fr * (A[i1] - A[i0]), c = B[i0] + fr * (B[i1] - B[i0]);
+    return a + w * (c - a);
+}
+static SY_HOT __attribute__((noinline)) void wt_run(sy_voice_t *v, const sy_vblk_t *b, int o, uint32_t ph, float *out)
+{
+    const float *t = b->wt[o].tab, g = b->wt[o].g;
+    const int lb = b->wt[o].lb, len = 1 << lb, nf = b->wt[o].nf, model = b->wt[o].model;
+    const uint32_t inc = o ? b->o2.inc : b->o1.inc, sh = 32u - (uint32_t)lb, fm = (1u << sh) - 1u;
+    const float fk = 1.f / (float)(1u << sh), rho = b->wt[o].rho, spr = b->wt[o].spr;
+    float pos = v->fresh ? b->wt[o].pos : v->wt_pos[o];
+    const float dp = (b->wt[o].pos - pos) * (1.f / SY_BLOCK);
+    int i, par = v->fresh ? 0 : v->wt_par[o];
+    for (i = 0; i < SY_BLOCK; i++) {
+        int fa, i0, i1;
+        float w, fr, a, c;
+        const float *A, *B;
+        ph += inc;
+        if (ph < inc) par ^= 1;         /* (a new period) */
+        pos += dp;
+        fa = (int)pos;
+        if (fa < 0) fa = 0;
+        if (fa >= nf - 1) { fa = nf - 1; w = 0.f; A = B = t + (uint32_t)fa * (uint32_t)len; }
+        else { w = pos - (float)fa; A = t + (uint32_t)fa * (uint32_t)len; B = A + len; }
+        if (model == 2) {
+            i0 = (int)(ph >> sh); i1 = (i0 + 1) & (len - 1);
+            fr = (float)(ph & fm) * fk;
+            a = A[i0] + fr * (A[i1] - A[i0]);
+            c = B[i0] + fr * (B[i1] - B[i0]);
+            out[i] = g * (a + w * (c - a));
+        } else {
+            const float u = (float)ph * (1.f / 4294967296.f);       /* the period so far, 0 .. 1 */
+            if (model == 3) out[i] = g * 0.70710678f * (wt_at(A, B, w, u, len) - wt_at(A, B, w, u + rho, len));
+            else if (model == 4 || model == 6) out[i] = g * (0.5f - 0.5f * sy_cos2pi(u)) * wt_at(A, B, w, 256.5f + (u - 0.5f) * rho, len);   /* (the wave stretched about the grain's middle: MEASURED, fo1) */
+            else {                      /* two grains of two periods: the one begun at the last even period, the one at the last odd;
+                                         * their wave runs from each grain's start (MEASURED, fo1: formant complex above C4) */
+                const float ta = u + (float)par, tb = u + (float)(par ^ 1);
+                const int len2 = 1 << b->wt[o].lb2;
+                const float *A2 = b->wt[o].tab2 + (uint32_t)fa * (uint32_t)len2, *B2 = w == 0.f ? A2 : A2 + len2;   /* (the slower grain's level) */
+                out[i] = g * (b->wt[o].ga * (0.5f - 0.5f * sy_cos2pi(0.5f * ta)) * wt_at(A, B, w, ta * rho * spr, len)
+                            + (0.5f - 0.5f * sy_cos2pi(0.5f * tb)) * wt_at(A2, B2, w, tb * rho / spr, len2));
+            }
+        }
+    }
+    v->wt_pos[o] = b->wt[o].pos;
+    v->wt_par[o] = (uint8_t)par;
+}
+#endif
+#ifdef SY_TI_HS
+/* the HyperSaw (synth.c hs_setup): its saws, each with the oscillator's polyBLEP, free phases from the note's start */
+static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk_t *b, int o, float *out)
+{
+    const sy_osc_t *q = o ? &b->o2 : &b->o1;
+    const float dt = q->dtw, idt = q->idtw, wsaw = 1.f;
+    const int n = b->hs[o].n;
+    /* HS_WIN (InfeKTIr 1.0 on the FM-1: four notes of a HyperSaw patch took 87 % of the processor): the step's
+     * correction, blep, is a call with a division and a table, and it is 0 but near the saw's wrap: below 8 dt after
+     * it and above 1 - 1.5 dt before it (blep_in's widest terms). Asked for only there, by the phase itself, a
+     * little wider than those bounds, so that the result is the same bits; from a dt of 0.12 on, always */
+    const uint32_t wl = dt >= 0.12f ? 0xFFFFFFFFu : (uint32_t)(dt * 8.125f * 4294967296.f);
+    const uint32_t wh = dt >= 0.12f ? 0u : 0u - (uint32_t)(dt * 1.5625f * 4294967296.f);
+    int i, j;
+    if (v->fresh) { for (j = 0; j < SY_HS_N; j++) v->hs_ph[o][j] = sy_rand(&v->rng); v->hs_par[o] = (uint16_t)sy_rand(&v->rng); }
+    if (b->hs[o].sg == 0.f && n > 0) {
+        /* HS_SUM (the same build's): without its sub, the saws but the newest have one level (synth.c hs_setup), so
+         * their naive ramps are summed as integers (the phase's top 28 bits, signed: 1 - 2 t = -(ph - 2^31) / 2^31)
+         * and scaled once a sample; the corrections near the wraps and the newest saw as before. Not the same
+         * bits as the sum saw by saw: the ramps' last four bits are dropped (2^-28 of a saw's swing) */
+        const int m = n - 1;
+        const float am = wsaw * b->hs[o].a[0] * b->hs[o].wg, al = wsaw * b->hs[o].a[m] * b->hs[o].wg;
+        uint32_t ph[SY_HS_N], inc[SY_HS_N];
+        for (j = 0; j < n; j++) { ph[j] = v->hs_ph[o][j]; inc[j] = b->hs[o].inc[j]; }
+        for (i = 0; i < SY_BLOCK; i++) {
+            int32_t acc = 0;
+            float c = 0.f, t;
+            for (j = 0; j < m; j++) {
+                const uint32_t p = ph[j] + inc[j];
+                ph[j] = p;
+                acc += (int32_t)(p ^ 0x80000000u) >> 4;
+                if (p < wl || p > wh) c += blep((float)p * U2F, dt, idt);
+            }
+            ph[m] += inc[m];
+            t = (float)ph[m] * U2F;
+            out[i] = am * ((float)acc * (-1.f / 134217728.f) + c)
+                   + al * (1.f - 2.f * t + (ph[m] < wl || ph[m] > wh ? blep(t, dt, idt) : 0.f));
+        }
+        for (j = 0; j < n; j++) v->hs_ph[o][j] = ph[j];
+        return;
+    }
+    for (i = 0; i < SY_BLOCK; i++) out[i] = 0.f;
+    for (j = 0; j < n; j++) {
+        uint32_t ph = v->hs_ph[o][j];
+        const uint32_t inc = b->hs[o].inc[j];
+        const float a = wsaw * b->hs[o].a[j] * b->hs[o].wg, as = b->hs[o].a[j] * b->hs[o].sg;
+        if (as != 0.f) {                /* with its sub: a square that turns at every wrap of the saw */
+            float sq = v->hs_par[o] >> j & 1 ? 1.f : -1.f;
+            for (i = 0; i < SY_BLOCK; i++) {
+                float t;
+                ph += inc;
+                if (ph < inc) sq = -sq;
+                t = (float)ph * U2F;
+                if (ph < wl || ph > wh) {   /* (near the wrap alone: HS_WIN) */
+                    const float bl = blep(t, dt, idt);
+                    out[i] += a * (1.f - 2.f * t + bl) + as * (sq + (t < 0.5f ? sq : -sq) * bl);
+                } else out[i] += a * (1.f - 2.f * t + 0.f) + as * (sq + (t < 0.5f ? sq : -sq) * 0.f);
+            }
+            v->hs_par[o] = (uint16_t)((v->hs_par[o] & ~(1u << j)) | (sq > 0.f ? 1u << j : 0u));
+        } else
+        for (i = 0; i < SY_BLOCK; i++) {
+            float t;
+            ph += inc;
+            t = (float)ph * U2F;
+            out[i] += a * (1.f - 2.f * t + (ph < wl || ph > wh ? blep(t, dt, idt) : 0.f));   /* (HS_WIN) */
+        }
+        v->hs_ph[o][j] = ph;
+    }
+}
+#endif
 static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk_t *b, const float *in, sy_vwork_t *w, int nzpost,
                                              int split)
 {
@@ -1206,6 +1337,14 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
             ph1 = v->ph1; ph2 = v->ph2;
             o1b = o2b = (float *)sy_zero_blk;   /* (not read by the tick mix: nothing to zero) */
         } else {
+#ifdef SY_TI_WT
+        if (need_o1 && b->wt[0].tab) wt_run(v, b, 0, ph1, o1b);
+        else
+#endif
+#ifdef SY_TI_HS
+        if (need_o1 && b->hs[0].n) hs_run(v, b, 0, o1b);
+        else
+#endif
         if (need_o1) osc_run(&b->o1, ph1, o1b, 0);
         else o1b = (float *)sy_zero_blk;     /* (a source off: the mix reads +0 from a shared block) */
         ph1 += b->o1.inc * (uint32_t)SY_BLOCK;
@@ -1349,6 +1488,18 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
             }
         } else xs = (float *)sy_zero_blk;
         if (b->tk) ;
+#ifdef SY_TI_WT
+        else if (on2 && b->wt[1].tab) { /* (a wavetable oscillator: no sync, no FM from osc 1 yet) */
+            wt_run(v, b, 1, ph2, o2b);
+            ph2 += b->o2.inc * (uint32_t)SY_BLOCK;
+        }
+#endif
+#ifdef SY_TI_HS
+        else if (on2 && b->hs[1].n) {   /* (a HyperSaw: no sync, no FM from osc 1 yet) */
+            hs_run(v, b, 1, o2b);
+            ph2 += b->o2.inc * (uint32_t)SY_BLOCK;
+        }
+#endif
         else if (on2 && !b->sync && b->fm_i == 0.f) {
             osc_run(&b->o2, ph2, o2b, 0);
             ph2 += b->o2.inc * (uint32_t)SY_BLOCK;
@@ -1819,13 +1970,13 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
         filt_svfk c;                        /* (one for filter 1 and 2: the frame) */
 #endif
         int m1 = b->m1, m2 = b->m2, f2on = b->bal_b != 0.f, sat = b->sat;
-        int sat_pre = SAT_VPRE != 1.f && sat >= SAT_VPOST_MIN && sat <= 10 && !b->use_input && !(m1 == 5 || m1 == 7);
+        int sat_pre = SAT_VPRE != 1.f && sat >= SAT_VPOST_MIN && sat <= 10 && !b->use_input && !SY_ANA(m1);
         int pre_done = 0;               /* (the pre-scale done in filter 1's store) */
         float post;                     /* (the post-scale, by the readers of ys after the stage) */
         h = 1.f / (1.f + (k + g) * g);              /* exact at the block's start (the resonance may have moved) */
         if (f2on) h2 = 1.f / (1.f + (k2 + g2) * g2);   /* (read in filter 2's loop alone) */
         stereo = b->route == 3;
-        if (m1 == 5 || m1 == 7) {       /* analog: the ladder loop (synth.c), the stages' coefficient gliding
+        if (SY_ANA(m1)) {               /* analog: the ladder loop (synth.c), the stages' coefficient gliding
                                          * over the block */
             float z0 = v->lad[0], z1 = v->lad[1], z2 = v->lad[2], z3 = v->lad[3];
             float a = v->lad_a > 0.f ? v->lad_a : b->lad_a, da = (b->lad_a - a) * inv;
@@ -1876,7 +2027,11 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
                         if (LAD_NZ_ST == 0) z0 += nn; else if (LAD_NZ_ST == 1) z1 += nn; else if (LAD_NZ_ST == 2) z2 += nn; else z3 += nn; }
 #endif
                 }
+#ifdef SY_TI_F1
+                ys[i] = go * (m1 == 5 ? z1 : m1 == 4 ? z0 : m1 == 6 ? z2 : z3);
+#else
                 ys[i] = go * (m1 == 5 ? z1 : z3);
+#endif
             }
             v->lad_a = b->lad_a;
             v->lad_rng = nrs;
@@ -1976,7 +2131,7 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
 #undef SVF_LOOP
 #endif
         }
-        if (m1 == 5 || m1 == 7) sat = 0;   /* the analog modes bypass the saturation stage (read: every type 1-14
+        if (SY_ANA(m1)) sat = 0;   /* the analog modes bypass the saturation stage (read: every type 1-14
                                          * leaves a sine through mode 5 or 7 sample-identical, at osc volume 32-110) */
 #if FILT_PASS
         /* (the pre-scale on the stage's input and the post-scale on its output inside its loops: the same products) */
@@ -2327,7 +2482,7 @@ static __attribute__((noinline)) void split_mix(const sy_vblk_t *b, float *restr
 SY_HOT void sy_voice_render_w(sy_synth *s, sy_voice_t *v, const sy_vblk_t *b, float *out_l, float *out_r, const float *in, int core)
 {
     sy_vwork_t *w = &sy_work.vw[core];
-    int nzpost = LAD_NZ_POST && (b->m1 == 5 || b->m1 == 7) && b->route != 3;   /* noise past the analog loop's input stage
+    int nzpost = LAD_NZ_POST && SY_ANA(b->m1) && b->route != 3;   /* noise past the analog loop's input stage
                                          * (filter 2 takes it as usual) */
     int split = b->route == 3;     /* split: osc 1 + sub into filter 1 (left), osc 2 + noise into filter 2 (right) */
     int stereo;

@@ -13,6 +13,7 @@ const html = readFileSync(here + "infekt-fm1.html", "utf8");
 const ctx = { module: { exports: {} } };
 vm.runInNewContext(html.match(/<script id="bankcore">([\s\S]*?)<\/script>/)[1], ctx);
 const C = ctx.module.exports;
+C.setTiCaps(null);   // (these check the conversion as it was: InfeKTIr's further mapping, tiMap, is off here)
 let bad = 0;
 const check = (what, ok) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) bad++; };
 

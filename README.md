@@ -1,122 +1,76 @@
-# InfeKt-FM1
+<p align="center"><img src="docs/img/logo.png" alt="InfeKTIr-FM1" width="420"></p>
 
-*A virtual analog synthesizer firmware for the M-VAVE FM-1, by J0KERPACK.* Version 1.26.0 (beta): still in development and tested on only a few devices, so errors are possible; please report them in the [issues](https://github.com/j0kerpack/InfeKt-FM1/issues).
+# InfeKTIr-FM1
 
-It was about time: the InfeKt-FM1 is finally released. It turns the small FM-1 into a full virtual analog
-synthesizer whose sound comes very close to the original, and it is **compatible with Virus patches**.
+*A Virus TI oriented fork of [InfeKt-FM1](https://github.com/j0kerpack/InfeKt-FM1), the virtual analog synthesizer
+firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.9, an early build tested on one device: errors are possible.
 
-What the InfeKt-FM1 cannot give you is the incomparable hands-on feel and the unmatched sound quality of the original. That is why I very much hope
-the Virus will be available again in the future.
+InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from there: it converts the TI's
+512-byte singles and plays as much of what they use as the FM-1's processor and memory allow.
 
-## New beta · v1.26.0
+**Installer: open `index.html` (this repository's page) in Chrome or Edge with the FM-1 on USB.**
 
-- **USB MIDI host**: keyboards and controllers plug straight into the FM-1.
-- **PLAY OVER**: solo over a running sequence.
-- **Program Change** with Bank Select.
-- **Improved sound**, full chords with unison.
-- **Fewer audio dropouts**.
-- **Newer FM-1 units**: the screen now shows correctly.
+<img src="docs/img/screen-home.png" alt="The home screen" width="240">
 
-**Website, installer and guide: https://j0kerpack.github.io/InfeKt-FM1/**  
-**Repository and downloads: https://github.com/j0kerpack/InfeKt-FM1**
+## What it adds to InfeKt-FM1
 
-The firmware's source code is in [`firmware/`](firmware/) under the GNU GPL version 3 with an additional permission
-for the platform's binary libraries: see [`README-SOURCE.md`](README-SOURCE.md), [`LICENSE`](LICENSE) and
-[`LICENSE-ADDITIONAL-PERMISSION.md`](LICENSE-ADDITIONAL-PERMISSION.md).
+- **TI single import** in the installer page: `.syx` / `.mid` files of TI singles are converted, their TI settings
+  are sent with them and stored with each patch.
+- **HyperSaw** oscillators.
+- **Wavetable oscillator** (a lite version: one table oscillator per patch, up to 16 frames per table; tables are
+  loaded from your own file, see below).
+- **Analog filter modes** (1-pole and 3-pole), the **filter bank** (ring modulator, frequency shifter, vowel filter,
+  comb filter, further filter types).
+- **Envelope 3 and 4**, the second block's modulation slots and sources.
+- **Distortion types**, the distortion mix, **Character** (widener, cabinet types), unison from the second block.
+- **Chorus types** Hyper, Air, Vibrato and Rotary.
+- **Reverb beside the delay**, and the **tape delay**.
+- An own colour theme and boot screen.
 
-Runs on both FM-1 hardware versions, including the newer one (another flash chip, UC25HQ80; GLO > ABOUT shows
-FLASH B36014). On those newer units the optional m-bootloader is not installed (the installer refuses it).
+## What is different from InfeKt-FM1, and what is missing
 
-## Features
+- USB build only: no Bluetooth MIDI.
+- Four patch banks (A to D) instead of six; the rest of the flash holds wavetable frames.
+- No factory patches and no factory wavetables: the device starts empty.
+- No Shimmer effect (its memory is the reverb's and the delay's now).
+- The TI effects run on part A only.
+- Not played yet: the grain and formant oscillator models (they play their table plainly), the TI's further delay
+  and reverb details, Bluetooth.
+- Heavy patches (unison + HyperSaw + analog filter) can use most of the processor.
 
-**Sound engine**
-- Oscillators: three oscillators per voice, plus sub oscillator, noise with colour control and ring modulator.
-  Oscillators 1 and 2 morph continuously from sine through saw to pulse with pulse width. Sync and FM in several modes.
-- Wavetables: the built-in wavetables are original designs made for this project and can be replaced by the user.
-- Filters: two multimode filters (low pass, high pass, band pass, band stop) in four routings from serial to
-  parallel, two analog modes, saturation with several curves, keyfollow.
-- Envelopes: filter and amplifier envelope.
-- LFOs: three LFOs with sine, triangle, saw, square, sample & hold, sample & glide and the wavetables as LFO shapes.
-- Modulation matrix: six slots with up to three destinations each, and a very large number of destinations.
-- Voices: up to 16 voices, unison, mono and glide modes, two parts as layer or split.
+## Sounds and wavetables are not included
 
-**Effects**
-- Distortion in several characters, chorus, phaser, equalizer
-- Delay and reverb, also tempo-synced
-- Particles Shimmer: octave layers, modulation and an adjustable tail
+This repository contains **no patches, no sound sets and no wavetables** of the Virus TI, and no part of its
+firmware. To use TI wavetables you need your own data: the installer's Wavetables tab loads a wavetable file that you
+make from your own instrument. Patches are imported from your own `.syx` / `.mid` files.
 
-**Play and arrange**
-- Arpeggiator
-- Hybrid Sequencer: transposable from the keys, with optional finger assignment for steps and chord steps
-- Drum machine with 11 instruments
-- Second sequencer as a MIDI-only sequencer
-- MIDI over USB, Bluetooth and the TRS jack; USB host for a MIDI keyboard (with Bluetooth off)
-- Sustain pedal, MIDI learn for any parameter (GLO > MIDI > MIDI CC)
-- Drum hits out over MIDI
-- Clock lock to an external MIDI clock
-- Web editor and patch manager for your own banks
+## How it was made
 
-## Install
+As the original: by measuring a reference as a black box. Notes, controller values and parameter sweeps were played to
+it and its audio output was analysed; the engine's numbers are fits of those measurements or own designs. No code,
+table or memory of another instrument is part of this source. The notes are in `firmware/cleaner/docs/`
+(`s3-port.md`, `infektir-fm1-plan.md`) and `firmware/cleaner/PROVENANCE.md` (the original's).
 
-1. Open the website's Install page ([install.html](install.html) in this repository) in Chrome or Edge, or download
-   the installer package and double-click `infekt-fm1.html` from it.
-2. Connect the FM-1 with a USB data cable, click *Connect* and allow MIDI.
-3. Back up your banks first if you already use InfeKt-FM1 (*Patches* tab, *Back up all banks*).
-4. Keep or untick the two options (the factory banks into banks A and B, Sete's nine wavetables), click *Install* and
-   leave the cable in until the page says it is done.
+## Building
 
-The way back to the original firmware is on the installer's first tab.
+As InfeKt-FM1 (see [`README-SOURCE.md`](README-SOURCE.md) for the toolchain, the SDK and fm1-base, which is published
+in `downloads/` as built), then:
 
-## Thank you
+    cd firmware/cleaner/fm1 && sh build_infektir.sh        # the FM-1 firmware (USB, two parts)
+    cd firmware/cleaner/tools/web && python3 make_page.py OUT.html --fwsc ../../fm1/build/infektir-fm1-usb.fwsc \
+        --version 1.0.9 --lang en --brand infektir         # the installer page
 
-Special thanks go to three sound designers. With their sound designs a synth like this is particularly great fun:
+`fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
+the float reverb).
 
-- Manuel Schleis ([Vengeance Sound](https://www.vengeance-sound.com/)), known worldwide for his legendary soundsets,
-  producer sound packs and VST plug-ins
-- [Alan Marcero](https://alanmarcero.com/), sound designer and trance producer
-- [Sete](https://www.ownsound.space/setednb), sound designer
+## Licence and credits
 
-## Downloads
+GPL-3.0-only, as InfeKt-FM1 (`LICENSE`, with the additional permission in `LICENSE-ADDITIONAL-PERMISSION.md`); files
+that say otherwise keep their own licence (`README-SOURCE.md`). The platform files are fm1-base and felucca-bsp
+(MPL-2.0): see `downloads/SOURCE.txt` and `downloads/CREDITS.txt`.
 
-See the [downloads](downloads/) folder (also linked from the website's Home page):
+InfeKt-FM1 is Copyright (C) 2026 J0KERPACK; all credit for the engine, the FM-1 app and the installer goes there. If
+you like this, support the original: https://ko-fi.com/j0kerpack
 
-| File | What |
-| --- | --- |
-| [`infekt-fm1_installer_1.26.0.zip`](downloads/infekt-fm1_installer_1.26.0.zip) | the installer package: firmware, installer page for offline use, quickstart PDFs, rescue tools, licences |
-| [`infekt-fm1-1.26.0-multi-ble.fwsc`](downloads/infekt-fm1-1.26.0-multi-ble.fwsc) | the firmware alone: no factory banks or wavetables inside (they are included in the installer package and the Install page) |
-| [`InfeKt-FM1_Quickstart_EN.pdf`](downloads/InfeKt-FM1_Quickstart_EN.pdf), [`InfeKt-FM1_Quickstart_DE.pdf`](downloads/InfeKt-FM1_Quickstart_DE.pdf) | the two-page quickstart (English, German) |
-| [`LICENSES/`](downloads/LICENSES/README.txt), [`CREDITS.txt`](downloads/CREDITS.txt) | licences and credits |
-| [`infekt-fm1-1.26.0-fm1-base-src.tar.gz`](downloads/infekt-fm1-1.26.0-fm1-base-src.tar.gz) | the source of the MPL-2.0 platform files (fm1-base, felucca-bsp) as built ([SOURCE.txt](downloads/SOURCE.txt)) |
-
-The website itself: `index.html`, `guide.html`, `install.html` and `app.html` (the installer page) in this repository.
-
-## From the community
-
-Others have taken the synth further:
-
-- **Plug-in (VST3 / CLAP):** efthymik has released the synth as a plug-in for your DAW:
-  [InfeKt-FM1-plugin](https://github.com/efthymik/InfeKt-FM1-plugin)
-- **SMK-37 Elite:** Fenderberg has released a fork for the SMK-37 Elite:
-  [infekt-elite](https://fenderberg.github.io/infekt-elite/)
-
-These are independent community projects; for questions about them please ask their authors.
-
-## Support
-
-Want to support this project? Want more synths? → **https://ko-fi.com/j0kerpack**
-
-## Credits and licences
-
-- **fm1-base** (Charles Vestal, with code by Leo Kuroshita and Chris Farrell), <https://github.com/charlesvestal/fm1-base>,
-  and **felucca-bsp** (Leo Kuroshita), <https://github.com/hugelton/felucca-bsp>: the firmware's platform layer and the
-  web installer's core, under the Mozilla Public License 2.0. Their source as used in this build, with the changes made
-  to them: [`infekt-fm1-1.26.0-fm1-base-src.tar.gz`](downloads/infekt-fm1-1.26.0-fm1-base-src.tar.gz).
-- **JieLi AC79 SDK** parts and Bluetooth libraries (Zhuhai Jieli Technology Co., Ltd.), Apache License 2.0
-  ([text](downloads/LICENSES/Apache-2.0.txt)).
-- **m-bootloader 1.2** by Julius Vitkauskas, <https://github.com/jvitkauskas/m-bootloader>, MIT licence
-  ([text](downloads/LICENSES/MIT-m-bootloader.txt)).
-- Display font: **Barlow Semi Condensed** (The Barlow Project Authors), SIL Open Font License 1.1
-  ([text](downloads/LICENSES/OFL-1.1-Barlow.txt)); the only font in the firmware.
-- Details: [CREDITS.txt](downloads/CREDITS.txt) and [LICENSES](downloads/LICENSES/README.txt).
-
-Not affiliated with or endorsed by the manufacturer of the original; all trademarks belong to their owners.
+This is an independent hobby project. It is not affiliated with or endorsed by Access Music, Kemper or M-VAVE; product
+names are their owners' trademarks and are used only to say what the firmware is compatible with.

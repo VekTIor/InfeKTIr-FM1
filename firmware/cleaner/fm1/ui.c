@@ -6,6 +6,21 @@
  * budget. */
 
 /* ------------------------------------------------------------- colours --- */
+#ifdef UI_TI_LOOK
+/* The S3 variant's look (fm1/build_s3.sh): a silver panel with dark writing, dark knobs with a pale blue ring, blue
+ * for what is lit or chosen, a dark display strip. The screen was drawn light on dark, its greys written out where
+ * they are used; so from here on a grey RGB() (its three values within 14 of each other) is turned over onto the
+ * panel's scale (0 becomes 215, 255 becomes 24) and a colour is kept. RGB0() is the colour as written: what stays
+ * dark or light whatever the ground (the knobs, the display strip, a piano's keys, writing on the accent). */
+#define RGB0(r, g, b) ((uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3)))
+#define TI_MX(r, g, b) ((r) > (g) ? ((r) > (b) ? (r) : (b)) : ((g) > (b) ? (g) : (b)))
+#define TI_MN(r, g, b) ((r) < (g) ? ((r) < (b) ? (r) : (b)) : ((g) < (b) ? (g) : (b)))
+#define TI_T(v) (215 - (v) * 3 / 4)
+#undef RGB
+#define RGB(r, g, b) (TI_MX(r, g, b) - TI_MN(r, g, b) <= 14 ? RGB0(TI_T(r), TI_T(g), TI_T(b) + 3) : RGB0(r, g, b))
+#else
+#define RGB0(r, g, b) RGB(r, g, b)
+#endif
 #define U_BG      RGB(11, 11, 12)
 #define U_TEXT    RGB(232, 232, 234)
 #define U_DIMTXT  RGB(125, 125, 132)
@@ -13,8 +28,15 @@
 #define U_ROWOFF  RGB(19, 19, 21)
 #define U_BORDER  RGB(36, 36, 40)
 #define U_TRACK   RGB(44, 44, 49)
+#ifdef UI_TI_LOOK
+#define U_KNOB    RGB0(42, 44, 48)
+#define U_KNOBRIM RGB0(142, 201, 245)
+#define U_KNTRACK RGB0(170, 205, 235)        /* (a knob's ring where its arc is not: pale blue) */
+#else
+#define U_KNTRACK U_TRACK
 #define U_KNOB    RGB(29, 29, 33)
 #define U_KNOBRIM RGB(54, 54, 60)
+#endif
 #define U_RULE    RGB(34, 34, 38)
 
 #ifndef UI_GLOW
@@ -34,6 +56,19 @@ typedef struct {
                    RGB(122, 28, 16), RGB(90, 15, 8), RGB(220, 40, 28), RGB(255, 36, 24)}
 /* the themes: part A's (0), part B's (1, the USB build), the drums' pages' (2, DRUM SEQ and DRUM KIT: an amber, the
  * drums belong to neither part); a pointer to the one up (4 bytes of RAM, set at the next draw: ui_theme_follow) */
+#ifdef UI_TI_LOOK
+/* (the S3 look's: A blue, B green, the drums amber, the favorites grey; each dark enough to read on silver, the
+ * cursor row (lcdglow) pale with dark writing, the display strip dark with pale writing) */
+static const u_theme_t U_THEMES[4] = {
+    {RGB0(27, 110, 200), RGB0(255, 255, 255), RGB0(12, 70, 140), RGB0(170, 220, 255), RGB0(150, 205, 248),
+     RGB0(70, 110, 150), RGB0(24, 28, 34), RGB0(40, 140, 225), RGB0(40, 150, 255)},
+    {RGB0(20, 135, 70), RGB0(255, 255, 255), RGB0(8, 88, 40), RGB0(160, 255, 190), RGB0(160, 228, 184),
+     RGB0(40, 120, 70), RGB0(16, 30, 20), RGB0(30, 160, 80), RGB0(30, 190, 80)},
+    {RGB0(186, 116, 0), RGB0(255, 255, 255), RGB0(120, 74, 0), RGB0(255, 216, 130), RGB0(246, 208, 136),
+     RGB0(130, 96, 30), RGB0(32, 24, 10), RGB0(210, 140, 10), RGB0(235, 160, 20)},
+    {RGB0(88, 92, 100), RGB0(255, 255, 255), RGB0(40, 42, 46), RGB0(222, 224, 230), RGB0(178, 183, 191),
+     RGB0(96, 98, 104), RGB0(30, 31, 34), RGB0(110, 114, 122), RGB0(70, 74, 82)}};
+#else
 static const u_theme_t U_THEMES[4] = {U_THEME_A,
     {RGB(60, 255, 110), RGB(2, 22, 8), RGB(206, 255, 220), RGB(110, 255, 140), RGB(30, 150, 60), RGB(16, 112, 40),
      RGB(8, 60, 20), RGB(40, 220, 80), RGB(60, 255, 90)},   /* (part B: a phosphor green, the red's steps) */
@@ -43,6 +78,7 @@ static const u_theme_t U_THEMES[4] = {U_THEME_A,
     {RGB(176, 176, 184), RGB(14, 14, 16), RGB(236, 236, 240), RGB(214, 214, 220), RGB(120, 120, 126),
      RGB(84, 84, 90), RGB(46, 46, 50), RGB(150, 150, 156), RGB(220, 220, 226)}};   /* (1.18C33: the favorites editor's
                                                                * greys, app.c fv_*) */
+#endif
 #define U_TH_DRUM 2u
 #define U_TH_GREY 3u
 static const u_theme_t *u_th = &U_THEMES[0];
@@ -96,7 +132,7 @@ static inline uint32_t cover(float d)           /* a pixel's coverage at signed 
 static UI_SMALL void knob(int32_t x, int32_t y, float v, int bi, int on, int32_t d)   /* d: its size in pixels (30 the
                                                      * design's; every radius scales with it) */
 {
-    const uint16_t arc = on ? u_acc : RGB(92, 92, 99), ptr = on ? C_WHITE : RGB(142, 142, 148);
+    const uint16_t arc = on ? u_acc : RGB0(92, 96, 108), ptr = on ? C_WHITE : RGB(142, 142, 148);
     const float a = (0.75f + 1.5f * v) * 3.14159274f, ca = fm_cosf(a), sa = fm_sinf(a);
     const float lo = bi ? fm_minf(v, 0.5f) : 0.f, hi = bi ? fm_maxf(v, 0.5f) : v;
     const float k = (float)d * (1.f / 30.f), m = 0.5f * (float)(d - 1);
@@ -118,7 +154,7 @@ static UI_SMALL void knob(int32_t x, int32_t y, float v, int bi, int on, int32_t
                 if (t < 0.f) t += 2.f;
                 t *= (1.f / 1.5f);               /* 0 at the bottom left, 1 at the bottom right */
                 if (t > 1.f) continue;
-                cv_blend(x + i, y + j, (t >= lo && t <= hi && hi > lo) ? arc : U_TRACK, c);
+                cv_blend(x + i, y + j, (t >= lo && t <= hi && hi > lo) ? arc : U_KNTRACK, c);
             } else {                             /* the cap: radius 8, its rim, the pointer */
                 c = cover((8.f - r) * k);
                 if (!c) continue;
@@ -2321,19 +2357,19 @@ static UI_LATE void rl_keys(int32_t lo, uint32_t hm, int32_t rh)
         const uint32_t sm = (uint32_t)pt % 12u, lit = hm >> i & 1u;
         if (lit) cv_rect(0, y, kw, rh, u_acc);
         else {
-            cv_rect(0, y, kw, rh, sm ? RGB(212, 212, 218) : RGB(168, 170, 182));
+            cv_rect(0, y, kw, rh, sm ? RGB0(240, 240, 244) : RGB0(214, 216, 224));
             if (black >> sm & 1u) {
-                cv_rect(0, y, kw * 2 / 3, rh, RGB(36, 36, 40));
-                if (big) cv_rect(kw * 2 / 3, y + rh / 2, kw - kw * 2 / 3, 1, RGB(150, 150, 158));   /* (1.19.64: the
+                cv_rect(0, y, kw * 2 / 3, rh, RGB0(36, 36, 40));
+                if (big) cv_rect(kw * 2 / 3, y + rh / 2, kw - kw * 2 / 3, 1, RGB0(150, 150, 158));   /* (1.19.64: the
                                           * two white keys' edge behind it) */
-            } else if (sm == 0u || sm == 5u) cv_rect(0, y + rh - 1, kw, 1, RGB(110, 110, 118));   /* (C over B, F
+            } else if (sm == 0u || sm == 5u) cv_rect(0, y + rh - 1, kw, 1, RGB0(110, 110, 118));   /* (C over B, F
                                           * over E: the line between them) */
         }
         if (!sm) {                       /* the octave's name: on its C key (1.19.64), left of the grid (two octaves) */
             s[0] = 0;
             note_text((uint32_t)pt, s);
             cv_text((big ? kw : RL_X0) - 1 - text_w(&FONT_XS, s), y + rh / 2 - 7, &FONT_XS, s,
-                    !big ? U_DIMTXT : lit ? U_ONACC : RGB(36, 36, 40));
+                    !big ? U_DIMTXT : lit ? U_ONACC : RGB0(36, 36, 40));
         }
     }
 }
@@ -2799,7 +2835,7 @@ static UI_LATE void ln_cell(int32_t h)   /* the cell ln_dw, ln_dc of the table (
         const uint32_t m = set.ln[r][3] < LN_NMODE ? set.ln[r][3] : 0u;
         cv_rect(2, 1, wd - 4, H, ln.play == r + 1u ? RGB(110, 190, 255) : RGB(58, 58, 64));   /* (the row playing: light blue, black text) */
         if (ln.next == r + 1u && ln.next != ln.play) ln_rim(2, 1, wd - 4, H, 2, RGB(60, 220, 90));
-        ln_big(2, wd - 4, LN_MNAME[m], ln.play == r + 1u ? RGB(0, 0, 0) : m == LN_NO ? U_DIMTXT : U_TEXT);
+        ln_big(2, wd - 4, LN_MNAME[m], ln.play == r + 1u ? RGB0(0, 0, 0) : m == LN_NO ? U_DIMTXT : U_TEXT);
     }
     if (!ln_dw) {                        /* (the row selected: framed, its edges in the cells) */
         cv_rect(0, 0, wd, 2, U_TEXT);

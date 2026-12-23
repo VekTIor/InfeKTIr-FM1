@@ -35,7 +35,12 @@
 #define RE_ALIVE_MS 5000u                /* an editor's frame this recent: it is there */
 #define RE_SCAN_MS 40u                   /* the buffer looked at this often (while one is there) */
 #define RE_CH 32u
-#define RE_NCH ((SH_LEN + RE_CH - 1u) / RE_CH)
+#ifdef SY_TI_X
+#define RE_SHLEN ((uint32_t)SH_TIX)        /* (the remote editor's view: the patch and its extension, as before) */
+#else
+#define RE_SHLEN SH_LEN
+#endif
+#define RE_NCH ((RE_SHLEN + RE_CH - 1u) / RE_CH)
 #define RE_SETN 16u                      /* (a set frame's bytes at most: the page's) */
 #define RE_ROOM 32u                      /* the matrix's activity sent only with this much room in USB's out queue
                                           * (half: a host that reads; the lowest priority, never in an upload's way) */
@@ -58,7 +63,7 @@ static struct { uint32_t t, scan, st, lv, h[RE_NCH]; } re PLAT_POOL;   /* the ed
 
 static UI_LATE uint32_t re_hash(uint32_t k)   /* chunk k's hash */
 {
-    return fnv(shadow + k * RE_CH, k + 1u < RE_NCH ? RE_CH : SH_LEN - k * RE_CH);
+    return fnv(shadow + k * RE_CH, k + 1u < RE_NCH ? RE_CH : RE_SHLEN - k * RE_CH);
 }
 static UI_LATE uint32_t re_hdr(uint8_t *f, uint32_t cmd)   /* F0 7D 52 45 cmd: 5 */
 {
@@ -102,8 +107,8 @@ static UI_LATE void re_dump(void)        /* 42: the whole buffer (the editor has
     uint32_t k, m = re_hdr(f, 0x42);
     m += re_stat(f + m);
     re.st = fnv(f + 5, 8u);
-    f[m++] = (uint8_t)(SH_LEN >> 7); f[m++] = (uint8_t)(SH_LEN & 0x7Fu);
-    m += re_pack(f + m, shadow, SH_LEN);
+    f[m++] = (uint8_t)(RE_SHLEN >> 7); f[m++] = (uint8_t)(RE_SHLEN & 0x7Fu);
+    m += re_pack(f + m, shadow, RE_SHLEN);
     for (k = 0; k < RE_NCH; k++) re.h[k] = re_hash(k);
     re_out(m);
 }
@@ -120,7 +125,7 @@ static UI_LATE int re_row_has(int32_t r, uint32_t by)   /* row r (U_ROW, -1 none
 static UI_LATE int re_set(uint32_t by, uint32_t v, uint32_t now)   /* byte by to v as the panel's edit; 1: refused */
 {
     const u_param_t *p = param_of(by);
-    if (by >= SH_LEN) return 1;
+    if (by >= RE_SHLEN) return 1;
 #ifdef HYB_SHIMMER
     if (by >= 256u && !SHX_LIVE) return 1;   /* (1.04: the shimmer's with Bluetooth on, as its knobs: ui.c P_BTOFF) */
     if (v > 127u && !(shx_ri(by) >= 0 && v >= SHX_VD && v < SHX_VD + SHX_NT)) return 1;   /* (a shimmer target) */
@@ -205,7 +210,7 @@ static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7
             (SHX_LIVE ? 2u : 0u) |       /* (1.04: none with Bluetooth on in the Bluetooth two-part build) */
 #endif
             (HYB_REMOTE_LV ? 4u : 0u));
-        f[k++] = (uint8_t)(SH_LEN >> 7); f[k++] = (uint8_t)(SH_LEN & 0x7Fu);
+        f[k++] = (uint8_t)(RE_SHLEN >> 7); f[k++] = (uint8_t)(RE_SHLEN & 0x7Fu);
         re_out(k + re_stat(f + k));
         if (!was) {                      /* (a new editor: nothing to tell until it asks for the dump; a keepalive's
                                           * hello leaves what is not yet told to be told) */
@@ -317,7 +322,7 @@ static UI_LATE void re_tick(uint32_t now)   /* app_frame: what changed told, an 
             m = re_hdr(f, 0x49);
             f[m++] = (uint8_t)RE_PART;
             f[m++] = (uint8_t)k;
-            m += re_pack(f + m, shadow + k * RE_CH, k + 1u < RE_NCH ? RE_CH : SH_LEN - k * RE_CH);
+            m += re_pack(f + m, shadow + k * RE_CH, k + 1u < RE_NCH ? RE_CH : RE_SHLEN - k * RE_CH);
             re.h[k] = re_hash(k);
             re_out(m);
             said = 1;

@@ -68,6 +68,14 @@ static __attribute__((noinline)) int fx_on(const sy_synth *s, int b)   /* the pa
  * (the word's cap, sy_cln_rv.c). In modes 3 and 4 the feedback (A 115) repeats the input at that time: a clocked echo
  * with a reverb on it. The word as the reverb's time word (A 114 << 16: 256 frames a step): frames x 256; 0 none */
 uint32_t hyb_rv_clk;
+/* the pre-delay's clock: the delay clock B 20; with the bigger model's reverb on (SY_TI_RV: B 62 bits 1-2, the classic
+ * mode not a reverb) that reverb's own (C8, kept by the loader in B 122 as 96 + clock; under 96 B 122 is its pre-delay) */
+#ifdef SY_TI_RV
+#define TI_RV_ON(s) ((((s)->patch[PB + 62] >> 1) & 3) && !((s)->patch[112] >= 2 && (s)->patch[112] <= 4))
+#define TI_RV_CLK(s) (TI_RV_ON(s) ? ((s)->patch[PB + 122] >= 96 ? (s)->patch[PB + 122] - 96 : 0) : (s)->patch[PB + 20])
+#else
+#define TI_RV_CLK(s) ((s)->patch[PB + 20])
+#endif
 /* (the delay clock's note values in beats, B 20 = 0..19: delay(), dl_par, the reverb's hyb_rv_clk) */
 static const float DL_BEATS[20] = {0, 0.0625f, 0.125f, 0.25f, 0.5f, 1, 2, 0.1875f, 0.375f, 0.75f, 1.5f,
     0.16667f, 0.33333f, 0.66667f, 1.33333f, 2.66667f, 3, 4, 8, 16};
@@ -117,7 +125,7 @@ SY_BLKR static __attribute__((noinline)) void fx_vals(sy_synth *s)   /* (once a 
         if (!s->pidx)
 #endif
         {
-            const int c = s->patch[PB + 20];
+            const int c = TI_RV_CLK(s);
             if (!s->xclk_on || rv_bpm < 1.f || (s->xclk_pw > 0.f && sy_absf(s->bpm_now - rv_bpm) > XCLK_DB * rv_bpm))
                 rv_bpm = s->bpm_now;
             hyb_rv_clk = c ? (uint32_t)(DL_BEATS[c > 19 ? 19 : c] * (60.f * REF_FS * 256.f) / rv_bpm) : 0u;
@@ -128,7 +136,7 @@ SY_BLKR static __attribute__((noinline)) void fx_vals(sy_synth *s)   /* (once a 
         s->dl_bpm = s->bpm_now;         /* (1.19.10: the delay's tempo; under a MIDI clock held until the first window
                                          * is full, then moved only by more than XCLK_DB: no crackle at each tick) */
     {   /* (bpm_now: set before the effects run; the fraction of a word, 1/256 of a frame, dropped) */
-        const int c = s->patch[PB + 20];
+        const int c = TI_RV_CLK(s);
 #ifdef HYB_MULTI
         if (!s->pidx)                   /* (part A's: the only space) */
 #endif
@@ -153,7 +161,7 @@ SY_COLD void sy_fx_reset(sy_synth *s)
 {
     int c, i;
     for (c = 0; c < 2; c++) {
-        for (i = 0; i < 1024 * 2; i++) s->ch_buf[c][i] = 0.f;
+        for (i = 0; i < SY_CH_N; i++) s->ch_buf[c][i] = 0.f;
 #ifdef HYB_MULTI
         if (!c && !s->pidx) for (i = 0; i < SY_DELAY_FRAMES; i++) s->dl_buf[i] = 0;   /* (part A's: the space) */
 #else
@@ -291,6 +299,138 @@ SY_FXR static inline __attribute__((always_inline)) int16_t to16(float x)
  * and the LFO's step at frame i of the block a + (b - a) (i + 1) / 128 (a from fxp, the last block's values; b from
  * fxv, this block's: its last frame takes this block's values, the next block starts there). In the flash: they run
  * only while a modulation or a controller moves the effect */
+#ifdef SY_TI_CH2
+/* ---- the bigger model's chorus types 3 to 6 (Hyper, Air, Vibrato, Rotary; A 103, kept by the page's loader, which
+ * also puts the mix that switches each of them into A 105). MEASURED black box through the reference (cho4 .. cho8:
+ * steady noise for the taps' gains and the two sides' relation, a low saw for each harmonic's level and phase against
+ * time, which is the effect's response against time); nothing of it is taken from the reference's code. They use the
+ * chorus's buffer (2048 frames a side) with a write position of their own.
+ *  Hyper: the input and one to three more voices a side (Amount, A 108: 1 + 2 x / 127 voices; the two sides' voices
+ *   apart, so the sides' correlation falls to 1 / (1 + voices): 0.51, 0.35, 0.26 measured), all at 1 / sqrt(1 + voices):
+ *   the level stays. Each voice a delay that swings between 0.017 and 0.175 ms per step of the depth (A 107; 12 ms
+ *   at most), the first over 8 s, the right side a quarter ahead. Depth 0: nothing. Mix (A 104 there) a plain
+ *   crossfade (-1.2 dB and a correlation of 0.75 at 64, as measured). ASSUMPTION: the second and third voices' periods
+ *   (11.3 and 5.9 s, read from their slopes), a sine's swing; the rate (A 106) is not played (no sound set uses it).
+ *  Air: nothing but one delay a side, the two moving against each other: flat in level, the sides apart. Its swing
+ *   grows by the depth (a slope of 0.23, 0.46, 1.65, 5.2, 14 ms/s at 16, 35, 64, 100, 127), over 10 s, until it fills 11.4 ms; from
+ *   there on it turns sooner (4.45 s at 100, 1.64 s at 127). Rate and mix do nothing but switch it on (mix).
+ *  Vibrato: one delay for both sides: 3.91 Hz x 2^((rate - 64) / 31.4) (1.95, 3.91, 8.8, 15.3 Hz at 32, 64, 100, 126),
+ *   its swing 1.43 ms Hz x e^(0.036 (depth - 64)) over that rate (0.36 ms at 64 / 64). It runs whatever the two mixes
+ *   say (the loader sets the mix to 127).
+ *  Rotary: APPROXIMATE (the reference's is a cabinet of a dozen moving reflections). Kept of it: the speed 0.65 Hz x
+ *   2^(speed / 39.5) (0.65, 1.95, 6.2 Hz at 0, 64, 127); the two sides alike at a mic angle of 64 and a quarter turn
+ *   apart at 0 and 127; the low-high balance as an equal-power pair (+2.9 / 0 dB at 64, +5.3 / -5 at 32, -2.8 / +2 at
+ *   96); the top gone above 4.5 kHz; the standing comb of -0.3 at 1.72 ms; a shorter distance a deeper swing. Two
+ *   taps opposite each other on the rotor for the top, one for the bottom (below 300 Hz). */
+#define TI_CH2(s) ((unsigned)((s)->patch[103] - 3) < 4u)
+static inline float tc_rdm(const float *b, uint32_t w, float d, int mk)
+{
+    const float p = (float)(w + 4096u) - d;   /* (four points, a cubic through the middle two: a line between two
+                                         * loses the top of a moving delay, 1.8 dB of white noise) */
+    const int i = (int)p;
+    const float f = p - (float)i, y0 = b[(i - 1) & mk], y1 = b[i & mk], y2 = b[(i + 1) & mk], y3 = b[(i + 2) & mk];
+    const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * f + c2) * f + c1) * f + y1;
+}
+static inline float tc_rd(const float *b, uint32_t w, float d) { return tc_rdm(b, w, d, SY_CH_N - 1); }
+static inline float tc_sin(float x)     /* a sine by two parabolas, x in turns (>= 0) */
+{
+    x -= (float)(int)x; x -= 0.5f;
+    return -8.f * x * (1.f - 2.f * (x < 0.f ? -x : x));
+}
+static __attribute__((noinline)) void ti_cho2(sy_synth *s, float *l, float *r)
+{
+    const int type = s->patch[103];
+    const float mix = sy_minf(FXV(s, 105), 127.f) * (1.f / 127.f), rate = sy_minf(FXV(s, 106), 127.f);
+    const float depth = sy_minf(FXV(s, 107), 127.f), amt = sy_minf(FXV(s, 108), 127.f), bal = sy_minf(FXV(s, 109), 127.f);
+    const float ms = s->fs * 0.001f, ifs = s->ifs;
+    float *restrict bl = s->ch_buf[0], *restrict br = s->ch_buf[1];
+    uint32_t w = s->tc_w & (SY_CH_N - 1u);
+    int i, j, c;
+    if (type == 3) {
+        static const float HZ[3] = {1.f / 8.f, 1.f / 11.3f, 1.f / 5.9f};
+        const float A = 1.f + amt * (2.f / 127.f), a2 = sy_clampf(A - 1.f, 0.f, 1.f), a3 = sy_clampf(A - 2.f, 0.f, 1.f);
+        const float g = depth > 0.f ? 1.f / SY_FAR(sy_sqrt)(2.f + a2 * a2 + a3 * a3) : 1.f;
+        const float a[3] = {depth > 0.f ? g : 0.f, depth > 0.f ? g * a2 : 0.f, depth > 0.f ? g * a3 : 0.f};
+        const float d0 = 0.017f * depth * ms + 2.f, hd = 0.5f * (sy_minf(0.175f * depth, 12.f) * ms + 2.f - d0);
+        float ph[3] = {s->tc_ph[0], s->tc_ph[1], s->tc_ph[2]};
+        for (i = 0; i < SY_BLOCK; i++) {
+            const float xl = l[i], xr = r[i];
+            float yl = g * xl, yr = g * xr;
+            bl[w] = xl; br[w] = xr;
+            for (j = 0; j < 3; j++) {
+                if (a[j] > 0.f) {
+                    yl += a[j] * tc_rd(bl, w, d0 + hd * (1.f + tc_sin(ph[j] + (float)j * 0.37f)));
+                    yr += a[j] * tc_rd(br, w, d0 + hd * (1.f + tc_sin(ph[j] + (float)j * 0.37f + 0.25f)));
+                }
+                ph[j] += HZ[j] * ifs; if (ph[j] >= 1.f) ph[j] -= 1.f;
+            }
+            l[i] = xl + mix * (yl - xl); r[i] = xr + mix * (yr - xr);
+            w = (w + 1u) & (SY_CH_N - 1u);
+        }
+        s->tc_ph[0] = ph[0]; s->tc_ph[1] = ph[1]; s->tc_ph[2] = ph[2];
+    } else if (type == 4 || type == 5) {
+        float hz, h, ctr, ph = s->tc_ph[0];
+        const float sg = type == 4 ? -1.f : 1.f;
+        if (type == 4) {
+            static const float DP[6] = {0.f, 16.f, 35.f, 64.f, 100.f, 127.f}, LS[6] = {-3.015f, -2.146f, -1.114f, 0.722f, 2.370f, 3.802f};
+            const int k = depth >= 100.f ? 4 : depth >= 64.f ? 3 : depth >= 35.f ? 2 : depth >= 16.f ? 1 : 0;
+            const float sl = sy_exp2(LS[k] + (depth - DP[k]) / (DP[k + 1] - DP[k]) * (LS[k + 1] - LS[k])), pp = sy_minf(5.f * sl, 11.4f);
+            hz = sl / (2.f * pp); h = 0.5f * pp * ms; ctr = 6.f * ms;
+        } else {
+            hz = 3.91f * sy_exp2((rate - 64.f) * (1.f / 31.4f));
+            h = 0.5f * sy_minf(1.43f * sy_exp2(0.05194f * (depth - 64.f)) / hz, 18.f) * ms; ctr = 2.f + h;
+        }
+        for (i = 0; i < SY_BLOCK; i++) {
+            const float m = h * tc_sin(ph);
+            bl[w] = l[i]; br[w] = r[i];
+            l[i] = tc_rd(bl, w, ctr + m); r[i] = tc_rd(br, w, ctr + sg * m);
+            ph += hz * ifs; if (ph >= 1.f) ph -= 1.f;
+            w = (w + 1u) & (SY_CH_N - 1u);
+        }
+        s->tc_ph[0] = ph;
+    } else {
+        const float hz = 0.65f * sy_exp2(rate * (1.f / 39.5f)), off = (amt - 64.f) * (0.125f / 64.f), m = 0.9f - 0.4f * depth * (1.f / 127.f);
+        const float gl = 1.98f * sy_cos2pi(bal * (0.125f / 64.f)), gh = 1.4142f * sy_sin2pi(bal * (0.125f / 64.f));
+        const float kx = SY_FAR(onepole)(s->fs, 300.f), wc = sy_minf(4200.f * ifs, 0.45f), sn = sy_sin2pi(wc), cs = sy_cos2pi(wc);
+        const float md = sy_cos2pi(0.25f * mix), mw = sy_sin2pi(0.25f * mix);   /* (its mix: equal power, -2.0 dB of noise at 64) */
+        float q[2][5], lo[2] = {s->tc_lo[0], s->tc_lo[1]}, ph = s->tc_ph[0];
+        int cd = (int)(1.72f * ms + 0.5f);
+        if (cd > 127) cd = 127;
+        for (j = 0; j < 2; j++) {       /* a low-pass of four poles at 4.5 kHz in two sections */
+            const float al = sn * (j ? 0.3827f : 0.9239f), ia = 1.f / (1.f + al);
+            q[j][0] = q[j][2] = 0.5f * (1.f - cs) * ia; q[j][1] = (1.f - cs) * ia; q[j][3] = -2.f * cs * ia; q[j][4] = (1.f - al) * ia;
+        }
+        for (i = 0; i < SY_BLOCK; i++) {
+            const float in[2] = {l[i], r[i]};
+            const uint32_t wh = w & (SY_CH_N / 4u - 1u);
+            float o[2];
+            for (c = 0; c < 2; c++) {   /* (each side through its own rotor pair: a side's buffer in quarters: bottom, top, the comb) */
+                float *const bb = c ? br : bl, *const bt = bb + SY_CH_N / 4, *const bc = bb + SY_CH_N / 2;   /* (and its comb's line) */
+                lo[c] += kx * (in[c] - lo[c]); bb[wh] = lo[c]; bt[wh] = in[c] - lo[c];
+                const float th = ph + (c ? off : -off) + 1.f, s1 = tc_sin(th), c1 = tc_sin(th + 0.25f);
+                float y = 0.62f * ((1.f + m * c1) * tc_rdm(bt, wh, (1.8f + 1.5f * s1) * ms, SY_CH_N / 4 - 1) + (1.f - m * c1) * tc_rdm(bt, wh, (1.8f - 1.5f * s1) * ms, SY_CH_N / 4 - 1));
+                const float top = 0.03f * y;   /* (the reference keeps a trace above the low-pass: -43 dB re the middle past 11 kHz) */
+                for (j = 0; j < 2; j++) {
+                    float *z = s->tc_z[c][j];
+                    const float v = q[j][0] * y + z[0];
+                    z[0] = q[j][1] * y - q[j][3] * v + z[1]; z[1] = q[j][2] * y - q[j][4] * v; y = v;
+                }
+                y = gh * (y + top) - 0.3f * bc[(w - (uint32_t)cd) & (SY_CH_N / 4u - 1u)];   /* (the comb on the top only: the bottom
+                                         * measures flat) */
+                bc[wh] = y;
+                y += gl * (1.f + 0.1f * c1) * tc_rdm(bb, wh, (0.6f + 0.15f * s1) * ms, SY_CH_N / 4 - 1);
+                o[c] = md * in[c] + mw * y;
+            }
+            l[i] = o[0]; r[i] = o[1];
+            ph += hz * ifs; if (ph >= 1.f) ph -= 1.f;
+            w = (w + 1u) & (SY_CH_N - 1u);
+        }
+        s->tc_lo[0] = lo[0]; s->tc_lo[1] = lo[1]; s->tc_ph[0] = ph;
+    }
+    s->tc_w = w;
+}
+#endif
 typedef struct { float D, d, dry, wet, fb, dph; } ch_par_t;
 static void ch_par(const sy_synth *s, const float *v, ch_par_t *o)   /* chorus()'s values from v = A 105.. */
 {
@@ -306,12 +446,15 @@ static __attribute__((noinline)) void chorus_rmp(sy_synth *s, float *l, float *r
 {
     ch_par_t a, b;
     int shape = s->patch[110] > 5 ? 0 : s->patch[110], i;
+#ifdef SY_TI_CH2
+    if (TI_CH2(s)) { ti_cho2(s, l, r); return; }
+#endif
     float sm = SY_FAR(onepole)(s->fs, 200.f), ph = s->ch_ph;
     float chu = s->ch_u, shf = s->ch_sh_from, sht = s->ch_sh_to;
     float *restrict bl = s->ch_buf[0], *restrict br = s->ch_buf[1];
     uint32_t w = s->ch_w;
     int hold = s->ch_hold, run = PH_HOLD == 0 || s->part_snd;
-    const int mask = 2047;
+    const int mask = SY_CH_N - 1;
     float kD, kd, kdry, kwet, kfb, kdph;
     ch_par(s, s->fxp, &a);
     ch_par(s, s->fxv, &b);
@@ -364,7 +507,15 @@ static __attribute__((noinline)) void chorus_rmp(sy_synth *s, float *l, float *r
  * curves within 1-2 frames of the reference's). CH_MIX: the mix law above 64 runs to 128 (dry 0.707 (128 - m) / 64,
  * wet 0.707 + 0.293 (m - 64) / 64; read with a circle fit of the sine's wet / dry ratio over a swept delay: at 96 /
  * 112 / 120 dry 0.3535 / 0.1768 / 0.0884, wet 0.8534 / 0.9267 / 0.9633), and 127 counts as 128 (dry 0, wet 1) */
+SY_FXR static void chorus_cl(sy_synth *s, float *l, float *r);
 SY_FXR static void chorus(sy_synth *s, float *l, float *r)
+{
+#ifdef SY_TI_CH2
+    if (TI_CH2(s)) { SY_FAR(ti_cho2)(s, l, r); return; }
+#endif
+    chorus_cl(s, l, r);
+}
+SY_FXR static void chorus_cl(sy_synth *s, float *l, float *r)
 {
     float mix = FXV(s, 105), rate = FXV(s, 106), depth = FXV(s, 107), dly = FXV(s, 108), fbv = FXV(s, 109);
     int shape = s->patch[110] > 5 ? 0 : s->patch[110], i;
@@ -376,7 +527,7 @@ SY_FXR static void chorus(sy_synth *s, float *l, float *r)
     float fb = 0.977f * (fbv - 64.f) / 64.f, hz = sy_tab(s, T_CH_HZ, rate), ph = s->ch_ph, dph = hz * s->ifs;
     float sm = onepole(s->fs, 200.f);   /* tau 0.8 ms */
     uint32_t w = s->ch_w;
-    const int mask = 2047;
+    const int mask = SY_CH_N - 1;
     float chu = s->ch_u, shf = s->ch_sh_from, sht = s->ch_sh_to, dm = 8.f * dly * sc * (depth / 128.f), D0 = D - dm;   /* (the states in registers) */
     float *restrict bl = s->ch_buf[0], *restrict br = s->ch_buf[1];
     int hold = s->ch_hold, run = PH_HOLD == 0 || s->part_snd;
@@ -913,7 +1064,11 @@ EQ_COLD void eq_coefs(sy_synth *s)     /* (flash: when a value changed) the band
          eq_db(p[0]), logint(EQ_Q, 9, (float)p[2]), eq_dry(p[0]));
     band(s->eq_c[2], 2, s->fs, 1670.f * eq_x2((float)p[6] / 32.f), eq_db(p[4]), 0.f, eq_dry(p[4]));
     boost_band(s->eq_c[3], s->fs, p[7], p[8]);
+#ifdef SY_TI_CHR
+    s->eq_on = (p[0] != 64 ? 2 : 0) | (p[3] != 64 ? 1 : 0) | (p[4] != 64 ? 4 : 0) | (p[7] && p[8] < 112 ? 8 : 0);   /* (112 and up: ti_chr's) */
+#else
     s->eq_on = (p[0] != 64 ? 2 : 0) | (p[3] != 64 ? 1 : 0) | (p[4] != 64 ? 4 : 0) | (p[7] ? 8 : 0);
+#endif
 }
 /* the EQ's values this block (flash: once a block): the patch's, the mid band's and the boost's with the matrix's
  * offsets (whole steps: fxv rounded). MEASURED (the mid gain, frequency and the boost by the matrix):
@@ -937,6 +1092,123 @@ static EQG_ATTR int eq_glide(sy_synth *s)
     }
     return changed;
 }
+#ifdef SY_TI_CHR
+/* The bigger model's Character types 1 to 6 (C26: Vintage 1, 2, 3, Pad, Lead, Bass). MEASURED (ch1: a saw through
+ * each at four intensities and four tunes, docs/s3-port.md): each is one fixed response, the same at every intensity
+ * and tune (3 is none), where type 0 is the classic boost. Played as three of the EQ's sections and a gain, fitted
+ * to the saw's lines. The loader's bytes: at ti_chr. */
+static const float TI_CHR[6][8] = {   /* types 1 to 6: the low shelf's corner (Hz) and dB, the peak's centre, dB and Q, the high shelf's corner and dB, the gain (dB) */
+    {2048.0f, 12.94f, 7586.0f, 15.00f, 1.266f, 18820.3f, -16.19f, -12.00f},
+    {114.6f, -4.05f, 7812.7f, 4.82f, 0.650f, 18820.3f, -20.58f, 2.11f},
+    {0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f},
+    {714.8f, -3.52f, 10164.4f, 5.22f, 0.682f, 18820.3f, -6.81f, 1.00f},
+    {354.3f, 5.78f, 5614.1f, 15.00f, 1.449f, 18820.3f, -14.76f, -4.61f},
+    {41.0f, -18.00f, 5855.2f, -4.00f, 0.273f, 3136.4f, -4.71f, 5.10f}};
+EQ_COLD void ti_chr_coefs(sy_synth *s, int t)
+{
+    const float *p = TI_CHR[t - 1];
+    const float g = eq_x2(0.166096405f * p[7]);
+    band(s->chr_c[0], 0, s->fs, p[0], p[1], 0.f, 0.f);
+    band(s->chr_c[1], 1, s->fs, p[2], p[3], p[4], 0.f);
+    band(s->chr_c[2], 2, s->fs, p[5], p[6], 0.f, 0.f);
+    s->chr_c[0][0] *= g; s->chr_c[0][1] *= g; s->chr_c[0][2] *= g;
+}
+/* Character type 7, the stereo widener. MEASURED (ch1, the working folder's tests/an_wid.py: from the two sides of
+ * one note, right / left at each of the saw's lines): left = x + A x, right = x - A x, with A a filtered copy whose size
+ * is the intensity / 127 and whose pattern moves up an octave for every 97 steps of the tune (0.0103 octave a
+ * step, from the tune 32). A itself at intensity 127 and tune 32, fitted as a ratio of polynomials of the sixth
+ * order to its size and phase at 114 lines up to 7.5 kHz (0.026 rms of up to 1.8; fit_wid3.py), is played as three
+ * two-pole sections side by side (s in units of 600 Hz): */
+static const float TI_WID[3][4] = {{1.47962f, 0.25765f, 0.33424f, 0.07326f}, {2.05905f, -4.00782f, 1.43678f, 1.20751f},
+                                   {-7.94378f, -3.54221f, 3.48907f, 11.40613f}};   /* (b1 s + b0) / (s^2 + a1 s + a0) */
+EQ_COLD void ti_wid_coefs(sy_synth *s, int tune)
+{
+    const float hz = 600.f * eq_x2(((float)tune - 32.f) * 0.0103f);
+    int k;
+    for (k = 0; k < 3; k++) {
+        const float B[3] = {0.f, TI_WID[k][0], TI_WID[k][1]}, A[3] = {1.f, TI_WID[k][2], TI_WID[k][3]};
+        bilin(s->chr_c[k], s->fs, hz, B, A);
+    }
+}
+/* Character type 8, the speaker cabinet. MEASURED (cb1: a saw through it at four intensities and five tunes): a
+ * response that changes with both. Played from a table: per tune the EQ's three sections with their corners, per
+ * intensity their gains (fitted to the saw's lines, 1 to 2 dB rms each), the gains along a line between the
+ * measured intensities and to nothing below 16; the tune is the nearest of the five. A rough picture. */
+static const struct { float fl, fm, q, fh, g[4][4]; } TI_CAB[5] = {   /* tunes 0, 32, 64, 96, 127: the corners, the Q; per intensity 16, 48, 80, 127 the low shelf, peak, high shelf and overall gain, dB */
+    {212.5f, 532.7f, 0.379f, 16384.0f,
+     {{3.90f, -11.57f, -18.39f, 5.79f}, {-3.28f, -15.67f, -19.53f, 9.48f}, {-12.25f, -15.41f, -23.24f, 15.00f}, {-16.03f, -7.78f, -20.34f, 15.00f}}},
+    {96.8f, 2813.1f, 1.150f, 2705.0f,
+     {{20.00f, 8.79f, 4.90f, -10.46f}, {19.81f, 11.79f, 7.15f, -12.00f}, {17.52f, 14.86f, 6.84f, -12.00f}, {10.65f, 19.52f, 2.90f, -10.48f}}},
+    {99.8f, 3424.6f, 1.213f, 5470.6f,
+     {{20.00f, 7.57f, 8.89f, -11.08f}, {19.51f, 10.56f, 10.70f, -12.00f}, {17.22f, 13.70f, 10.37f, -12.00f}, {11.94f, 19.40f, 6.98f, -12.00f}}},
+    {213.0f, 914.5f, 0.354f, 2939.7f,
+     {{15.39f, -13.04f, 7.41f, -5.58f}, {7.54f, -17.51f, 5.57f, -0.19f}, {9.36f, -14.18f, 13.43f, -5.11f}, {4.76f, -8.96f, 18.04f, -7.45f}}},
+    {204.5f, 1126.1f, 0.354f, 6049.5f,
+     {{18.00f, -13.58f, 11.42f, -8.27f}, {11.03f, -18.17f, 10.64f, -3.48f}, {11.74f, -14.46f, 17.68f, -7.59f}, {5.22f, -8.70f, 20.00f, -7.79f}}}};
+EQ_COLD void ti_cab_coefs(sy_synth *s, int tu, int a)
+{
+    static const float IN[5] = {0.f, 16.f, 48.f, 80.f, 127.f};
+    float g[4], w;
+    int k = a >= 80 ? 3 : a >= 48 ? 2 : a >= 16 ? 1 : 0, j;
+    w = ((float)a - IN[k]) / (IN[k + 1] - IN[k]);
+    for (j = 0; j < 4; j++) { const float lo = k ? TI_CAB[tu].g[k - 1][j] : 0.f; g[j] = lo + w * (TI_CAB[tu].g[k][j] - lo); }
+    band(s->chr_c[0], 0, s->fs, TI_CAB[tu].fl, g[0], 0.f, 0.f);
+    band(s->chr_c[1], 1, s->fs, TI_CAB[tu].fm, g[1], TI_CAB[tu].q, 0.f);
+    band(s->chr_c[2], 2, s->fs, TI_CAB[tu].fh, g[2], 0.f, 0.f);
+    w = eq_x2(0.166096405f * g[3]);
+    s->chr_c[0][0] *= w; s->chr_c[0][1] *= w; s->chr_c[0][2] *= w;
+}
+/* (the loader's bytes: B 98 = 121 .. 125 the cabinet, its tune the nearest of five, its intensity in B 97;
+ * B 98 = 112 with the type 1 .. 6 in B 97; B 98 = 113 .. 120 the widener, its tune in eight
+ * steps, its intensity in B 97; the boost itself keeps a tune up to 111) */
+SY_FXR static void ti_chr(sy_synth *s, float *l, float *r)
+{
+    const int v = s->patch[PB + 98], a = s->patch[PB + 97] > 127 ? 127 : s->patch[PB + 97];
+    const int t = v == 112 && a >= 1 && a <= 6 && a != 3 ? a : v >= 113 && v <= 125 && a ? v : 0;
+    int i, c, k;
+    if (t != s->chr_key || (t >= 121 && a != s->chr_key2)) {
+        s->chr_key = (uint8_t)t; s->chr_key2 = (uint8_t)a;
+        for (c = 0; c < 2; c++) for (k = 0; k < 3; k++) s->chr_z[c][k][0] = s->chr_z[c][k][1] = 0.f;
+        if (t >= 121) SY_FAR(ti_cab_coefs)(s, t - 121, a);
+        else if (t >= 113) SY_FAR(ti_wid_coefs)(s, (t - 113) * 127 / 7);
+        else if (t) SY_FAR(ti_chr_coefs)(s, t);
+    }
+    if (!t) return;
+    if (t >= 113 && t <= 120) {         /* the widener: the three sections on the middle of the two sides, side by side */
+        const float g = (float)a * (1.f / 127.f);
+        float (*z)[2] = s->chr_z[0];
+        for (i = 0; i < SY_BLOCK; i++) {
+            const float m = 0.5f * (l[i] + r[i]);
+            float sd = 0.f;
+            for (k = 0; k < 3; k++) {
+                const float *q = s->chr_c[k];
+                const float y = q[0] * m + z[k][0];
+                z[k][0] = q[1] * m - q[3] * y + z[k][1];
+                z[k][1] = q[2] * m - q[4] * y;
+                sd += y;
+            }
+            l[i] += g * sd; r[i] -= g * sd;
+        }
+        for (k = 0; k < 3; k++) { if (sy_absf(z[k][0]) < 1e-20f) z[k][0] = 0.f; if (sy_absf(z[k][1]) < 1e-20f) z[k][1] = 0.f; }
+        return;
+    }
+    for (k = 0; k < 3; k++) {
+        const float *q = s->chr_c[k];
+        for (c = 0; c < 2; c++) {
+            float *x = c ? r : l, z0 = s->chr_z[c][k][0], z1 = s->chr_z[c][k][1];
+            for (i = 0; i < SY_BLOCK; i++) {    /* transposed direct form II, as the EQ's */
+                float xi = x[i], y = q[0] * xi + z0;
+                z0 = q[1] * xi - q[3] * y + z1;
+                z1 = q[2] * xi - q[4] * y;
+                x[i] = y;
+            }
+            if (sy_absf(z0) < 1e-20f) z0 = 0.f;
+            if (sy_absf(z1) < 1e-20f) z1 = 0.f;
+            s->chr_z[c][k][0] = z0; s->chr_z[c][k][1] = z1;
+        }
+    }
+}
+#endif
 SY_FXR static void eq(sy_synth *s, float *l, float *r)
 {
     int i, c, k;
@@ -972,7 +1244,13 @@ SY_FXR static void eq(sy_synth *s, float *l, float *r)
 #endif
 #if FX_DIST_FLASH && defined(SY_FX_RAM)
 #define SY_DISTR static __attribute__((noinline))
-#define DIST_CALL(s, l, r) do { if ((unsigned)((s)->patch[PB + 100] - 1) < 11u) SY_FAR(distortion)(s, l, r); } while (0)
+#ifdef SY_TI_DS
+#define DIST_HAS(t) ((unsigned)((t) - 1) < 25u)   /* (the types played: the classic 11, the
+                                         * bigger model's 12-25) */
+#else
+#define DIST_HAS(t) ((unsigned)((t) - 1) < 11u)
+#endif
+#define DIST_CALL(s, l, r) do { if (DIST_HAS((s)->patch[PB + 100])) SY_FAR(distortion)(s, l, r); } while (0)
 #define DIST_FAR(fn) SY_FAR(fn)         /* (its calls into the RAM code: far) */
 #else
 #define SY_DISTR SY_FXR static
@@ -999,14 +1277,106 @@ static inline __attribute__((always_inline)) float ds_r9_inc(const sy_synth *s, 
     inc *= REF_FS * s->ifs;
     return inc;
 }
+#ifdef SY_TI_DS
+static const float TI_OD[5][9][4] = {   /* types 20, 21, 24, 22, 23 at the intensities 0, 16, .., 112, 127: log2 of the zero and the pole (Hz), of the gain, of the scale */
+        {{5.26f, 9.70f, -1.298f, 2.760f}, {4.26f, 8.97f, -0.331f, 1.348f}, {4.73f, 8.22f, 0.567f, 0.228f}, {6.24f, 8.46f, 1.588f, -0.486f}, {5.64f, 7.52f, 2.173f, -0.961f},
+         {11.48f, 7.31f, 0.591f, -1.232f}, {12.50f, 6.74f, -0.309f, -1.206f}, {12.97f, 6.38f, -0.751f, -1.201f}, {13.00f, 6.13f, -0.780f, -1.201f}},
+        {{4.00f, 6.37f, -2.294f, 2.010f}, {4.00f, 6.59f, -1.012f, 0.950f}, {4.00f, 6.81f, 0.102f, 0.227f}, {4.53f, 7.09f, 1.198f, -0.299f}, {4.74f, 7.71f, 2.664f, -0.751f},
+         {4.35f, 7.95f, 4.194f, -1.017f}, {4.34f, 7.95f, 7.101f, -1.042f}, {4.34f, 7.95f, 9.966f, -1.035f}, {4.34f, 7.95f, 9.966f, -1.034f}},
+        {{6.05f, 10.40f, -1.061f, 2.952f}, {5.09f, 10.10f, -0.322f, 2.025f}, {4.00f, 10.32f, 1.142f, 0.790f}, {4.00f, 11.35f, 3.761f, -0.088f}, {4.00f, 11.48f, 5.498f, -0.695f},
+         {4.00f, 11.49f, 6.678f, -1.001f}, {4.00f, 11.49f, 8.340f, -1.058f}, {4.00f, 11.49f, 9.966f, -1.053f}, {4.00f, 11.49f, 9.966f, -1.052f}},
+        {{6.64f, 10.31f, -0.590f, 3.274f}, {6.24f, 9.60f, 0.241f, 2.024f}, {7.13f, 10.20f, 1.789f, 1.018f}, {7.23f, 12.00f, 4.490f, 0.494f}, {7.38f, 12.44f, 5.865f, 0.033f},
+         {8.29f, 12.61f, 6.495f, -0.248f}, {8.60f, 12.66f, 7.345f, -0.281f}, {8.70f, 12.70f, 7.600f, -0.282f}, {8.73f, 12.73f, 7.649f, -0.282f}},
+        {{4.00f, 6.12f, -1.054f, 0.281f}, {4.00f, 6.11f, -1.012f, 0.259f}, {4.02f, 5.12f, -1.028f, 0.430f}, {4.00f, 5.90f, -0.070f, 0.110f}, {4.00f, 6.26f, 1.611f, -0.496f},
+         {4.00f, 7.10f, 4.560f, -0.794f}, {4.00f, 7.10f, 9.966f, -0.801f}, {4.00f, 7.10f, 9.966f, -0.798f}, {4.00f, 7.10f, 9.966f, -0.797f}}};
+static const float TI_OD_POST[2][2] = {{354.2f, 145.2f}, {603.2f, 283.4f}};   /* types 22, 23: the filter after the clip, (1 + s / zero) / (1 + s / pole): the zero, the pole, Hz */
+#endif
+#ifndef TI_DS_K
+#define TI_DS_K 0.1576f                   /* (a plain oscillator's peak here) */
+#endif
 SY_DISTR void distortion(sy_synth *s, float *l, float *r)
 {
     int t = s->patch[PB + 100], i, c;
     float it = s->fxv[FB_DIST], q = it * (1.f / 127.f);   /* (B 101 with the matrix's offset: fx_vals) */
+#ifdef SY_TI_DS
+    if (t == 25) t = 12;                            /* (MEASURED, ds1: 25 is 12 again) */
+    if (!DIST_HAS(t)) return;
+#else
     if (t < 1 || t > 11) return;
+#endif
     for (c = 0; c < 2; c++) {
         float *x = c ? r : l;
         switch (t) {
+#ifdef SY_TI_DS
+        /* The bigger model's clip and folds (MEASURED, ds1: a sine through each at six intensities): the signal
+         * times a drive g, through the type's curve, whose limit is a plain oscillator's peak (TI_DS_K here), times
+         * an output scale: the drive 0.52 at 24, 2.05 at 48, 11.6 at 72, 60 at 96 (between them along its logarithm),
+         * the scale such that a small signal comes out as it went in at 0, 1.1 times at 24, and the limit at a half
+         * from 96. 12: a soft clip; 13: a sine fold that holds
+         * after one and a half turns; 14: the same of a triangle; 15, 16, 17: a sine, triangle and saw folding on. */
+        case 12: case 13: case 14: case 15: case 16: case 17: {
+            static const float LG[6] = {-3.32f, -0.94f, 1.04f, 3.54f, 5.91f, 7.64f};   /* log2 of the drive at 0, 24, .., 96, 127 */
+            static const float LL[6] = {0.f, 0.13f, 1.02f, 2.67f, 4.91f, 6.64f};       /* and of the gain of a small signal */
+            const int k = it >= 96.f ? 4 : (int)(it * (1.f / 24.f));
+            const float w = k == 4 ? (it - 96.f) * (1.f / 31.f) : it * (1.f / 24.f) - (float)k;
+            const float g = sy_exp2(LG[k] + w * (LG[k + 1] - LG[k])), cs = sy_exp2(LL[k] + w * (LL[k + 1] - LL[k])) / g;
+            const float gi = g * (1.f / TI_DS_K), go = cs * TI_DS_K;
+            for (i = 0; i < SY_BLOCK; i++) {
+                float v = gi * x[i], y, p;
+                switch (t) {
+                case 12: y = sy_tanh(v); break;
+                case 13: if (sy_absf(v) >= 4.712389f) { y = v < 0.f ? 1.f : -1.f; break; }   /* fall through */
+                case 15: p = v * 0.15915494f; p -= (float)(int)p; if (p < 0.f) p += 1.f; y = sy_sin2pi(p); break;
+                case 14: if (sy_absf(v) >= 3.f) { y = v < 0.f ? 1.f : -1.f; break; }   /* fall through */
+                case 16: p = (v + 1.f) * 0.25f; p -= (float)(int)p; if (p < 0.f) p += 1.f; y = 1.f - 2.f * sy_absf(2.f * p - 1.f); break;
+                default: p = (v + 1.f) * 0.5f; p -= (float)(int)p; if (p < 0.f) p += 1.f; y = 2.f * p - 1.f; break;
+                }
+                x[i] = go * y;
+            }
+            break;
+        }
+        /* 20, 21, 24: a shelf before a soft clip (MEASURED, ds2 and ds3: a sine at seven notes and nine intensities;
+         * docs/s3-port.md): the zero, the pole, the gain and the output's scale per intensity (TI_OD), between the
+         * measured ones along a line. The shelf: the gain times (x - (1 - zero / pole) x the low pass at the pole). */
+        case 19: {                                  /* a quantiser: the signal to the nearest step. MEASURED (ds3: the odd
+                                                     * harmonics of a sine at eight intensities, the same at every note,
+                                                     * fitted by the step alone, 0.0 to 1.6 dB rms but 3 dB at 64): the
+                                                     * step, in a plain oscillator's peaks, 0.005, 0.019, 0.065, 0.18,
+                                                     * 0.38, 0.62, 0.94 at 16, 32, 48, 80, 96, 112, 127 */
+            static const float LQ[9] = {-12.f, -7.6f, -5.72f, -3.94f, -3.2f, -2.47f, -1.39f, -0.68f, -0.083f};
+            const int k = it >= 112.f ? 7 : (int)(it * (1.f / 16.f));
+            const float w = k == 7 ? (it - 112.f) * (1.f / 15.f) : it * (1.f / 16.f) - (float)k;
+            const float q = TI_DS_K * sy_exp2(LQ[k] + w * (LQ[k + 1] - LQ[k])), iq = 1.f / q;
+            for (i = 0; i < SY_BLOCK; i++) {
+                const float v = x[i] * iq;
+                x[i] = q * (float)(int)(v + (v < 0.f ? -0.5f : 0.5f));
+            }
+            break;
+        }
+        case 20: case 21: case 24: case 22: case 23: {   /* (22, 23: with a filter after the clip as well, read where the wave
+                                                     * is a square: ds5; 23's band at low intensities is played as a shelf) */
+            const float (*T)[4] = TI_OD[t == 20 ? 0 : t == 21 ? 1 : t == 24 ? 2 : t == 22 ? 3 : 4];
+            const int k = it >= 112.f ? 7 : (int)(it * (1.f / 16.f));
+            const float w = k == 7 ? (it - 112.f) * (1.f / 15.f) : it * (1.f / 16.f) - (float)k;
+            const float fz = sy_exp2(T[k][0] + w * (T[k + 1][0] - T[k][0])), fp = sy_exp2(T[k][1] + w * (T[k + 1][1] - T[k][1]));
+            const float gi = sy_exp2(T[k][2] + w * (T[k + 1][2] - T[k][2])) * (1.f / TI_DS_K);
+            const float go = sy_exp2(T[k][3] + w * (T[k + 1][3] - T[k][3])) * TI_DS_K;
+            const float a = DIST_FAR(onepole)(s->fs, fp), sh = 1.f - fz / fp;
+            float z = s->ds_hp[c];
+            for (i = 0; i < SY_BLOCK; i++) {
+                z += a * (x[i] - z);
+                x[i] = go * sy_tanh(gi * (x[i] - sh * z));
+            }
+            s->ds_hp[c] = z;
+            if (t == 22 || t == 23) {
+                const float *q = TI_OD_POST[t - 22], hf = q[1] / q[0], ap = DIST_FAR(onepole)(s->fs, q[1]);
+                float zp = s->ds_lp[c];
+                for (i = 0; i < SY_BLOCK; i++) { zp += ap * (x[i] - zp); x[i] = hf * x[i] + (1.f - hf) * zp; }
+                s->ds_lp[c] = zp;
+            }
+            break;
+        }
+#endif
         case 5: {                                   /* an exact hard clip, its slope and limit per intensity */
             int k = (int)sy_clampf(it + 0.5f, 0.f, 127.f);
             float g = SY_DIST5_G[k], lim = SY_DIST5_L[k];
@@ -1067,6 +1437,7 @@ SY_DISTR void distortion(sy_synth *s, float *l, float *r)
             for (i = 0; i < SY_BLOCK; i++) x[i] = st * (float)sy_floori(x[i] * ist + 0.5f);
             break;
         }
+        case 18:
         case 9: {                                   /* CLEANER: a rate reducer: a new sample whenever its phase
                                                      * passes 1, the output the hold of the frame before; the phase
                                                      * step per intensity (measured on the development engine as a black box,
@@ -1074,8 +1445,18 @@ SY_DISTR void distortion(sy_synth *s, float *l, float *r)
                                                      * 1 up to 1, then linear between nodes: 0.48109 at 2, then at
                                                      * 1 + k 127 / 22 the value 2^(-1.5 - k / 4) (k 1: 2^-1.5, k 8:
                                                      * 0.088725) */
-            const float inc = ds_r9_inc(s, it);
+            float inc = ds_r9_inc(s, it);
             float ph = s->ds_ph[c], h = s->ds_hold[c];
+#ifdef SY_TI_DS
+            if (t == 18) {              /* the bigger model's type 18 holds samples too, at its own rate: MEASURED (ds4: the
+                                         * images of a 523 Hz sine): 17.5, 10.5, 4.19, 1.66 kHz, 660, 262, 102, 43 Hz at
+                                         * the intensities 16, 32, .., 112, 127 (x 0.4 for every 16 from 32 on) */
+                static const float LR[9] = {15.43f, 14.10f, 13.36f, 12.03f, 10.70f, 9.37f, 8.03f, 6.67f, 5.43f};
+                const int k = it >= 112.f ? 7 : (int)(it * (1.f / 16.f));
+                const float w = k == 7 ? (it - 112.f) * (1.f / 15.f) : it * (1.f / 16.f) - (float)k;
+                inc = sy_minf(sy_exp2(LR[k] + w * (LR[k + 1] - LR[k])) * s->ifs, 1.f);
+            }
+#endif
             for (i = 0; i < SY_BLOCK; i++) {
                 float o = h;
                 ph += inc;
@@ -1123,6 +1504,79 @@ SY_MX_ATTR
 SY_WORK_ATTR
 #endif
 static float mx_t[2][SY_BLOCK];         /* (part A's signal while the space takes B's or the drums' send too) */
+#ifdef SY_TI_RV
+/* SY_TI_RV (the S3 variant): the bigger model's reverb, which it has beside its delay. Measured on the reference
+ * (docs/s3-port.md): it is the classic reverb of modes 2-4 with its own values, so this is that reverb once more, on
+ * a ring of its own, at the end of the part's chain, the values as the classic bytes it reads (A 112-119). The patch
+ * carries them in bytes the classic format leaves unused (the S3 page's loader puts them there):
+ *   B 62 bits 1-2 the mode (0 off, 1 reverb, 2 / 3 with feedback), bits 3-4 the room; B 63 bits 1-5 the feedback / 4;
+ *   B 28 the send, B 51 the time, B 52 the damping, B 53 the colour, B 122 the pre-delay.
+ * The reverb's state is the one instance sy_cln_rv.c has: the classic slot must not be a reverb then (a TI single's
+ * never is; if it is, that one plays and this one waits). Not carried: the reverb's clock, the matrix on its values. */
+#ifdef SY_TI_RV_SH                      /* (the part's own ring, free beside the delay: synth.h; not in the RAM code) */
+#define ti_rv_ring (s->rvx_ring)
+#define TI_RV_WORDS (32768 / 32 * HYB_RV_BITS)
+#define TI_RV_FN static __attribute__((noinline))
+#define TI_RV_CALL(s, l, r) SY_FAR(ti_reverb)(s, l, r)
+#else
+static float ti_rv_ring[32768];
+#define TI_RV_WORDS 32768
+#define TI_RV_FN SY_FXR static
+#define TI_RV_CALL(s, l, r) ti_reverb(s, l, r)
+#endif
+static uint8_t ti_rv_was;
+TI_RV_FN void ti_reverb(sy_synth *s, float *l, float *r)
+{
+    const uint8_t *p = s->patch;
+    const int mode = (p[PB + 62] >> 1) & 3, cm = p[112];
+    uint8_t q[120];
+    float dry, wet;
+    int i;
+    if (!mode || (cm >= 2 && cm <= 4)) { ti_rv_was = 0; return; }
+    if (!ti_rv_was) {                   /* (switched on: from silence) */
+        for (i = 0; i < TI_RV_WORDS; i++) ti_rv_ring[i] = 0.f;
+        SY_FAR(hyb_rv_reset)();
+        ti_rv_was = 1;
+    }
+    for (i = 0; i < 120; i++) q[i] = p[i];
+    q[112] = (uint8_t)(mode + 1); q[113] = p[PB + 28]; q[114] = p[PB + 122] < 96 ? p[PB + 122] : 0; q[115] = (uint8_t)(((p[PB + 63] >> 1) & 31) << 2);
+    q[116] = p[PB + 51]; q[117] = (uint8_t)((p[PB + 62] >> 3) & 3); q[118] = p[PB + 52]; q[119] = p[PB + 53];
+    {   /* The damping's top on the bigger model shortens the whole decay, which the classic room's does not.
+         * MEASURED (docs/s3-port.md, the reverb's loose ends; rv3, hall, times 96 and 64): its decay against this
+         * room's at the same bytes 0.91, 0.85, 0.87, 0.69 at damping 100, 110, 120, 127; the time byte is worth 0.78
+         * per 8 steps here, so it is taken down by 3, 5, 6, 14 steps there (straight between; none up to 90) */
+        static const uint8_t DX[5] = {90, 100, 110, 120, 127}, DT[5] = {0, 3, 5, 6, 14};
+        const int d = q[118];
+        if (d > 90) {
+            int k = 0, cut;
+            while (k < 3 && d > DX[k + 1]) k++;
+            cut = DT[k] + ((d - DX[k]) * (DT[k + 1] - DT[k]) + (DX[k + 1] - DX[k]) / 2) / (DX[k + 1] - DX[k]);
+            q[116] = (uint8_t)(q[116] > cut ? q[116] - cut : 0);
+        }
+    }
+    SY_FAR(send_law)((float)q[113], &dry, &wet);
+    {   /* the room's sound alone, then a shelf on it: the bigger model's is duller at the top than the classic room
+         * at the same bytes (MEASURED, rv2: held noise, the wet level per octave at colour 64, 20 cases: level at
+         * 250 Hz .. 1 kHz, 1.5 dB under at 2 kHz, 3.3 at 4 kHz, 2.0 at 8 kHz): one pole at 2.5 kHz, 2.8 dB */
+        SY_WORK_ATTR static float tl[SY_BLOCK], tr[SY_BLOCK];
+        static float zl, zr;
+        const float k = 1.f - sy_exp2(-6.2831853f * 2500.f * s->ifs * 1.442695f);
+        for (i = 0; i < SY_BLOCK; i++) { tl[i] = l[i]; tr[i] = r[i]; }
+        SY_FAR(hyb_rv_run)(ti_rv_ring, q, mode + 1, tl, tr, 0.f, wet, 1.f);
+        for (i = 0; i < SY_BLOCK; i++) {
+            zl += k * (tl[i] - zl); zr += k * (tr[i] - zr);
+            l[i] = dry * l[i] + zl + 0.7244f * (tl[i] - zl);
+            r[i] = dry * r[i] + zr + 0.7244f * (tr[i] - zr);
+        }
+    }
+}
+#endif
+#ifdef SY_TI_FB
+#include "sy_ti_fbank.inc"
+#endif
+#ifdef SY_TI_TD
+#include "sy_ti_tape.inc"
+#endif
 SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const float *mr)
 {
     int i, mode = s->patch[112], ch = FX_CH_ON(s), dl = mode && FX_SEND_ON(s), routed = 0;
@@ -1137,7 +1591,7 @@ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const
     /* the sum into the part's buffers, unless the gain ramp below reads it from the sum itself (no distortion, a
      * gain to apply): the same test again there (nothing kept live across the distortion: the target has 16
      * registers) */
-#define FX_COPY_DUE (s->patch[PB + 100] - 1u < 11u || (dg == 0.f && g0 == 1.f))
+#define FX_COPY_DUE (DIST_HAS(s->patch[PB + 100]) || (dg == 0.f && g0 == 1.f))
     {
         float g0 = s->part_g_prev, dg = (s->part_g - g0) * (1.f / SY_BLOCK);
         if (FX_COPY_DUE) for (i = 0; i < SY_BLOCK; i++) { l[i] = ml[i]; r[i] = mr[i]; }
@@ -1152,6 +1606,19 @@ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const
         SY_FAR(hyb_rv_reset)();         /* (its ring is this memory) */
         s->fx_mode_last = (uint8_t)mode;
     }
+#ifdef SY_TI_DMIX
+    /* The bigger model's Distortion Mix (C72; the S3 variant): the part's distortion against its input, a straight
+     * blend in level. MEASURED on the reference (docs/s3-port.md, levels): at 0 the input itself (the level to 0.0 dB),
+     * the peak of a clipped saw at mix 16 / 32 / 64 / 96 of 127 within 0.3 dB of that blend. The loader keeps
+     * 127 - mix in B 59 (unused by the classic model: 0 there is the full distortion, as every classic patch has it) */
+    if (s->patch[PB + 59] && DIST_HAS(s->patch[PB + 100])) {
+        static float dml[SY_BLOCK], dmr[SY_BLOCK];
+        const float k = (float)(s->patch[PB + 59] > 127 ? 127 : s->patch[PB + 59]) * (1.f / 127.f);
+        for (i = 0; i < SY_BLOCK; i++) { dml[i] = l[i]; dmr[i] = r[i]; }
+        DIST_CALL(s, l, r);
+        for (i = 0; i < SY_BLOCK; i++) { l[i] += k * (dml[i] - l[i]); r[i] += k * (dmr[i] - r[i]); }
+    } else
+#endif
     DIST_CALL(s, l, r);                 /* (no type: no call into the flash) */
     {   /* the patch and part volume after the distortion, ramped over the block */
         float g0 = s->part_g_prev, dg = (s->part_g - g0) * (1.f / SY_BLOCK);
@@ -1235,10 +1702,26 @@ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const
     }
     if (!routed) for (i = 0; i < SY_BLOCK; i++) { l[i] *= ROUTE_G; r[i] *= ROUTE_G; }   /* (after the reverb) */
     if (s->patch[PB + 85] || s->fxm[FB_PH] > 0.f) phaser(s, l, r);   /* (its mix or its offset) */
+#ifdef SY_TI_FB
+    if (!s->pidx) SY_FAR(ti_fbank)(s, l, r);
+#endif
     eq(s, l, r);
+#ifdef SY_TI_CHR
+    if (!s->pidx) ti_chr(s, l, r);
+#endif
+#ifdef SY_TI_TD
+    if (!s->pidx) TI_TD_CALL(s, l, r);
+#endif
+#ifdef SY_TI_RV
+    if (!s->pidx) TI_RV_CALL(s, l, r);
+#endif
 #if RVF_GATE
-    if (hyb_rv_arm && dl && mode >= 2 && mode <= 4) SY_FAR(hyb_rv_post)(l, r);   /* (the float ring's rest, sy_cln_rv.c
-                                         * RVF_GATE: the part's output peak, after every gain but the master volume) */
+    /* (the float ring's rest, sy_cln_rv.c RVF_GATE: the part's output peak, after every gain but the master volume) */
+#ifdef SY_TI_RV
+    if (hyb_rv_arm && ((dl && mode >= 2 && mode <= 4) || ti_rv_was)) SY_FAR(hyb_rv_post)(l, r);
+#else
+    if (hyb_rv_arm && dl && mode >= 2 && mode <= 4) SY_FAR(hyb_rv_post)(l, r);
+#endif
 #endif
 }
 
@@ -1374,7 +1857,7 @@ static int fxr_bufs(sy_synth *s)        /* the buffers the chain reads: tiny (th
 {
     int mode, dl, i;
     fxr_route(s, &mode, &dl);
-    if (FX_CH_ON(s) && !(fxr_tiny(s->ch_buf[0], 2048, 0) && fxr_tiny(s->ch_buf[1], 2048, 0))) {
+    if (FX_CH_ON(s) && !(fxr_tiny(s->ch_buf[0], SY_CH_N, 0) && fxr_tiny(s->ch_buf[1], SY_CH_N, 0))) {
         if (!FXR_P(s)) sy_fx_why = 'C';
         return 0;
     }
@@ -1394,7 +1877,25 @@ static int fxr_bufs(sy_synth *s)        /* the buffers the chain reads: tiny (th
             }
         }
     }
-    if (FX_CH_ON(s)) { fxr_tiny(s->ch_buf[0], 2048, 1); fxr_tiny(s->ch_buf[1], 2048, 1); }
+#ifdef SY_TI_TD
+    if (!ti_tape_still()) {             /* (the bigger model's tape delay still repeats) */
+        if (!FXR_P(s)) sy_fx_why = 'D';
+        return 0;
+    }
+#endif
+#ifdef SY_TI_FB
+    if (!ti_fbank_still()) {            /* (the bigger model's comb filter still rings) */
+        if (!FXR_P(s)) sy_fx_why = 'F';
+        return 0;
+    }
+#endif
+#ifdef SY_TI_RV
+    if (ti_rv_was && !SY_FAR(hyb_rv_still)(ti_rv_ring, SY_FX_REST_TINY)) {   /* (the bigger model's reverb still sounds) */
+        if (!FXR_P(s)) sy_fx_why = hyb_rv_why;
+        return 0;
+    }
+#endif
+    if (FX_CH_ON(s)) { fxr_tiny(s->ch_buf[0], SY_CH_N, 1); fxr_tiny(s->ch_buf[1], SY_CH_N, 1); }
     for (i = 0; i < FXR_ND; i++) {      /* the decaying states: the tiny ones 0 */
         float *f = fxr_dec(s, i);
         fxr_tiny(f, 1, 1);
@@ -1566,7 +2067,7 @@ int sy_fx_buf_still(const sy_synth *s)  /* the chorus's buffer below FXQ_T (or t
 {
     int t = s->patch[PB + 100];
     (void)t;                            /* (CLEANER: the curves 1-4 give 0 for 0: sy_d14_s) */
-    return !FX_CH_ON(s) || (fxq_small(s->ch_buf[0], 2048) && fxq_small(s->ch_buf[1], 2048));
+    return !FX_CH_ON(s) || (fxq_small(s->ch_buf[0], SY_CH_N) && fxq_small(s->ch_buf[1], SY_CH_N));
 }
 /* B's send at rest held at zeros (mx_bz) once B's path to the space keeps nothing above 2^-126 (the chorus's buffer,
  * the distortion's filter and hold states: zero or subnormal), so that its run on zeros could give the space nothing
@@ -1600,7 +2101,7 @@ void sy_fx_quiet(sy_synth *s, int sp, float *l, float *r)   /* a block skipped: 
     s->mx_wb = wet;
     if (sp && wet > 0.f && !s->mx_bz && !(++look & (FXQ_SUBN - 1))
         && fxq_sub(s->ds_hp, 2) && fxq_sub(s->ds_lp, 2) && fxq_sub(s->ds_hold, 2)
-        && (!FX_CH_ON(s) || (fxq_sub(s->ch_buf[0], 2048) && fxq_sub(s->ch_buf[1], 2048)))) {
+        && (!FX_CH_ON(s) || (fxq_sub(s->ch_buf[0], SY_CH_N) && fxq_sub(s->ch_buf[1], SY_CH_N)))) {
         for (i = 0; i < SY_BLOCK; i++) s->mx_bl[i] = s->mx_br[i] = 0.f;
         s->mx_bz = 1;
     }

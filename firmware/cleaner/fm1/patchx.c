@@ -106,6 +106,25 @@ static UI_LATE void px_dump(uint32_t bank, uint32_t slot)   /* 05: the patch's s
             fl = 1;
         }
 #endif
+#ifdef SY_TI_X
+        {   /* (InfeKTIr) its page C bytes, in their frame (app.c tix_frame's form), when it has any: flags bit 1 */
+            uint8_t t[TIX_N];
+            uint32_t any = 0, m = 0;
+            if (bank == PX_EDIT) for (k = 0; k < TIX_N; k++) t[k] = shadow[SH_TIX + k];
+            else if (bank < UB_BANKS) tix_read(PU_0 + bank * UB_SLOTS + slot, t);
+            else for (k = 0; k < TIX_N; k++) t[k] = 0;
+            for (k = 0; k < TIX_N; k++) any |= t[k];
+            if (any) {
+                f[m++] = 0xF0; f[m++] = 0x7D; f[m++] = 0x49; f[m++] = 0x58; f[m++] = 0x02;
+                f[m++] = (uint8_t)(bank & 0x7Fu); f[m++] = (uint8_t)(slot & 0x7Fu);
+                for (k = 0; k < TIX_N; k++) f[m++] = t[k];
+                for (s = 0, k = 4; k < m; k++) s += f[k];
+                f[m++] = (uint8_t)(s & 0x7Fu); f[m++] = 0xF7;
+                plat_sysex_send(f, m);
+                fl |= 2u;
+            }
+        }
+#endif
     }
     {
         uint8_t a[10] = {0xF0, 0x7D, 0x42, 0x55, 0x53, 0, 0, 0, 0, 0xF7};

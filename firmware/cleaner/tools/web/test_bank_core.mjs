@@ -13,6 +13,7 @@ const src = html.match(/<script id="bankcore">([\s\S]*?)<\/script>/)[1];
 const ctx = { module: { exports: {} } };
 vm.runInNewContext(src, ctx);
 const C = ctx.module.exports;
+C.setTiCaps(null);   // (these check the conversion as it was: InfeKTIr's further mapping, tiMap, is off here)
 let bad = 0;
 const check = (what, ok) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) bad++; };
 

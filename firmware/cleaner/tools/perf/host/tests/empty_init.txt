@@ -1,4 +1,4 @@
-# requires: nofactory
+# requires: nofactory banks6
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 J0KERPACK
 # 1.19.29: an empty user slot is an INIT patch where patches are chosen and loaded (app.c patch_pick): PRESET's order

@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include "plat.h"
 
+#ifdef INFEKTIR                          /* (the fork InfeKTIr-FM1, build_infektir.sh: its own version; made from 1.26.0) */
+#define HYB_VERSION "1.0.9"
+#else
 #define HYB_VERSION "1.26.0"             /* the firmware's version, shown in GLO > ABOUT: the one place to change it (the
                                           * 1.19.7: OCT- / OCT+ the octave while RECORD is armed.
                                           * release package script reads it from here for build_multi_ble.sh --release,
@@ -57,7 +60,12 @@
                                           * Before it the cleaner's test builds "1.18Cnn" ("C": the cleaner build of 1.18;
                                           * C3: the own reverb and shimmer; a build with the own reverb in the development engine's
                                           * place shows an "R" after it, app.c HYB_RVTAG) */
+#endif
+#ifdef INFEKTIR
+#define APP_NAME "INFEKTIR-FM1"
+#else
 #define APP_NAME "INFEKT-FM1"            /* the product name (the splash, GLO > ABOUT; a former name until 0.97) */
+#endif
 #if FM1B_MIRROR                          /* (1.19.38) fm1-base's screen mirror (device/mirror.c: the screen and the panel
                                           * over USB-MIDI to a viewer, e.g. FM-1 Big Screen; build_multi_ble.sh turns it
                                           * on, FM1B_MIRROR=0 builds without). RAM and the pool have no room for it: */
@@ -78,7 +86,11 @@ void app_redraw(void);
 #endif
 #define APP_SPLASH                       /* the boot image (splash.c: since 1.19.63 the built-in logo, held 1.5 s); the */
 #define APP_SPLASH_RGB RGB(232, 28, 20)  /* platform's name fallback (never drawn: app_splash answers 1): red on the dark */
+#ifdef UI_TI_LOOK
+#define APP_SPLASH_BG RGB(0, 2, 12)
+#else
 #define APP_SPLASH_BG RGB(14, 8, 10)
+#endif
 int app_splash(void);
 #define APP_BLOCK 128u                   /* frames per audio block = the engine's block (2.9 ms at 44.1 kHz) */
 #define FM1B_UAC_TAP_PLAY 1              /* (after 1.05) the USB audio input fed as the I2S plays each block (fm1-base

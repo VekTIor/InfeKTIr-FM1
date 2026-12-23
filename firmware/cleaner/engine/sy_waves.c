@@ -147,6 +147,14 @@ void sy_waves_build(sy_wtab_t *w, int id)
     if (u) {                            /* a user wave: its harmonics; its level as the factory tables' (their peak at
                                          * full scale, as a sine's), then the record's trim */
         const uint8_t *h = u + SY_UW_HARM;
+        if (u[11] == 0xC8) {            /* (the short record, a table's frame: a byte a harmonic for its level, 0 none,
+                                         * else 2 x 10^(-(255 - a) x 0.3 / 20), and a byte for its phase, a cycle / 256) */
+            for (n = 1; n <= 64; n++, h += 2) {
+                amp[n] = h[0] ? 2.f * FDB2LIN(-0.3f * (float)(255 - h[0])) : 0.f;
+                phs[n] = (float)h[1] * (1.f / 256.f);
+                tot += amp[n];
+            }
+        } else
         for (n = 1; n <= 64; n++, h += 4) {
             amp[n] = half2f((uint32_t)h[0] | (uint32_t)h[1] << 8);
             if (!(amp[n] > 0.f) || amp[n] > 60000.f) amp[n] = 0.f;   /* (negative, NaN, infinite: none) */
@@ -156,7 +164,8 @@ void sy_waves_build(sy_wtab_t *w, int id)
         if (!(tot > 0.f)) { amp[1] = 1.f; phs[1] = 0.f; }   /* (all silent: a sine) */
         scale = 1.f;
     } else {
-        sy_waves_harm(id, amp, phs);
+        if (id > 63) { for (n = 1; n <= 64; n++) amp[n] = phs[n] = 0.f; amp[1] = 1.f; }   /* (a table's frame not there: a sine) */
+        else sy_waves_harm(id, amp, phs);
         scale = 1.f;
     }
     for (lvl = 0; lvl < SY_WAVE_LEVELS; lvl++) {

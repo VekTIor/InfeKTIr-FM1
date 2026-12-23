@@ -24,6 +24,11 @@
 #ifndef SY_MAX_VOICES
 #define SY_MAX_VOICES 40                /* voice slots (the reference plays 36-40); the FM-1 build sets fewer */
 #endif
+#ifndef SY_CH_N
+#define SY_CH_N 2048                    /* the chorus's frames a side (a power of two). The classic chorus reads up to
+                                         * 1017 frames back at 46875 Hz (957 at 44100), the other chorus types up to
+                                         * 20 ms: 1024 serves a build that runs at 44100 Hz (InfeKTIr on the FM-1) */
+#endif
 #define SY_FXN 27                       /* (the effects' bytes the matrix moves: A 105-119, 12 of page B; sy_fx.c SY_FXB) */
 #ifndef SY_DELAY_FRAMES
 #define SY_DELAY_FRAMES 65536           /* delay line per channel (frames, int16): 1.4 s at 46.9 kHz */
@@ -34,6 +39,17 @@
                                          * the arpeggiator). MIDI data bytes never have it: nothing else changes */
 #define SY_EVQ 64                       /* queued MIDI events (the 2-block latency) */
 #define SY_WAVE_N 256                   /* samples per wave table */
+/* SY_TI_HS (the S3 variant): the bigger model's HyperSaw oscillator for osc 1 and 2, measured on the reference
+ * (docs/s3-port.md). A patch asks for it in two bytes the classic format does not use: page B 62 (osc 1) and 63
+ * (osc 2), bit 0 = HyperSaw (the bigger model's own bytes C30 / C35, put there by the S3 page's loader); the oscillator's
+ * shape byte is then the density, its pulse width byte the spread */
+#define SY_HS_N 9                       /* saws at most */
+/* SY_TI_WT (the S3 variant): the bigger model's wavetable oscillator (sy_ti_wt.inc, sy_voice.c wt_run). Asked for in
+ * page B 62 bit 5 (osc 1) and B 63 bit 6 (osc 2); the oscillator's wave byte is then the table (0 .. 99), its shape
+ * byte the index; B 23 / B 24 the bigger model's Interpolation (osc 1 / 2). Tables are loaded at run time: an oscillator whose table is not there plays as the classic one */
+#define SY_TI_WT_TABLES 100
+int sy_ti_wt_load(int table, const float *frames, int nframes, int flen);
+void sy_ti_wt_clear(void);
 #define SY_WAVE_LEVELS 7                /* band-limited levels: 64, 32, 16, 8, 4, 2, 1 harmonics */
 
 /* option flags (sy_synth.opt) */
@@ -86,6 +102,10 @@ typedef struct {
     uint8_t key, vel;                   /* the MIDI key and velocity */
     uint8_t uni_i, uni_n;               /* unison: index, count */
     uint8_t fresh;                      /* started in this block */
+#ifdef SY_TI_UNI
+    float ana_tol;                      /* this voice's throw, -0.5 .. 0.5: its starting phase under unison through an
+                                         * analog filter mode (synth.c init_phase) */
+#endif
 #ifdef SY_UNI_CAP
     uint8_t uni_p;                      /* the unison count its note asked for (the level's reference: synth.c uni_level) */
 #endif
@@ -94,6 +114,14 @@ typedef struct {
     float target;                       /* the note it glides to */
     float t_on;                         /* seconds since note on (LFO 3 fade) */
     uint32_t ph1, ph2, ph3, phs;        /* oscillator phases (osc 1, 2, 3, sub) */
+#ifdef SY_TI_HS
+    uint32_t hs_ph[2][SY_HS_N];         /* (SY_TI_HS) the HyperSaw's saws, osc 1 and 2 (sy_voice.c hs_run) */
+    uint16_t hs_par[2];                 /* (their subs: bit j, saw j is in the second half of its sub's period) */
+#endif
+#ifdef SY_TI_WT
+    float wt_pos[2];                    /* (SY_TI_WT) the frame position the last block ended at, osc 1 and 2 */
+    uint8_t wt_par[2];                  /* (SY_TI_WT, the complex models) which of the two grains started last */
+#endif
     float lp_osc, lp_x, lp_sub;         /* the oscillators' top roll-off; the sub's smoothing */
     float click, click_sg, click_lp;    /* the oscillators' start transient (its position, sign), its DC removal */
     float dip1, dip2;                   /* the high keys' dip filter (transposed direct form II) */
@@ -115,6 +143,9 @@ typedef struct {
     float sat_hold, sat_lp, sat_dc;     /* saturation stage state */
     float sat_cnt;
     sy_env_t aenv, fenv;
+#ifdef SY_TI_X
+    sy_env_t env3, env4;                /* the bigger model's Envelope 3 and 4: sources of the matrix (synth.c) */
+#endif
     sy_lfo_t lfo[3];
     float gl, gr;                       /* amp x pan gains at the end of the last block */
     float lad_a;                        /* the analog loop's coefficient at the end of the last block */
@@ -324,11 +355,14 @@ typedef struct sy_synth {
                                          * voice started last's, as fxm, in 1/256 steps (in the padding: no RAM) */
     float sat_drive_built;
     sy_wtab_t wt[3];                    /* waves of osc 1, 2, 3 */
+#ifdef SY_TI_WTL
+    int16_t wtl_req[2];                 /* (SY_TI_WTL) a frame asked for in osc 1's table (0) and osc 3's (1): its wave, 0 none */
+#endif
     /* effects */
 #ifndef HYB_MULTI
-    float ch_buf[2][1024 * 2];          /* chorus (up to 48 kHz) */
+    float ch_buf[2][SY_CH_N];           /* chorus (2048: up to 48 kHz) */
 #else
-    float (*ch_buf)[1024 * 2];          /* (sy_multi_init: a part's own, where the firmware puts it) */
+    float (*ch_buf)[SY_CH_N];            /* (sy_multi_init: a part's own, where the firmware puts it) */
 #endif
     uint32_t ch_w;
     float ch_ph, ch_u;
@@ -357,6 +391,18 @@ typedef struct sy_synth {
     int32_t rv_pos[8], rv_len[8], rv_off[8];
     float ph_ap[2][12], ph_lfo, ph_fb[2];
     float eq_z[2][4][2];                /* EQ biquads: low shelf, mid, high shelf, boost */
+#ifdef SY_TI_X
+    uint8_t tix[28];                    /* (SY_TI_X) the patch's page C: sy_ti_page_c */
+#endif
+#ifdef SY_TI_CH2
+    float tc_ph[3], tc_lo[2], tc_z[2][2][2];   /* the bigger model's other chorus types (sy_fx.c ti_cho2): the
+                                         * modulators' phases, the rotary's crossover, low-pass and cabinet comb */
+    uint32_t tc_w;                      /* (their write position in ch_buf) */
+#endif
+#ifdef SY_TI_CHR
+    float chr_c[3][5], chr_z[2][3][2];  /* the bigger model's Character types 1-6: three sections (sy_fx.c ti_chr) */
+    uint8_t chr_key, chr_key2;          /* (the type they are set for; the cabinet's intensity) */
+#endif
     float eq_c[4][5];
     uint8_t eq_key[10];
     uint8_t eq_on;
@@ -401,6 +447,12 @@ typedef struct sy_synth {
 
 void sy_init(sy_synth *s, float fs);
 void sy_load_patch(sy_synth *s, const uint8_t *patch);
+#ifdef SY_TI_X
+/* The bigger model's page C (the first half of a single's second block), as far as the engine reads it: Envelope 3
+ * and 4 (80-89) and the matrix's destinations and amounts past the classic ones (90-107). 0: none (all zeros).
+ * sy_load_patch clears it: give it after the patch. */
+void sy_ti_page_c(sy_synth *s, const uint8_t *c128);
+#endif
 void sy_set_param(sy_synth *s, int index, int value);       /* a patch byte, 0..255 */
 void sy_set_param_queued(sy_synth *s, int index, int value);   /* the same through the event queue (safe while an
                                                                 * interrupt renders) */
@@ -432,6 +484,16 @@ extern volatile uint8_t sy_start_budget;   /* (synth.c START_SPREAD) the voice s
 #define SY_UW_HARM 12
 #define SY_UWAVE_LEN (SY_UW_HARM + 64 * 4)
 extern const uint8_t *(*sy_user_wave)(int id);
+#ifdef SY_TI_WTL
+/* SY_TI_WTL, the table oscillator in a small form for the FM-1's memory (InfeKTIr-FM1; DESIGN, this project's):
+ * osc 1 plays a row of user waves as a table's frames (page B 62 bit 5 set; the first frame's wave in osc 1's wave
+ * byte, 2 .. 63; the frames' count in page B 23, 2 .. 16; the index in osc 1's shape byte, with what the matrix adds).
+ * Two frames sound at a time, crossfaded: one in osc 1's own table, the other in osc 3's, which then has no wave of
+ * its own. When the index leaves the pair, the engine asks for the next frame (wtl_req) and sy_wtl_service builds
+ * it into the table that sounds least: call it where sy_waves_rebuild is called (1: it built one). Voices share the
+ * two tables: a voice whose index is outside the pair plays the nearer frame until the pair follows the newest ask. */
+int sy_wtl_service(sy_synth *s);
+#endif
 void sy_waves_harm(int id, float *amp, float *phs);   /* factory wave id's (2..63) harmonics: amp[1..64] at the level
                                          * its table holds, phs[1..64] in cycles */
 void sy_waves_stale(sy_synth *s, int id);   /* the oscillator tables holding wave id (its bank record changed) to build
@@ -457,8 +519,16 @@ typedef struct {                        /* the parts' shared memory */
     sy_voice_t v[SY_MAX_VOICES];        /* the voice pool: A's slice first, then B's */
     sy_steal_t steal[16];
 #endif
-    union {                             /* part A's delay or reverb (as the single engine's; HYB_RV_LEND: first, so the
+#if defined(SY_TI_RV) && HYB_RV_BITS == 16 && !defined(HYB_RV_LEND)
+#define SY_TI_RV_SH 1                   /* (InfeKTIr on the FM-1) the bigger model's reverb plays beside its delay: the
+                                         * delay's loop and the reverb's 16-bit ring side by side (64 KB each: the 128 KB
+                                         * the float ring had), the reverb on the part's own ring (sy_fx.c ti_reverb) */
+    struct
+#else
+    union                               /* part A's delay or reverb (as the single engine's; HYB_RV_LEND: first, so the
                                          * memory below it can make the reverb's ring 128 KB) */
+#endif
+    {
         struct {
             int16_t dl_buf[SY_DELAY_FRAMES];
         } d;
@@ -495,7 +565,7 @@ typedef struct {
 } sy_multi_t;
 /* sh, the parts, B's chorus buffer and B's saturation curve (SAT_N + 1 floats) where the caller keeps them; A's chorus
  * buffer too (the single engine's is in sy_synth). Both parts initialised; the setup SINGLE */
-void sy_multi_init(sy_multi_t *m, sy_synth *a, sy_synth *b, sy_shared_t *sh, float (*ch_a)[2048], float (*ch_b)[2048],
+void sy_multi_init(sy_multi_t *m, sy_synth *a, sy_synth *b, sy_shared_t *sh, float (*ch_a)[SY_CH_N], float (*ch_b)[SY_CH_N],
                    float *sat_b, float fs);
 void sy_multi_midi(sy_multi_t *m, uint8_t status, uint8_t d1, uint8_t d2);   /* a MIDI message by the setup (part A's
                                          * channel; part B's channel: B alone); a part's own: sy_midi on it */

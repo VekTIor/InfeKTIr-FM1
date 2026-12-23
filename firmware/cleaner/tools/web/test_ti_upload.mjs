@@ -37,7 +37,7 @@ check("HyperSaw on osc 1 alone and the reverb (from 1.0.9: B 62 bit 1, its send 
   const cf = C.exportFrames([{ data: c, x: null, tix: p.tix, prog: 5, bank: 1 }], { compat: true });
   check("the compatible format: the single alone", cf.length === 1);
 }
-check("the notes name what is not played", p.notes.some((n) => /osc 2 wavetable: played as the classic/.test(n)));
+check("the notes name what is not played", p.notes.some((n) => /osc 2 wavetable$/.test(n)));
 check("chorus type hyper: its mix from Mix 2", c[103] === 3 && c[105] === 100);
 check("character type 5, the ring modulator's volume, the distortion's mix", c[128 + 98] === 112 && c[128 + 97] === 5 && c[38] === 90 && c[128 + 59] === 127 - 80);
 const cl = new Uint8Array(256);

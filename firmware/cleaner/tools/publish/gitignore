@@ -2,9 +2,8 @@
 build/
 __pycache__/
 *.pyc
-# private data: never publish (Virus TI wavetables, sound sets, reference recordings)
+# private data (sound sets, reference recordings)
 private/
-*wavetables*.json
 *.mid
 *.syx
 ti-ref/

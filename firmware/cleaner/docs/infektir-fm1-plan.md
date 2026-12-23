@@ -136,3 +136,47 @@ and `ram_kb = 68`. Image 448 KB; RAM 67.1 of 68 KB; pool 302.4 KB of 304 (its 8 
   FM-1_49 and FM-1_13 still its own for updating (named InfeKt-FM1 x.y, or "before 1.0.10" for our development
   builds). Also: the list emptied after a whole bank upload; bank choices A to D only. To do: tell the hub
   (zven@thefirmwarehub.com) once released. Not tried: an update on the device from FM-1_4900 to the new identity.
+- Levels on the FM-1 (2026-12-23, the user: "the level meter goes to red", no audible distortion). The meter's red
+  segment is the output at its ceiling (ui.c MT_T, app.c out_pk). Simulator, 1.0.10's flags, sound set A, a
+  four-note chord 1.5 s each (hostcmd.c `peakmark`, new): 81 of 128 at the ceiling, 123 above half scale (in the
+  knee, SY_TI_KNEE), level median 13 dB under the ceiling, the loudest 1.5 dB under (006, 090, 040). s3-port.md's
+  levels chapter: the reference touches its ceiling in 52 of 128 too, ours read 1.7 dB hotter (median) there.
+  Not in the FM-1 flags yet: VC6_GAIN=0 (the classic model's +0.55 dB from six voices on). No change made.
+
+## 1.0.11 (2026-12-23)
+
+Levels (measured on the Mac against the reference; the working folder's reports/nexus_levels_2026-12-23.txt):
+- `SY_TI_RDC`: the ring modulator's DC. The product of osc 1 and a synced osc 2 has a mean (-0.325 x a plain saw's
+  rms a voice; the reference none), the same sign in every voice, so unisons and chords added it up in step: CX Nexus
+  (A008) distorted on the device. The oscillators' mix now without its mean while the ring is on or osc 2 synced.
+  FM-1 flags in the simulator: A008's chord 5 dB lower, the DC -0.034 -> -0.0005.
+- The unison of 7 and 8 plays as 6 (`UNI_PATCH_N`): the reference's seventh and eighth voice are 27 to 30 dB down.
+- The 1-pole and 2-pole analog modes' taps through a limit of their own (`LAD_T4_S`, `LAD_T5_S`, `LAD_T4_G`).
+- `-DVC6_GAIN=0` in the FM-1's flags (the classic model's +0.55 dB from six voices on).
+- Bank A after it (browser build): chords at the ceiling 12 (21 before; reference 5), patches touching it 57 (70; 52).
+- Not played: the reference's voices running out on heavy singles (about 12 on A008's oscillators and filters).
+
+The table oscillator:
+- FOUND: under CLEAN oscillators (the device's) a table never cross-faded: sy_cln_osc.inc read the first frame alone,
+  so the index stepped from frame to frame (a step of the whole wave at each). Now its second frame too (`CO_TV`).
+  A sweep through a table in the simulator: no step left over the brightest frame's own.
+- The place follows the index by at most `WTL_SLEW` (1/8) of a frame a block.
+- The other table models (`sy_waves_model`, `WTL_XK`): Wave PWM, Grain Simple / Complex, Formant Simple / Complex,
+  made into the wave once (not a sample at a time as the S3 variant's). The loader: the model in the other
+  oscillator's table byte (B24 for osc 1, B23 for osc 2), the Formant Shift in the pulse-width byte. The formants'
+  wave is the newest note's. Checked: Grain Complex at shift 0 is the wavetable (the same level), Wave PWM at 127
+  silent. NOT compared with the S3 variant's oscillator or the reference.
+
+The tape delay when its time moves (reports/tape_doppler_2026-12-23.txt): Tape Doppler follows by one pole of
+100 ms, read straight (the simulator's glide: 2.11 1.40 1.14 1.05 x the pitch against the reference's 1.97 1.50 1.18
+1.07); Tape Free and Clocked cross-fade over 100 ms. The reverb's clock was in since 1.0.9 (B122).
+
+The page: tags for the bigger model's things a single uses (tiMap `s.tags`: HyperSaw, Wavetable / Wave PWM / Grain /
+Formant, Filter bank, Reverb, Tape delay, Mod+, partly), in the Patches list and the organizer.
+
+The repository (the user's decision, 2026-12-23): `wavetables/example.json` (the table pack rebuilt from recordings
+of the instrument) stays public and is not ignored; README and fmhub.json say what it is.
+
+Host: `peakmark` (peak, DC, level), `capon FILE` / `capoff` (the output into a raw file). FM-1 flags: 37 scripts
+pass, the same 14 fail as in 1.0.9. S3: 51 pass. Not tried on the device.
+- The clone (Documents/GitHub/InfeKTIr-FM1) is connected to the session from 2026-12-23: the publishable files are written into it directly (never .git, never wavetables/); the user commits and pushes in GitHub Desktop.

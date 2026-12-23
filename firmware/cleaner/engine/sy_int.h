@@ -278,6 +278,9 @@ static inline __attribute__((always_inline)) void *sy_far(void *p) { void *volat
 void sy_voice_render_w(sy_synth *s, sy_voice_t *v, const sy_vblk_t *b, float *out_l, float *out_r, const float *in, int core);
 void sy_sat_build(sy_synth *s, int type, float drive);
 void sy_waves_build(sy_wtab_t *w, int id);
+#ifdef SY_TI_WTL
+void sy_waves_model(sy_wtab_t *w, int xk);
+#endif
 void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const float *mr);
 void sy_fx_reset(sy_synth *s);
 #ifndef SY_FX_REST

@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#ifdef SY_TI_WTL
+#define CO_TSTR (sizeof(sy_wtab_t) / sizeof(float))   /* (a table to the next, in floats) */
+typedef char co_tstr_whole[sizeof(sy_wtab_t) % sizeof(float) == 0 ? 1 : -1];
+#define CO_TV(o, j) ((o)->wtd ? (o)->wt[j] + (o)->wx * ((o)->wt[(j) + (int)(o)->wtd * (int)CO_TSTR] - (o)->wt[j]) : (o)->wt[j])
+#else
+#define CO_TV(o, j) ((o)->wt[j])
+#endif
 #ifndef CO_FAST
 #define CO_FAST 1                       /* CLEANER (CPU, 1.18C32): the own oscillator's per-sample path made cheaper:
                                          * saws and pulses by events, co_runp; the rest per sample, co_rung; cpu-plan P1, P2;
@@ -156,12 +163,22 @@ typedef struct {
                                          * the margin of a whole tick count */
     float wr, wp, pd, tkn, htkn, tkm, tkf, ies, np, tri, sg, ws, dd;
     float prc, prs, pwc, pws, p6c, p6s;   /* (a sine: the turns of a tick, a sample, three samples: cos, sin) */
+#ifdef SY_TI_WTL
+    float wx;                           /* (InfeKTIr 1.0.11) the table oscillator's second frame's share (sy_int.h sy_osc_t;
+                                         * the frame: wtd below). Until then this oscillator read the first frame alone,
+                                         * so a table stepped from frame to frame under CLEAN oscillators */
+#endif
     const float *wt;
     float te[3], qw, tf, ql, idps;              /* (the quiet stretches: ne steps' phases te, the window qw after each, from a
                                          * tick before; the pulse's fall tf) */
     uint8_t r1;                         /* osc 1 (the restart: its jump D; the pulse's rise a tick after it) */
     uint8_t saw, pul, pul0, npl, trl, sin, tab, wrap, on;   /* its parts: the ramp, the pulse on the ticks (tkn > 0),
                                          * the pulse as it is (tkn 0), the narrow pulse, the triangle, the sine, a table */
+#ifdef SY_TI_WTL
+    int8_t wtd;                         /* the second frame's table against wt's, in tables (synth.h sy_synth wt[]: the
+                                         * same level of another one; 0 none). A byte and wx in the float's place before
+                                         * the pointer: the block's records (co_scr) have no room for more on a 64-bit host */
+#endif
     uint8_t fast, ne, sgn, lin;        /* (fast: no step within the response's window, the naive wave alone; sgn: co_sig
                                          * has pieces; lin: straight pieces) */
 } co_o;
@@ -209,6 +226,9 @@ SY_BLKR static void co_init(co_o *o, const sy_osc_t *s, uint32_t inc, int r1, in
     o->sin = on && s->ws != 0.f && s->wave == 0;
     o->tab = on && s->ws != 0.f && s->wave >= 2 && s->wave <= 63 && s->wt;
     if (o->tab) o->wt = s->wt;
+#ifdef SY_TI_WTL
+    o->wtd = o->tab && s->wt2 ? (int8_t)((s->wt2 - s->wt) / (int)CO_TSTR) : 0; o->wx = s->wx;
+#endif
     o->np = o->npl ? s->ws * 0.803f : 0.f;             /* (the narrow pulse's level: RMS 10 dB under the sine, as the plain oscillator's) */
     o->tri = s->ws * 1.23370055f;
     o->wrap = o->saw | o->pul | o->pul0 | o->npl;
@@ -239,7 +259,7 @@ static CO_RH __attribute__((noinline)) float co_nv(const co_o *o, float t, int r
         int j = (int)x;
         if (j >= SY_WAVE_N) j = SY_WAVE_N - 1;
         f = x - (float)j;
-        y += o->ws * (o->wt[j] + f * (o->wt[j + 1] - o->wt[j]));
+        y += o->ws * (CO_TV(o, j) + f * (CO_TV(o, j + 1) - CO_TV(o, j)));
     }
     return y;
 }
@@ -661,7 +681,7 @@ static inline __attribute__((always_inline)) float co_tab(const co_o *o, float t
     j = (int)x;
     if (j >= SY_WAVE_N) j = SY_WAVE_N - 1;
     f = x - (float)j;
-    return o->ws * (o->wt[j] + f * (o->wt[j + 1] - o->wt[j]));
+    return o->ws * (CO_TV(o, j) + f * (CO_TV(o, j + 1) - CO_TV(o, j)));
 }
 /* the smooth parts alone at phase t in [0, 1) (the sine, a table: co_nv's less its straight pieces) */
 static inline __attribute__((always_inline)) float co_sm(const co_o *o, float t)
@@ -721,8 +741,8 @@ static inline __attribute__((always_inline)) void co_sline(const co_o *o, co_ev 
         int j = (int)x;
         if (j >= SY_WAVE_N) j = SY_WAVE_N - 1;
         f = x - (float)j;
-        *sb += o->ws * (o->wt[j] + f * (o->wt[j + 1] - o->wt[j]));
-        *ss += o->ws * (o->wt[j + 1] - o->wt[j]) * (float)SY_WAVE_N * o->a;
+        *sb += o->ws * (CO_TV(o, j) + f * (CO_TV(o, j + 1) - CO_TV(o, j)));
+        *ss += o->ws * (CO_TV(o, j + 1) - CO_TV(o, j)) * (float)SY_WAVE_N * o->a;
     }
 }
 /* the block's setup (in the flash: a call a block): the oscillators' constants, the responses (K: the block's; K1,

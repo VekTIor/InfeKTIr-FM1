@@ -96,8 +96,22 @@ static inline __attribute__((always_inline)) float sat_curve(float x)
                                          * fit's cost was 2.3 dB mean / 9 max, with these 1.3 / 5) */
 #endif
 
+#ifndef SY_TI_RDC_HZ
+#define SY_TI_RDC_HZ 20.f
+#endif
 #if LAD_STS_ON
 #include "sy_hyb_ladst.h"
+#ifdef SY_TI_F1
+#ifndef LAD_T4_S
+#define LAD_T4_S 0.85f
+#endif
+#ifndef LAD_T5_S
+#define LAD_T5_S 1.2f
+#endif
+#ifndef LAD_T4_G
+#define LAD_T4_G 1.26f
+#endif
+#endif
 #ifndef LAD_NZ_MODE
 #define LAD_NZ_MODE 0
 #endif
@@ -1767,6 +1781,21 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
         }
         v->lp_osc = lp;
         v->lp_x = xp;
+#ifdef SY_TI_RDC
+        /* The ring modulator's DC (the bigger model). The product of osc 1 and a synced osc 2 has a mean: here it went
+         * through the filters to the output, the same sign in every voice, so a unison's and a chord's voices added it
+         * up in step. MEASURED on the reference (the working folder's nxc: CX Nexus's oscillators, ring modulator
+         * 127, osc 2 synced, a closed and an open filter): no DC at all (0.000 of the plain saw's level; here -0.325
+         * a voice). Taken out of the oscillators' mix before the filters: its mean followed by one pole at SY_TI_RDC_HZ,
+         * the voice's first block starting at that block's own mean (no step at the note's start) */
+        if (b->ring_g != 0.f || b->sync) {   /* (a synced osc 2 alone leaves a little too: 0.025) */
+            float z = v->rdc;
+            const float k = 6.2831853f * SY_TI_RDC_HZ / 44100.f;
+            if (!v->rdc_on) { float m = 0.f; for (i = 0; i < SY_BLOCK; i++) m += xo[i]; z = m * (1.f / SY_BLOCK); v->rdc_on = 1; }
+            for (i = 0; i < SY_BLOCK; i++) { const float x = xo[i]; z += k * (x - z); xo[i] = x - z; }
+            v->rdc = z;
+        } else v->rdc_on = 0;
+#endif
         if (b->dip) {                   /* the high keys' dip (synth.c) */
             float z1 = v->dip1, z2 = v->dip2, b0 = b->dp[0], b1 = b->dp[1], b2 = b->dp[2], a1 = b->dp[3], a2 = b->dp[4];
             for (i = 0; i < SY_BLOCK; i++) {
@@ -2028,7 +2057,12 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
 #endif
                 }
 #ifdef SY_TI_F1
+#if LAD_STS_ON && defined(LAD_T4_S)
+                /* (the taps after stage 1 and 2 through a limit of their own: see LAD_T4_S) */
+                ys[i] = go * (m1 == 5 ? lad_st(z1, LADST_K / LAD_T5_S, LAD_T5_S) : m1 == 4 ? LAD_T4_G * lad_st(z0, LADST_K / LAD_T4_S, LAD_T4_S) : m1 == 6 ? z2 : z3);
+#else
                 ys[i] = go * (m1 == 5 ? z1 : m1 == 4 ? z0 : m1 == 6 ? z2 : z3);
+#endif
 #else
                 ys[i] = go * (m1 == 5 ? z1 : z3);
 #endif

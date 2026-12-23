@@ -1,5 +1,5 @@
 {
-  "what": "A Virus TI oriented fork of InfeKt-FM1, a two-part virtual analog synth. Its installer page converts TI single patches; the firmware plays their HyperSaw, wavetables (from your own file), filter bank, extra envelopes, chorus types, reverb and tape delay. USB only. Ships without sounds.",
+  "what": "A Virus TI oriented fork of InfeKt-FM1, a two-part virtual analog synth. Its installer page converts TI single patches; the firmware plays their HyperSaw, wavetable, grain and formant oscillators, filter bank, extra envelopes, chorus types, reverb and tape delay. USB only. Ships without patches.",
   "displayname": "InfeKTIr-FM1",
   "author": "VekTIor",
   "kinds": [
@@ -8,6 +8,6 @@
   "editor": "https://vektior.github.io/InfeKTIr-FM1/",
   "image": "docs/img/screen-home.png",
   "color": "#3BA7FF",
-  "sounds": "none",
+  "sounds": "example wavetables rebuilt from recordings of a Virus TI's tables (in wavetables/); no patches",
   "verify": "hub-a6a41e58"
 }

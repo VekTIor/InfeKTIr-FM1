@@ -21,4 +21,5 @@ cp "$P/firmware/cleaner/tools/splash/boot_logo_infektir_crop.png" "$O/docs/img/l
 sed "s/@VERSION@/$V/" "$HERE/README.md" > "$O/README.md"
 sed "s/@VERSION@/$V/" "$HERE/SOURCE.txt" > "$O/downloads/SOURCE.txt"
 cp "$HERE/fmhub.json" "$O/fmhub.json"; cp "$HERE/gitignore" "$O/.gitignore"
+mkdir -p "$O/demo"; cp "$HERE/demo-README.md" "$O/demo/README.md"
 echo "made     $O  (InfeKTIr-FM1 $V, $(find "$O" -type f | wc -l) files)"

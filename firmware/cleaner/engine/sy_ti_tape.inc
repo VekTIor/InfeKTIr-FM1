@@ -50,6 +50,7 @@ static struct {
 #endif
     float z[2];                         /* the loop filter's two states */
     float lfo;
+    float cl, cr, ol, orr, fx;          /* the two times in use, the ones faded from, the fade's place (1: none) */
     uint32_t w;
     uint8_t was;
 } td;
@@ -99,6 +100,7 @@ TD_FN void ti_tape(sy_synth *s, float *l, float *r)
     if (!td.was) {
         for (i = 0; i < TD_N; i++) TD_BUF[i] = 0;
         td.z[0] = td.z[1] = 0.f; td.w = 0; td.was = 1;
+        td.cl = 0.f;                    /* (the times: taken as they are, below) */
     }
     if (type == 1) {
         const float bar = 240.f / (s->dl_bpm >= 1.f ? s->dl_bpm : 120.f) * s->fs;
@@ -133,9 +135,26 @@ TD_FN void ti_tape(sy_synth *s, float *l, float *r)
     /* the drift: +- 0.6 ms (less under 32), its rate rising with the value's 3.34th power to 4.93 Hz */
     md = 0.0006f * s->fs * (mv < 32 ? (float)mv * (1.f / 32.f) : 1.f);
     mr = mv ? 4.93f * sy_exp2(3.34f * sy_log2((float)mv * (1.f / 127.f))) * s->ifs : 0.f;
+    /* The times when they move (a controller, the matrix, the tempo). MEASURED on the reference (the working folder's
+     * dp1: a held sine, wet only, the time byte stepped 64 -> 96 -> 64 and swept): Tape Doppler (type 3) lets the time
+     * follow its target by one pole of 100 ms and reads the loop straight, so the pitch glides (the down step's speed
+     * over 1: 0.97, 0.50, 0.18, 0.066 ... in windows of 0.1 s, x 0.37 each, their sum the whole change; the up step
+     * starts backwards); Tape Free keeps the pitch and dips 2 to 4 dB for 0.1 to 0.4 s: a cross-fade from the old time
+     * to the new one, here straight over 100 ms, a change inside one taken after it. Tape Clocked as Tape Free: not read */
+    if (td.cl == 0.f) { td.cl = tl; td.cr = tr; td.fx = 1.f; }
+    else if (type != 3 && td.fx >= 1.f && (td.cl != tl || td.cr != tr)) { td.ol = td.cl; td.orr = td.cr; td.cl = tl; td.cr = tr; td.fx = 0.f; }
+    {
+    const float kt = 10.f * s->ifs;     /* (1 / 100 ms a frame: the pole's step and the fade's) */
     for (i = 0; i < SY_BLOCK; i++) {
         const float m = md ? md * sy_sin2pi(td.lfo) : 0.f;
-        float el = td_rd(tl + m), er = td_rd(tr - m), in = 0.5f * (l[i] + r[i]) + fb * el;
+        float el, er, in;
+        if (type == 3) { td.cl += kt * (tl - td.cl); td.cr += kt * (tr - td.cr); td.fx = 1.f; }
+        el = td_rd(td.cl + m); er = td_rd(td.cr - m);
+        if (td.fx < 1.f) {
+            el = td.fx * el + (1.f - td.fx) * td_rd(td.ol + m); er = td.fx * er + (1.f - td.fx) * td_rd(td.orr - m);
+            td.fx += kt;
+        }
+        in = 0.5f * (l[i] + r[i]) + fb * el;
         if (wide) {
             float y;
             if (hd != 0.f) { y = (in - td.z[0]) * hd; td.z[0] = in; }
@@ -157,5 +176,6 @@ TD_FN void ti_tape(sy_synth *s, float *l, float *r)
         td.lfo += mr; if (td.lfo >= 1.f) td.lfo -= 1.f;
         l[i] = dry * l[i] + wet * el;
         r[i] = dry * r[i] + wet * er;
+    }
     }
 }

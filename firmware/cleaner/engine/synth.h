@@ -94,6 +94,9 @@ typedef struct {
     float tab[SY_WAVE_LEVELS][SY_WAVE_N + 1];
     int16_t id;                         /* the wave in it, -1 none */
     int16_t stale;                      /* 1: its wave's bank record changed, to build again (sy_waves_stale) */
+#ifdef SY_TI_WTL
+    uint16_t xk;                        /* the table oscillator's model the wave was made for (synth.c WTL_XK), 0 the wave itself */
+#endif
 } sy_wtab_t;
 
 typedef struct {
@@ -125,6 +128,10 @@ typedef struct {
     float lp_osc, lp_x, lp_sub;         /* the oscillators' top roll-off; the sub's smoothing */
     float click, click_sg, click_lp;    /* the oscillators' start transient (its position, sign), its DC removal */
     float dip1, dip2;                   /* the high keys' dip filter (transposed direct form II) */
+#ifdef SY_TI_RDC
+    float rdc;                          /* the ring modulator's mix without its DC (sy_voice.c): the DC followed */
+    uint8_t rdc_on;                     /* 0 until the voice's first block with the ring on */
+#endif
     float p6[4];                        /* CLEANER: the plain oscillators' last two samples, osc 1 and 2 (sy_voice.c pl6) */
     float n_lp, n_hp, n_x;              /* noise colour */
     float nf_lp, nf_x;
@@ -357,6 +364,7 @@ typedef struct sy_synth {
     sy_wtab_t wt[3];                    /* waves of osc 1, 2, 3 */
 #ifdef SY_TI_WTL
     int16_t wtl_req[2];                 /* (SY_TI_WTL) a frame asked for in osc 1's table (0) and osc 3's (1): its wave, 0 none */
+    uint8_t wtl_key;                    /* the newest note's key: the formant models' wave is made for it (WTL_XK) */
 #endif
     /* effects */
 #ifndef HYB_MULTI

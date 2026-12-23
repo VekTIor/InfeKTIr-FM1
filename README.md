@@ -3,7 +3,7 @@
 # InfeKTIr-FM1
 
 *A Virus TI inspired fork of [InfeKt-FM1](https://github.com/j0kerpack/InfeKt-FM1), the virtual analog synthesizer
-firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.10, an early build tested on one device: errors are possible.
+firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.11, an early build tested on one device: errors are possible.
 
 InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from there: it converts the complete TI's
 512-byte singles and plays as much of what they use as the FM-1's processor and memory allow.
@@ -18,13 +18,14 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
   are sent with them and stored with each patch.
 - True **HyperSaw** oscillators.
 - Additional TI **Wavetable oscillator** (a lite version: one table oscillator per patch, up to 16 frames per table; tables are
-  loaded from your own file, see below).
+  loaded from a file, see below), with its **Wave PWM, Grain and Formant** models.
 - **Analog filter modes** (1-pole and 3-pole), the **filter bank** (ring modulator, frequency shifter, vowel filter,
   comb filter, further filter types).
 - **Envelope 3 and 4**, the second block's modulation slots and sources.
 - **Distortion types**, the distortion mix, **Character** (widener, cabinet types), unison from the second block.
 - **Chorus types** Hyper, Air, Vibrato and Rotary.
-- **Reverb beside the delay**, and the **tape delay**.
+- **Reverb beside the delay**, and the **tape delay** (clocked, free and Doppler).
+- In the installer's patch list: tags for the TI features each patch uses.
 - An own colour theme and boot screen.
 
 ## What is different from InfeKt-FM1, and what is missing
@@ -34,8 +35,8 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 - No factory patches and no factory wavetables: the device starts empty.
 - No Shimmer effect (its memory is the reverb's and the delay's now).
 - The TI effects run on part A only due to hardware constraints.
-- Pending: The grain and formant oscillator models (they play their table plainly) and the TI's further
-  delay and reverb details.
+- The Formant models take their wave for the newest note: in a chord the older notes' formants are a little off.
+- Pending: the complex models' Formant Spread and Local Detune, and the TI's voice limit on heavy patches.
 - Heavy patches (unison + HyperSaw + analog filter) can use most of the processor.
 
 ## Before you install: back up
@@ -44,11 +45,11 @@ InfeKTIr-FM1 stores patches and wavetable frames in its own layout. Installing i
 can lose the patches, user waves and projects that firmware saved, and going back does not bring them back. Save
 them to files first.
 
-## Sounds and wavetables are not included
+## Sounds are not included; an example wavetable set is
 
-This repository contains **no patches, no sound sets and no official wavetables** of the Virus TI, and no part of its
-firmware. To use TI wavetables you need your own data or you can use the lite example set in this repository: the installer's Wavetables tab loads a wavetable file that you
-make from your own instrument. Patches are imported from your own `.syx` / `.mid` files.
+This repository contains **no patches and no sound sets** of the Virus TI, and no part of its firmware. It does hold an
+example wavetable set, rebuilt from recordings of the instrument's tables, in `wavetables/`: the installer's
+Wavetables tab loads that file, or one you make from your own instrument. Patches are imported from your own `.syx` / `.mid` files. Where to find banks to try: [`demo/`](demo/README.md).
 
 ## How it was made
 
@@ -66,7 +67,7 @@ in `downloads/` as built), then:
     cd firmware/cleaner/tools/web && python3 make_page.py OUT.html --fwsc ../../fm1/build/infektir-fm1-usb.fwsc \
         --lang en --brand infektir                         # the installer page
 
-The package's identity is `FM-1_2005` followed by the version (1.0.10: `FM-1_2005010010`).
+The package's identity is `FM-1_2005` followed by the version (1.0.11: `FM-1_2005010011`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 

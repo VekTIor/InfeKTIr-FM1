@@ -412,6 +412,9 @@ SY_CTLI static int wave_of(int w, int osc) { return w >= 65 || w < 0 || (osc == 
                                          * read a table of none: NULL + i on the device) */
 
 #ifdef SY_TI_WTL
+#ifndef WTL_SLEW
+#define WTL_SLEW 0.125f
+#endif
 #define WTL_TOP 448                     /* (waves a table may name: 2 .. 63 the user waves, from 64 the app's frames) */
 #define WTL_OSC(s) ((s)->patch[PB + 62] & 32 ? 0 : (s)->patch[PB + 63] & 64 ? 1 : -1)   /* the oscillator that plays a
                                          * table: osc 1 (page B 62 bit 5), else osc 2 (page B 63 bit 6), or none */
@@ -428,13 +431,32 @@ SY_CTLI static int WTL_N(const sy_synth *s, int wo, int b0)   /* the frames: 2 .
     if (n > 16) n = 16;
     return b0 + n > WTL_TOP ? WTL_TOP - b0 : n;
 }
+/* the table oscillator's model (InfeKTIr 1.0.11; the page's loader: the other oscillator's table byte, page B 24 for
+ * osc 1 and B 23 for osc 2, free as one oscillator alone plays a table: bits 0-2 = the bigger model's oscillator model
+ * 3 .. 7, else the wavetable itself; its Formant Shift in the oscillator's pulse-width byte, which a table oscillator does
+ * not use, the Wave PWM's pulse width there as it is) as the key a wave is made for (sy_waves.c sy_waves_model): the
+ * model << 12 | the pulse width (3) or 128 + the semitones the wave runs fast by: the shift (4, 5), or the shift less
+ * the newest note above C4 and the oscillator's transposition (6, 7: the formants stand at C4 + the shift, so the
+ * wave is made for one note, the newest; the notes held under it play that wave too: KNOWN, the small oscillator has
+ * one pair of tables for all its voices). 0: the wave itself */
+SY_CTLI static int WTL_XK(const sy_synth *s, int wo)
+{
+    const int model = wo < 0 ? 0 : s->patch[PB + 24 - wo] & 7, pwb = s->patch[wo ? O2_PW : O1_PW] > 127 ? 127 : s->patch[wo ? O2_PW : O1_PW];
+    int v;
+    if (wo < 0 || model < 3) return 0;
+    if (model == 3) return 3 << 12 | pwb;
+    v = pwb - 64;
+    if (model >= 6) v -= ((int)s->wtl_key - 60) + ((int)s->patch[wo ? O2_SEMI : O1_SEMI] - 64);
+    return model << 12 | ((v < -128 ? -128 : v > 127 ? 127 : v) + 128);
+}
 SY_COLD __attribute__((noinline)) int sy_wtl_service(sy_synth *s)
 {
     int k;
     for (k = 0; k < 2; k++) {
-        const int wo = WTL_OSC(s), id = wo < 0 ? 0 : s->wtl_req[k], t = k ? 2 : wo;
-        if (id >= 2 && id < WTL_TOP && s->wt[t].id != id) {
+        const int wo = WTL_OSC(s), id = wo < 0 ? 0 : s->wtl_req[k], t = k ? 2 : wo, xk = WTL_XK(s, wo);
+        if (id >= 2 && id < WTL_TOP && (s->wt[t].id != id || s->wt[t].xk != xk)) {
             sy_waves_build(&s->wt[t], id);
+            if (xk) sy_waves_model(&s->wt[t], xk);
             s->wt[t].id = (int16_t)id;
             s->wt[t].stale = 0;
             s->wtl_req[k] = 0;
@@ -461,7 +483,10 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
             s->wtl_req[0] = s->wtl_req[1] = 0;
             id[wo] = b0; id[2] = b0 + 1;
             for (i = wo; i < 3; i += 2 - wo)
-                if (s->wt[i].id != id[i]) { sy_waves_build(&s->wt[i], id[i]); s->wt[i].id = (int16_t)id[i]; s->wt[i].stale = 0; }
+                if (s->wt[i].id != id[i]) {
+                    sy_waves_build(&s->wt[i], id[i]); s->wt[i].id = (int16_t)id[i]; s->wt[i].stale = 0;
+                    if (WTL_XK(s, wo)) sy_waves_model(&s->wt[i], WTL_XK(s, wo));
+                }
         }
         id[wo] = id[2] = 0;             /* (theirs are built: the loop below has the other oscillator's alone) */
     }
@@ -1216,6 +1241,16 @@ SY_COLD static void spr_rt(sy_synth *s)
 /* (read per voice line) a note's unison voices in the order they are started: an odd count
  * starts with the centre, then pairs, each pair's first at +p/P of the detune and its second at -p/P (P pairs, p =
  * 1 .. P). The centre and each pair take a tuning step of their own (so a note takes (n + 1)/2 steps). */
+/* The bigger model's unison of 7 and 8 voices (SY_TI_UNI). MEASURED on the reference (the working folder's nx5:
+ * the plain saw, detune 127, the lines at the fundamental and at harmonics 3 and 8): six lines at level, where its
+ * unison of 6 has them (0.7 and 1.5 cents higher), and one / two more 27 to 30 dB under them; the level over one voice
+ * 6.0, 6.3, 6.3 dB at 6, 7, 8. So a seventh and an eighth voice are as good as silent there: played as the unison of
+ * 6 (the classic model's 7 and 8 put their voices elsewhere and get louder) */
+#ifdef SY_TI_UNI
+#define UNI_PATCH_N(s) ((s)->patch[UNISON] >= 6 ? 6 : (s)->patch[UNISON] + 1)
+#else
+#define UNI_PATCH_N(s) ((s)->patch[UNISON] + 1)
+#endif
 SY_CTLI static float uni_x(int n, int i)
 {
     int P, p;
@@ -1407,6 +1442,9 @@ static SY_NSL void voice_start(sy_synth *s, sy_voice_t *v, int key, int vel, int
     v->on = 1;
     v->gate = 1;
     v->key = (uint8_t)key;
+#ifdef SY_TI_WTL
+    s->wtl_key = (uint8_t)key;          /* (the newest note: the formant models' wave, WTL_XK) */
+#endif
     v->vel = (uint8_t)vel;
     v->iph = s->patch[B_INIT_PH];       /* (the matrix's offset: voice_block's first block) */
     reset = v->iph != 0;
@@ -1443,6 +1481,9 @@ static SY_NSL void voice_start(sy_synth *s, sy_voice_t *v, int key, int vel, int
             v->ph3 = 0u - q;
         }
         v->lp_osc = v->lp_sub = v->lp_x = v->lp_osc2 = v->lp_x2 = 0.f;
+#ifdef SY_TI_RDC
+        v->rdc = 0.f; v->rdc_on = 0;
+#endif
     }
     if (!(keep && MONO_KEEP_FILT)) {
         v->f1.s1 = v->f1.s2 = v->f2a.s1 = v->f2a.s2 = v->f2b.s1 = v->f2b.s2 = 0.f;
@@ -1681,7 +1722,7 @@ static SY_COLD void uni_live(sy_synth *s)
     int key, i, j, k, nb = uni_fade_b(s);
     for (key = 0; key < 128; key++) {
         sy_voice_t *w[16], *t;
-        int c = 0, np = s->patch[UNISON] + 1, n;
+        int c = 0, np = UNI_PATCH_N(s), n;
         uint32_t n0;
         for (i = 0; i < SY_NV(s) && c < 16; i++)
             if (s->v[i].on && s->v[i].gate && !s->v[i].ufade && s->v[i].key == key) w[c++] = &s->v[i];
@@ -1737,7 +1778,7 @@ static SY_COLD void uni_live(sy_synth *s)
 
 SY_COLD static void note_on(sy_synth *s, int key, int vel)
 {
-    int n = s->patch[UNISON] + 1, i, porta = s->patch[PORTA] > 0;
+    int n = UNI_PATCH_N(s), i, porta = s->patch[PORTA] > 0;
     float from = porta ? s->last_note : (float)key;   /* MEASURED 1.19.26 (tools/measure/glide_law.py first): the
                                          * first glide after the start comes from key 0 (last_note's 0; the reference's
                                          * first-note curve is its glide from key 0, at every start block read) */
@@ -3094,7 +3135,11 @@ B2_LATE static void ring_sub_set(const sy_synth *s, sy_vblk_t *b, float ov, floa
     b->sub_gb = s->patch[ROUTE] == 3 ? 1.f : b->g1 / sy_maxf(ov * hg1, 1e-9f) * ovr / t64;
 }
 
-typedef struct { float shape, ws, wsaw, c, raw, ring; } osc_sc_t;   /* an oscillator's values per shape, cached */
+typedef struct { float shape, ws, wsaw, c, raw, ring;
+#ifdef SY_TI_WTL
+    float wpos;                         /* (the table oscillator's place in its frames as played: osc_setup; under 0 none yet) */
+#endif
+} osc_sc_t;   /* an oscillator's values per shape, cached */
 #ifdef SY_TI_WT
 /* The wavetable oscillator's block (SY_TI_WT): the table's level for the pitch (the harmonics under half the rate),
  * the position among its waves for the index. MEASURED on the reference (docs/s3-port.md, the wavetable oscillator):
@@ -3268,10 +3313,16 @@ SY_CTL static void osc_setup(const sy_synth *s, sy_osc_t *o, osc_sc_t *sc, float
     o->wt2 = 0; o->wx = 0.f;
     if (slot < 2 && slot == WTL_OSC(s)) {   /* this oscillator plays a table: the two frames loaded, by the index (the shape) */
         const int P = slot, b0 = WTL_BASE(s, P), n = WTL_N(s, P, b0), i0 = s->wt[P].id, i2 = s->wt[2].id;
-        const float pos = shape * (1.f / 127.f) * (float)(n - 1);
+        /* (1.0.11) the place follows the index by at most WTL_SLEW of a frame a block (a whole table of 16 in a third
+         * of a second), so that the frame it comes to is built by then (one a block: sy_wtl_service) and a jump of
+         * the index is a quick run through the frames, not a step in the wave; a voice's first block takes the
+         * index as it is. In the simulator a jump across the table left a step 33 dB over the wave's own (sw) */
+        const float want = shape * (1.f / 127.f) * (float)(n - 1);
+        const float pos = sc->wpos < 0.f || sc->wpos > (float)(n - 1) ? want : sc->wpos + sy_clampf(want - sc->wpos, -WTL_SLEW, WTL_SLEW);
         int k = (int)pos, lvl = 0, a, b2;
         if (k > n - 2) k = n - 2;
         a = b0 + k; b2 = a + 1;                     /* (the pair the index wants) */
+        sc->wpos = pos;
         while (lvl < SY_WAVE_LEVELS - 1 && (float)(64 >> lvl) * hz > 0.45f * s->fs) lvl++;
         o->ws = 1.f; o->wsaw = 0.f; o->c = 0.f;     /* (the wave alone: the shape is the index here) */
         o->wave = 2;
@@ -3289,6 +3340,11 @@ SY_CTL static void osc_setup(const sy_synth *s, sy_osc_t *o, osc_sc_t *sc, float
             if (!ok0 && !ok2) { m->wtl_req[0] = (int16_t)a; m->wtl_req[1] = (int16_t)b2; }
             else if (!ok0) m->wtl_req[0] = (int16_t)(i2 == a ? b2 : a);
             else if (!ok2 || i0 == i2) m->wtl_req[1] = (int16_t)(i0 == a ? b2 : a);
+            else {                      /* (both there: one made for another model, shift or note is made again) */
+                const int xk = WTL_XK(s, P);
+                if (s->wt[P].xk != xk) m->wtl_req[0] = (int16_t)i0;
+                else if (s->wt[2].xk != xk) m->wtl_req[1] = (int16_t)i2;
+            }
         }
     }
 #endif
@@ -3565,6 +3621,9 @@ static void ctl_cache_reset(void)
         vc[i].st = MEMO_NONE; vc[i].fa = MEMO_NONE; vc[i].fb = -1.f;
         vc[i].dk = vc[i].k6r = vc[i].k2r = vc[i].wd = MEMO_NONE;
         for (j = 0; j < 3; j++) vc[i].o[j].shape = -1.f;
+#ifdef SY_TI_WTL
+        for (j = 0; j < 3; j++) vc[i].o[j].wpos = -1.f;
+#endif
         for (j = 0; j < MM_N; j++) vc[i].mm[j][0] = MEMO_NONE;
     }
     for (i = 0; i < 9; i++) { LAD_LC_L2[i] = FLOG2(LAD_LC[i][0]); SAT_H9_L2[i] = FLOG2(SAT_H9[i]); SAT_H10_L2[i] = FLOG2(SAT_H10[i]); }
@@ -4404,6 +4463,9 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
         pw1 = E(O1_PW) + 2.f * d * lfo1 + vpw;
         pw2 = E(O2_PW) + 2.f * d * lfo1 + vpw;
     }
+#ifdef SY_TI_WTL
+    if (v->fresh) vc[vi].o[0].wpos = vc[vi].o[1].wpos = -1.f;   /* (a note's start: the table's place is the index) */
+#endif
     osc_setup(s, &b->o1, &vc[vi].o[0], shape1, pw1, wave_of((int)(E(O1_WAVE) + 0.5f), 1), 0, hz1);
     osc_setup(s, &b->o2, &vc[vi].o[1], shape2, pw2, wave_of((int)(E(O2_WAVE) + 0.5f), 2), 1, hz2);
 #ifdef SY_TI_HS
@@ -4914,7 +4976,8 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
              * a pitch and partly cancel). Taken as a level, which is right for one note; two notes at once of 8
              * voices read only 0.4 dB under the law, so chords come out about 1.8 dB low: KNOWN, not a law
              * (docs/s3-port.md, levels) */
-            if (uni_n >= 6) gain_db -= uni_n == 6 ? 0.4f : uni_n == 7 ? 1.6f : 2.2f;
+            if (uni_n >= 6) gain_db -= uni_n == 6 ? 0.f : uni_n == 7 ? 1.6f : 2.2f;   /* (6: the reference's 6.0 dB over one voice,
+                                         * nx5; 7 and 8 are not played any more: UNI_PATCH_N) */
 #endif
             /* (from 6 voices on every voice reads 0.5 dB louder: that is the part's gain with 6 or more voices on,
              * VC6_GAIN in synth_block) */
@@ -5212,7 +5275,7 @@ SY_COLD int sy_shed(sy_synth *s, int n, int nb)
 
 SY_COLD int sy_note_voices(const sy_synth *s)
 {
-    int n = s->patch[UNISON] + 1;
+    int n = UNI_PATCH_N(s);
 #ifdef SY_UNI_CAP
     const int lim = mono_mode(s) ? s->uni_mono : s->uni_max;
     if (lim && n > lim) n = lim;

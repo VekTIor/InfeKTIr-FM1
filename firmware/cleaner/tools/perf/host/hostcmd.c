@@ -299,6 +299,9 @@ static double host_bl_e[2], host_bl_min = 999., host_bl_max = -999.;
 static float host_dl_last;               /* (1.19.10) the delay's tempo (S.dl_bpm) as last seen; its changes and the
                                           * blocks since "dlmark" ("dlstat") */
 static uint32_t host_dl_n, host_dl_b;
+static double host_pk_m, host_dc_s;
+static FILE *host_cap;                   /* (InfeKTIr) the output into a file while set: capon FILE, capoff (raw, both
+                                          * sides, the samples as the audio hook gets them) */                 /* (InfeKTIr) the loudest sample since "rmsreset": peakmark */
 static double host_rm_e, host_rm_mark = -999.;   /* (0.92) the output's power since "rmsreset" (both sides), a mark */
 static double host_sd_e;                 /* (after 0.99) the side's power since "rmsreset": (L - R) / 2 ("sideis") */
 static uint32_t host_rm_n;
@@ -383,6 +386,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)   /* (mk.sh: the a
     if (S.dl_bpm != host_dl_last) { host_dl_last = S.dl_bpm; host_dl_n++; }
 #endif
     host_dl_b++;
+    if (host_cap) fwrite(lr, sizeof lr[0], 2u * n, host_cap);   /* (InfeKTIr: capon) */
     for (k = 0; k < 2u * n; k++) host_oh = (host_oh ^ (uint32_t)lr[k]) * 16777619u;
     host_on++;
     for (k = 0; k < 2u * n; k++) {
@@ -395,6 +399,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)   /* (mk.sh: the a
         if (c) host_ck_n++;
         host_bl_e[c] += x * x;
         host_rm_e += x * x;
+        if ((x < 0. ? -x : x) > host_pk_m) host_pk_m = x < 0. ? -x : x;   /* (InfeKTIr: peakmark) */
+        host_dc_s += x;
         host_rm_n++;
         if (c) { const double d = 0.5 * ((double)lr[k - 1u] - x); host_sd_e += 2. * d * d; }   /* (per frame: as rmsis
                                          * counts both sides) */
@@ -1042,7 +1048,14 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
 #endif
-    if (!strcmp(cmd, "rmsreset")) { host_rm_e = host_sd_e = 0.; host_rm_n = 0u; return 1; }
+    if (!strcmp(cmd, "rmsreset")) { host_rm_e = host_sd_e = 0.; host_rm_n = 0u; host_pk_m = 0.; host_dc_s = 0.; return 1; }
+    if (!strcmp(cmd, "capon")) { if (host_cap) fclose(host_cap); host_cap = fopen(a, "wb"); return 1; }
+    if (!strcmp(cmd, "capoff")) { if (host_cap) fclose(host_cap); host_cap = 0; return 1; }
+    if (!strcmp(cmd, "peakmark")) {      /* (InfeKTIr) the output's loudest sample since "rmsreset" (dBFS) and its level */
+        printf("  peakmark %.2f dB dc %+.5f rms %.1f dB\n", 20. * log10(host_pk_m / 8388608. + 1e-30), host_dc_s / (8388608. * (host_rm_n ? host_rm_n : 1u)),
+               10. * log10(host_rm_e / (8388608. * 8388608. * (host_rm_n ? host_rm_n : 1u)) + 1e-30));
+        return 1;
+    }
     if (!strcmp(cmd, "sideis")) {        /* (after 0.99) a check: the side's level since "rmsreset" (dBFS) within a .. b */
         const double db = 10. * log10(host_sd_e / (8388608. * 8388608. * (host_rm_n ? host_rm_n : 1u)) + 1e-30);
         printf("%s sideis %s %s (%.1f dB)\n", db < atof(a) || db > atof(b) ? "FAIL" : "  ok", a, b, db);

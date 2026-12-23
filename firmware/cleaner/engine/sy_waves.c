@@ -143,6 +143,9 @@ void sy_waves_build(sy_wtab_t *w, int id)
 {
     float amp[65], phs[65], tot = 0.f, scale, pk = 0.f;
     int n, lvl, i;
+#ifdef SY_TI_WTL
+    w->xk = 0;                          /* (the wave itself: sy_waves_model makes a model's of it) */
+#endif
     const uint8_t *u = sy_user_wave ? sy_user_wave(id) : 0;
     if (u) {                            /* a user wave: its harmonics; its level as the factory tables' (their peak at
                                          * full scale, as a sine's), then the record's trim */
@@ -183,6 +186,73 @@ void sy_waves_build(sy_wtab_t *w, int id)
             for (i = 0; i <= SY_WAVE_N; i++) w->tab[lvl][i] *= scale;
     }
 }
+
+#ifdef SY_TI_WTL
+/* The bigger model's other table models on the FM-1's small table oscillator (InfeKTIr 1.0.11): a built wave w made
+ * into the wave model xk >> 12 gives from it, once, in place, so that the oscillator plays it as any wave. The models
+ * as the S3 variant's oscillator runs them a sample at a time (sy_voice.c wt_run; MEASURED there, docs/s3-port.md):
+ *   3 Wave PWM          0.707 x (wave(t) - wave(t + d)), d = half a period x (1 - pulse width / 127)
+ *   4, 6 simple         a raised cosine over the period x the wave run r times as fast about its middle
+ *   5, 7 complex        two such grains of two periods, a period apart, each wave running from its grain's start
+ * r = 2^(v / 12), v = (xk & 511) - 128 semitones: the Formant Shift for the grains; for the formants the caller has
+ * taken the note out of it (the wave stands at C4 + the shift: synth.c WTL_XK), so their wave is one note's. The
+ * wave is read from the level that keeps r x its harmonics within the table's 64; the result's own harmonics (to 64,
+ * its mean dropped) are then laid into every level. Sums by rotation, no sine a point. */
+void sy_waves_model(sy_wtab_t *w, int xk)
+{
+    const int model = xk >> 12, v = (xk & 511) - 128;
+    float A[65], B[65], rho = 1.f, d = 0.f;
+    float *y;
+    const float *b;
+    int L = 0, i, n, lvl;
+    w->xk = (uint16_t)xk;
+    if (model < 3 || model > 7) { w->xk = 0; return; }
+    if (model == 3) d = 0.5f * (1.f - (float)((xk & 511) > 127 ? 127 : (xk & 511)) * (1.f / 127.f));
+    else {
+        rho = sy_exp2((float)v * (1.f / 12.f));
+        while (L < SY_WAVE_LEVELS - 1 && (float)(64 >> L) * rho > 64.f) L++;
+    }
+    b = w->tab[L];
+    y = w->tab[L == SY_WAVE_LEVELS - 1 ? 0 : SY_WAVE_LEVELS - 1];   /* (a level that is not read here: written anew below) */
+#define WM_AT(u, o) { float x_ = (u); int k_; x_ = (x_ - (float)(int)x_); if (x_ < 0.f) x_ += 1.f; x_ *= (float)SY_WAVE_N; k_ = (int)x_; \
+                      if (k_ >= SY_WAVE_N) k_ = SY_WAVE_N - 1; (o) = b[k_] + (x_ - (float)k_) * (b[k_ + 1] - b[k_]); }
+    for (i = 0; i < SY_WAVE_N; i++) {
+        const float t = (float)i * (1.f / SY_WAVE_N);
+        float p, q;
+        if (model == 3) { WM_AT(t, p); WM_AT(t + d, q); y[i] = 0.70710678f * (p - q); }
+        else if (model == 4 || model == 6) { WM_AT(0.5f + (t - 0.5f) * rho + 64.f, p); y[i] = (0.5f - 0.5f * FSIN2PI(t + 0.25f)) * p; }
+        else {
+            WM_AT(t * rho, p); WM_AT((t + 1.f) * rho, q);
+            y[i] = (0.5f - 0.5f * FSIN2PI(0.5f * t + 0.25f)) * p + (0.5f - 0.5f * FSIN2PI(0.5f * (t + 1.f) + 0.25f)) * q;
+        }
+    }
+#undef WM_AT
+    for (n = 1; n <= 64; n++) {         /* its harmonics: A sin + B cos */
+        const float ds = FSIN2PI((float)n * (1.f / SY_WAVE_N)), dc = FSIN2PI((float)n * (1.f / SY_WAVE_N) + 0.25f);
+        float s = 0.f, c = 1.f, sa = 0.f, sb = 0.f;
+        for (i = 0; i < SY_WAVE_N; i++) {
+            const float s1 = s * dc + c * ds;
+            sa += y[i] * s; sb += y[i] * c;
+            c = c * dc - s * ds; s = s1;
+        }
+        A[n] = sa * (2.f / SY_WAVE_N); B[n] = sb * (2.f / SY_WAVE_N);
+    }
+    for (lvl = 0; lvl < SY_WAVE_LEVELS; lvl++) {
+        const int top = 64 >> lvl;
+        float *o = w->tab[lvl];
+        for (i = 0; i <= SY_WAVE_N; i++) o[i] = 0.f;
+        for (n = 1; n <= top; n++) {
+            const float ds = FSIN2PI((float)n * (1.f / SY_WAVE_N)), dc = FSIN2PI((float)n * (1.f / SY_WAVE_N) + 0.25f), a = A[n], bb = B[n];
+            float s = 0.f, c = 1.f;
+            for (i = 0; i <= SY_WAVE_N; i++) {
+                const float s1 = s * dc + c * ds;
+                o[i] += a * s + bb * c;
+                c = c * dc - s * ds; s = s1;
+            }
+        }
+    }
+}
+#endif
 
 /* the sub oscillator's two shapes: odd harmonics 1-11, 1/n and 1/n^2 (osc.json sub: the reference's lines match
  * these up to the 11th; the lab's analysis itself rolls them off); unit fundamental */

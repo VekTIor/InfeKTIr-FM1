@@ -1202,6 +1202,10 @@ function checkUfw(image) {
   for (let i = 0; i < n; i++) {
     const e = ufwDec(image.slice(0x40 + i * 0x50, 0x90 + i * 0x50), 0x50);
     const off = rd32(e, 8), len = rd32(e, 12);
+    // (InfeKTIr, 2026-12-24) a part with a second length (bytes 24-27) is ciphered with the chip's key, and its CRC is of
+    // the plain bytes: the maker's V16 has four such (its small configuration files), and was taken for damaged. Only
+    // its place is checked here; the firmware, the loader and the end of the file are plain and checked as before
+    if (rd32(e, 24) && off + len <= image.length) continue;
     if (off + len > image.length || crc16(image.subarray(off, off + len)) !== rd16(e, 4))
       throw new Error(`the package is damaged (part ${rd16(e, 0)} checksum)`);
   }

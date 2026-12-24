@@ -288,3 +288,6 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
 - 1.0.15 built on the PC (2026-12-24, 07:45): image 460,748, pool 299,520; 37 FM-1 scripts (the same 14 fail), 51 S3. The clone stays at 1.0.13 until the user has tried it on the device.
 - The page (2026-12-24): "Load example wavetables" (wavetables/example.json beside the page, from a page on the disk the site copy); a bank upload that needs tables fetches it by itself when no file is loaded. The whole set does not fit (910 frames of 375).
 - 1.0.15 on the device (the user, 2026-12-24 08:50): "all sound good". Put into the clone for the user to commit and push; release file infektir-build/infektir-fm1-1.0.15.fwsc.
+- The page (2026-12-24): the maker's stock V16 (FM-1_016, 2026-10-21) was refused as damaged. Four of its small parts (types
+  52, 251, 251, 161) are ciphered with the chip's key (their list entry has a second length, bytes 24-27) and their CRC
+  is of the plain bytes; checkUfw takes only their place now. The file itself is whole (all eight CRCs verified).

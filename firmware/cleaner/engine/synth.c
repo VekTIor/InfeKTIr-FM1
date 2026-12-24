@@ -446,8 +446,8 @@ SY_CTLI static int WTL_XK(const sy_synth *s, int wo)
     if (wo < 0 || model < 3) return 0;
     if (model == 3) return 3 << 12 | pwb;
     v = pwb - 64;
-    if (model >= 6) v -= (((int)s->wtl_key - 60) & ~1) + ((int)s->patch[wo ? O2_SEMI : O1_SEMI] - 64);   /* (1.0.12: a wave
-                                         * every two keys, fewer to make) */
+    if (model >= 6) v -= ((int)s->wtl_key - 60) + ((int)s->patch[wo ? O2_SEMI : O1_SEMI] - 64);   /* (1.0.12, 1.0.13: a wave
+                                         * every two keys: its lines up to 8 dB off on the odd ones) */
     return model << 12 | ((v < -128 ? -128 : v > 127 ? 127 : v) + 128);
 }
 SY_COLD __attribute__((noinline)) int sy_wtl_service(sy_synth *s)
@@ -491,6 +491,8 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
                                          * keep them) */
         const int wo = WTL_OSC(s), b0 = WTL_BASE(s, wo), n = WTL_N(s, wo, b0);
         sy_waves_job_cancel(s);        /* (a wave on its way for the patch before) */
+        sy_waves_job_forget();          /* (and the peaks kept: a table may have been uploaded anew) */
+        if (s->wt[wo].stale || s->wt[2].stale) s->wt[wo].id = s->wt[2].id = -1;   /* (a frame of theirs written anew) */
         if (!(s->wt[wo].id >= b0 && s->wt[wo].id < b0 + n && s->wt[2].id >= b0 && s->wt[2].id < b0 + n && s->wt[wo].id != s->wt[2].id)) {
             s->wtl_req[0] = s->wtl_req[1] = 0;
             id[wo] = b0; id[2] = b0 + 1;
@@ -514,6 +516,9 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
 SY_COLD __attribute__((noinline)) void sy_waves_stale(sy_synth *s, int id)
 {
     int i;
+#ifdef SY_TI_WTL
+    sy_waves_job_forget();
+#endif
     for (i = 0; i < 3; i++)
         if (s->wt[i].id == id) s->wt[i].stale = 1;   /* (it plays on as it is meanwhile) */
 }
@@ -3335,7 +3340,11 @@ SY_CTL static void osc_setup(const sy_synth *s, sy_osc_t *o, osc_sc_t *sc, float
         if (k > n - 2) k = n - 2;
         a = b0 + k; b2 = a + 1;                     /* (the pair the index wants) */
         sc->wpos = pos;
-        while (lvl < SY_WAVE_LEVELS - 1 && (float)(64 >> lvl) * hz > 0.45f * s->fs) lvl++;
+        if (!WTL_XK(s, P)) while (lvl < SY_WAVE_LEVELS - 1 && (float)(64 >> lvl) * hz > 0.45f * s->fs) lvl++;
+        else {                                      /* (a model's wave: its levels hold SY_WM_LVL harmonics) */
+            if (hz > SY_WM_HZ0) lvl = 1;
+            while (lvl && lvl < SY_WAVE_LEVELS - 1 && (float)SY_WM_LVL(lvl) * hz > 0.45f * s->fs) lvl++;
+        }
         o->ws = 1.f; o->wsaw = 0.f; o->c = 0.f;     /* (the wave alone: the shape is the index here) */
         o->wave = 2;
         if (i0 < 2 && i2 < 2) o->wave = 0;          /* (none loaded yet: a sine) */

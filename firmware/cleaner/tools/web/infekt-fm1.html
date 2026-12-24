@@ -817,9 +817,10 @@
       </div>
       <input id="w-file" type="file" accept=".wav,audio/wav" multiple hidden>
       <div style="margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px">
-        <b>TI wavetables</b> &middot; your own table file, for patches that play a wavetable on oscillator 1<br>
-        <input id="w-wtpack" type="file" accept=".json,application/json" style="margin-top: 6px"> <span id="w-wtinfo">none loaded: those patches play the classic oscillator</span><br>
-        <span style="opacity: .75; font-size: 13px">Load it here, then upload patches in the Patches tab: the frames they need go to the FM-1 first (375 frames on the device, shared by all banks).</span><br>
+        <b>TI wavetables</b> &middot; for patches that play a wavetable<br>
+        <button type="button" id="w-wtexample" style="margin: 8px 0 4px">Load example wavetables</button><br>
+        <span style="opacity: .75; font-size: 13px">or your own table file:</span> <input id="w-wtpack" type="file" accept=".json,application/json" style="margin-top: 6px"> <span id="w-wtinfo">none loaded yet: the example set is fetched when patches need it</span><br>
+        <span style="opacity: .75; font-size: 13px">Then upload patches in the Patches tab: the tables they need go to the FM-1 with them. The whole set does not fit at once (375 frames on the device, shared by all banks).</span><br>
         <button type="button" class="plain small" id="w-wtread" style="margin-top: 8px">Read from FM-1</button> <button type="button" class="plain small" id="w-wtclear">Clear wavetables on FM-1</button> <span id="w-wtdev">the FM-1's tables: not read</span>
       </div>
       <p class="legend small" id="w-legend" hidden><span data-t="w_legend0"></span><span class="sw" style="background:#8d8d96"></span><span data-t="w_legend1"></span>
@@ -2374,7 +2375,7 @@ function harmonics(x0) {                 // a cycle -> 64 harmonics (y = sum a s
   }
   const pk = synth(amp, phs).reduce((a, v) => Math.max(a, Math.abs(v)), 0);
   if (!(pk > 1e-12)) throw new Error("the cycle is silent (or DC only)");
-  return { amp: amp.map((v) => v / pk), phs };
+  return { amp: amp.map((v) => v / pk), phs, pk };   // (pk: the 64 harmonics' own peak, before that)
 }
 function engineWave(rec, n = 2048) {     // the wave as the FM-1 builds it: the peak at full scale, then the trim
   const r = parseRecord(rec);
@@ -4372,6 +4373,9 @@ const bk = (() => {
   // level, 0 none, else 2 x 10^(-(255 - a) x 0.3 / 20), and a byte for the phase; 378 of them, the last three the list:
   // "D1", count, then table, first frame low and high, frames)
   const WTL = { N: 378, DIR: 375, REC: 140, pack: null, dir: null, link: null };
+  // a frame's level for its record (1.0.15): the peak of its 64 harmonics x the table's own (the file's "peak": its
+  // frames are stored at full scale), in dB. The FM-1 brings the wave's peak to that (sy_waves.c SY_WTL_DB)
+  const wtlTrim = (hm, peak) => 20 * Math.log10(Math.max(hm.pk, 1e-6) * (peak > 0 ? peak : 1));
   function wtlRec(amp, phs, name, trimDb) {
     const r = new Uint8Array(WTL.REC), w = WV.record(amp, phs, name, trimDb);
     r.set(w.subarray(0, 11)); r[11] = 0xC8;
@@ -4403,12 +4407,14 @@ const bk = (() => {
   }
   function wtlDirParse(r) {                // (r: the three list records, one after another)
     const d = new Map();
-    if (r && r[0] === 0x44 && r[1] === 0x31) for (let k = 0; k < r[2] && 6 + 4 * k < r.length; k++) d.set(r[3 + 4 * k], { base: r[4 + 4 * k] | r[5 + 4 * k] << 8, n: r[6 + 4 * k] });
+    // ("D2" from 1.0.15: the frames' levels are the tables' own, wtlTrim. An older list, "D1", counts as empty: its
+    // tables all have the same peak, so the next upload sends them again from the start)
+    if (r && r[0] === 0x44 && r[1] === 0x32) for (let k = 0; k < r[2] && 6 + 4 * k < r.length; k++) d.set(r[3 + 4 * k], { base: r[4 + 4 * k] | r[5 + 4 * k] << 8, n: r[6 + 4 * k] });
     return d;
   }
   function wtlDirBuild(d) {
     const r = new Uint8Array(3 * WTL.REC);
-    r[0] = 0x44; r[1] = 0x31; r[2] = d.size;
+    r[0] = 0x44; r[1] = 0x32; r[2] = d.size;
     [...d].forEach(([t, v], k) => { r[3 + 4 * k] = t; r[4 + 4 * k] = v.base & 0xFF; r[5 + 4 * k] = v.base >> 8; r[6 + 4 * k] = v.n; });
     return r;
   }
@@ -4440,6 +4446,7 @@ const bk = (() => {
     if (!want.length) return;
     if ((!WTL.dir || WTL.link !== L) && !(await wtlDirRead(L))) return;   // (none: this firmware has no table oscillator)
     const dir = WTL.dir;
+    if (!WTL.pack && want.some((t) => !dir.has(t))) { log("Wavetables: loading the example set"); await wtlExample(); }
     if (!WTL.pack) { if (want.some((t) => !dir.has(t))) log("Wavetables: no file loaded, " + want.filter((t) => !dir.has(t)).length + " table(s) not on the FM-1: those patches play the classic oscillator"); return; }
     const add = want.filter((t) => !dir.has(t) && WTL.pack.t[t]);
     if (!add.length) return;
@@ -4449,14 +4456,13 @@ const bk = (() => {
       const fr = await wtlFrames(WTL.pack.t[t]), n = Math.max(2, Math.min(per, fr.length));
       if (!fr.length) continue;
       if (used + n > WTL.DIR) { log("Wavetables: no room left on the FM-1 for table " + t + " and those after it"); break; }
-      const pk = fr.map((x) => x.reduce((a, v) => Math.max(a, Math.abs(v)), 0)), top = Math.max(1, ...pk);
       st.say("b_ext_sending", { k: wrote + 1, n: add.length });
       for (let j = 0; j < n; j++) {
         const k = fr.length === 1 ? 0 : Math.round(j * (fr.length - 1) / (n - 1));
         let rec;
         try {
           const hm = WV.harmonics(Array.from(fr[k], (v) => v / 32768));
-          rec = wtlRec(hm.amp, hm.phs, "T" + t + " " + (j + 1) + "/" + n, 20 * Math.log10(Math.max(pk[k], 1) / top));
+          rec = wtlRec(hm.amp, hm.phs, "T" + t + " " + (j + 1) + "/" + n, wtlTrim(hm, WTL.pack.t[t].peak));
         } catch (_) { rec = new Uint8Array(WTL.REC); }       // (a silent frame: none, the FM-1 plays a sine there)
         if (!(await wtlWrite(L, used + j, rec))) { log("Wavetables: the FM-1 did not take a frame of table " + t); return; }
       }
@@ -4497,6 +4503,33 @@ const bk = (() => {
     if (ok) wtlShow(); else $w("wtdev").textContent = "the FM-1 did not take it";
   };
   self.wtl = { WTL, wtlEnsure, wtlData, wtlDirParse, wtlDirBuild, wtlMsg };
+  // (1.0.15) the example set, wavetables/example.json beside the page: by its button, or by an upload whose patches need
+  // tables with no file loaded (wtlEnsure). A page opened from the disk cannot read a file beside it: the site's then
+  const EXAMPLE = "wavetables/example.json", EXAMPLE_SITE = "https://vektior.github.io/InfeKTIr-FM1/" + EXAMPLE;
+  let exRun = null;
+  function wtlExample() {                  // true: loaded (one fetch at a time)
+    if (!exRun) exRun = (async () => {
+      const urls = /^https?:$/.test(location.protocol) ? [new URL(EXAMPLE, location.href).href] : [];
+      if (!urls.includes(EXAMPLE_SITE)) urls.push(EXAMPLE_SITE);
+      $w("wtinfo").textContent = "loading the example wavetables …";
+      $w("wtexample").disabled = true;
+      for (const u of urls) try {
+        const r = await fetch(u);
+        if (!r.ok) continue;
+        const p = await r.json();
+        if (!p || !p.t) continue;
+        WTL.pack = p;
+        $w("wtpack").value = "";
+        $w("wtinfo").textContent = "example set, " + Object.keys(p.t).length + " tables loaded (sent to the FM-1 as patches need them)";
+        return true;
+      } catch (_) { /* the next address */ }
+      $w("wtinfo").textContent = "the example wavetables could not be loaded (offline?): choose a table file instead";
+      return false;
+    })().finally(() => { exRun = null; $w("wtexample").disabled = false; });
+    return exRun;
+  }
+  $w("wtexample").onclick = () => { wtlExample(); };
+  self.wtl.wtlExample = wtlExample;
   $w("wtpack").onchange = async (e) => {
     const f = e.target.files[0];
     if (!f) return;

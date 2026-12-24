@@ -139,6 +139,14 @@ static float half2f(uint32_t h)          /* an IEEE half float (no infinities or
     return (h & 0x8000u) ? -v : v;
 }
 
+/* A table's frame (the short record, u[11] 0xC8): its level. MEASURED on the reference (the working folder's fo1, a rich
+ * table and one of single harmonics, four notes, against a plain saw on both sides): a frame plays at its own peak x
+ * -16.65 dB; the record's trim is the frame's peak in dB (the page's wtlTrim, 1.0.15). Until then every table was sent
+ * at the same peak and played 8 to 21 dB over the reference */
+#ifndef SY_WTL_DB
+#define SY_WTL_DB -16.65f
+#endif
+#define UW_TRIM_DB(u) ((float)(int8_t)(u)[SY_UW_TRIM] * 0.1f + ((u)[11] == 0xC8 ? SY_WTL_DB : 0.f))
 void sy_waves_build(sy_wtab_t *w, int id)
 {
     float amp[65], phs[65], tot = 0.f, scale, pk = 0.f;
@@ -181,7 +189,7 @@ void sy_waves_build(sy_wtab_t *w, int id)
         }
     }
     if (u) {                            /* (the user wave's peak: level 0's, all levels by the same) */
-        scale = FDB2LIN((float)(int8_t)u[SY_UW_TRIM] * 0.1f) / (pk > 1e-9f ? pk : 1.f);
+        scale = FDB2LIN(UW_TRIM_DB(u)) / (pk > 1e-9f ? pk : 1.f);
         for (lvl = 0; lvl < SY_WAVE_LEVELS; lvl++)
             for (i = 0; i <= SY_WAVE_N; i++) w->tab[lvl][i] *= scale;
     }
@@ -197,24 +205,28 @@ void sy_waves_build(sy_wtab_t *w, int id)
  *   5, 7 complex        two such grains of two periods, a period apart, each wave running from its grain's start
  * r = 2^(v / 12), v = (xk & 511) - 128 semitones: the Formant Shift for the grains; for the formants the caller has
  * taken the note out of it (the wave stands at C4 + the shift: synth.c WTL_XK), so their wave is one note's. The
- * wave is read from the level that keeps r x its harmonics within the table's 64; the result's own harmonics (to 64,
- * its mean dropped) are then laid into every level.
+ * wave has as many of its harmonics as r x them stays within SY_WM_TOP; the result's own harmonics (to that, its mean
+ * dropped) are then laid into every level. (1.0.14: until then the wave was cut to a power of two of harmonics within
+ * 64: with a table whose frame has only high ones a formant patch was silent on low notes, and the grains lost their
+ * top octave. SY_WM_LVL: a model's levels hold 96, 64, 32 .. 2 harmonics, osc_setup picks them by the same.)
  * A job in slices (1.0.12: 1.0.11 made a wave in one go, the plain wave's 33 000 sines and this on top, in the audio's
  * block: a formant patch, which wants a wave for every new note, stuttered when played fast on the device). One job at
  * a time; a call of sy_waves_job_step does WJ_H harmonics' worth of sums (by rotation, no sine a point) and returns;
  * the table keeps its old wave until a level is whole, then takes it at once, level by level; its id and model are
- * set at the end. About nine calls a wave. */
+ * set at the end. About thirteen calls a wave. */
 #ifndef WJ_H
 #define WJ_H 32
 #endif
 SY_WORK_ATTR static struct {
-    float base[SY_WAVE_N + 1], y[SY_WAVE_N + 1], A[65], B[65];
-    float trim;
+    float base[SY_WAVE_N + 1], y[SY_WAVE_N + 1], A[SY_WM_TOP + 1], B[SY_WM_TOP + 1];
+    float trim, pk[4];                  /* (the last waves' peaks, by id: the whole wave is summed for its peak once) */
+    int16_t pkid[4];
     sy_wtab_t *w;
     const void *owner;
     int16_t id, xk;
-    uint8_t ph, n, lvl, user, L;
+    uint8_t ph, n, lvl, user, top, pkn, pkk;
 } wj;
+void sy_waves_job_forget(void) { int k; for (k = 0; k < 4; k++) wj.pkid[k] = 0; }   /* (a wave's record changed) */
 int sy_waves_job_owner(const void *owner) { return wj.ph != 0 && wj.owner == owner; }
 int sy_waves_job_busy(void) { return wj.ph != 0; }
 void sy_waves_job_cancel(const void *owner) { if (wj.owner == owner) wj.ph = 0; }
@@ -250,13 +262,13 @@ void sy_waves_job(sy_wtab_t *w, const void *owner, int id, int xk)
             tot += amp[n];
         }
         if (!(tot > 0.f)) { amp[1] = 1.f; phs[1] = 0.f; }
-        wj.trim = FDB2LIN((float)(int8_t)u[SY_UW_TRIM] * 0.1f);
+        wj.trim = FDB2LIN(UW_TRIM_DB(u));
     } else if (id > 63) { for (n = 1; n <= 64; n++) amp[n] = phs[n] = 0.f; amp[1] = 1.f; }
     else sy_waves_harm(id, amp, phs);
     for (n = 1; n <= 64; n++) { wj.A[n] = amp[n] * FSIN2PI(phs[n] + 0.25f); wj.B[n] = amp[n] * FSIN2PI(phs[n]); }
     rho = model == 3 ? 1.f : sy_exp2((float)((xk & 511) - 128) * (1.f / 12.f));
-    wj.L = 0;
-    while (wj.L < SY_WAVE_LEVELS - 1 && (float)(64 >> wj.L) * rho > 64.f) wj.L++;
+    {   const float t = (float)SY_WM_TOP / rho; wj.top = (uint8_t)(t >= 64.f ? 64 : t < 1.f ? 1 : (int)t); }
+    wj.pkk = 0; for (i = 0; i < 4; i++) if (u && wj.pkid[i] == id) wj.pkk = (uint8_t)(i + 1);
     for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] = wj.y[i] = 0.f;
     wj.w = w; wj.owner = owner; wj.id = (int16_t)id; wj.xk = (int16_t)xk; wj.user = u != 0; wj.n = 1; wj.lvl = 0; wj.ph = 1;
 }
@@ -265,15 +277,20 @@ int sy_waves_job_step(void)             /* 1: more to do; 0: none running, or th
     const int model = wj.xk >> 12, v = (wj.xk & 511) - 128;
     int i, n1, budget = WJ_H;
     if (!wj.ph) return 0;
-    if (wj.ph == 1) {                   /* the wave itself: whole into y (its peak: the level), its level L into base */
-        const int top = 64 >> wj.L;
-        n1 = wj.n + WJ_H - 1 > 64 ? 64 : wj.n + WJ_H - 1;
-        wj_sum(wj.y, wj.n, n1, SY_WAVE_N + 1);
+    if (wj.ph == 1) {                   /* the wave itself: its harmonics to top into base; whole into y for its peak
+                                         * (its level), unless that is known */
+        const int top = wj.top, whole = wj.user && !wj.pkk, end = whole ? 64 : top, step = whole ? WJ_H / 2 : WJ_H;
+        n1 = wj.n + step - 1 > end ? end : wj.n + step - 1;
+        if (whole) wj_sum(wj.y, wj.n, n1, SY_WAVE_N + 1);
         if (wj.n <= top) wj_sum(wj.base, wj.n, n1 > top ? top : n1, SY_WAVE_N + 1);
         wj.n = (uint8_t)(n1 + 1);
-        if (wj.n > 64) {
+        if (wj.n > end) {
             float pk = 0.f, sc = 1.f;
-            if (wj.user) { for (i = 0; i <= SY_WAVE_N; i++) if (sy_absf(wj.y[i]) > pk) pk = sy_absf(wj.y[i]); sc = wj.trim / (pk > 1e-9f ? pk : 1.f); }
+            if (whole) {
+                for (i = 0; i <= SY_WAVE_N; i++) if (sy_absf(wj.y[i]) > pk) pk = sy_absf(wj.y[i]);
+                wj.pkn = (uint8_t)((wj.pkn + 1) & 3); wj.pk[wj.pkn] = pk; wj.pkid[wj.pkn] = wj.id;
+            } else if (wj.pkk) pk = wj.pk[wj.pkk - 1];
+            if (wj.user) sc = wj.trim / (pk > 1e-9f ? pk : 1.f);
             for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] *= sc;
             wj.ph = 2;
         }
@@ -300,7 +317,7 @@ int sy_waves_job_step(void)             /* 1: more to do; 0: none running, or th
     }
     if (wj.ph == 3) {                   /* its harmonics: A sin + B cos */
         int n;
-        n1 = wj.n + WJ_H - 1 > 64 ? 64 : wj.n + WJ_H - 1;
+        n1 = wj.n + WJ_H - 1 > SY_WM_TOP ? SY_WM_TOP : wj.n + WJ_H - 1;
         for (n = wj.n; n <= n1; n++) {
             const float ds = FSIN2PI((float)n * (1.f / SY_WAVE_N)), dc = FSIN2PI((float)n * (1.f / SY_WAVE_N) + 0.25f);
             float s = 0.f, c = 1.f, sa = 0.f, sb = 0.f;
@@ -312,11 +329,11 @@ int sy_waves_job_step(void)             /* 1: more to do; 0: none running, or th
             wj.A[n] = sa * (2.f / SY_WAVE_N); wj.B[n] = sb * (2.f / SY_WAVE_N);
         }
         wj.n = (uint8_t)(n1 + 1);
-        if (wj.n > 64) { wj.n = 1; wj.lvl = 0; wj.ph = 4; for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] = 0.f; }
+        if (wj.n > SY_WM_TOP) { wj.n = 1; wj.lvl = 0; wj.ph = 4; for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] = 0.f; }
         return 1;
     }
     while (budget > 0 && wj.lvl < SY_WAVE_LEVELS) {   /* the levels: summed aside, a whole level into the table at once */
-        const int top = 64 >> wj.lvl;
+        const int top = SY_WM_LVL(wj.lvl);
         n1 = wj.n + budget - 1 > top ? top : wj.n + budget - 1;
         wj_sum(wj.base, wj.n, n1, SY_WAVE_N + 1);
         budget -= n1 - wj.n + 1;

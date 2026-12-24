@@ -6,7 +6,7 @@
 #include "plat.h"
 
 #ifdef INFEKTIR                          /* (the fork InfeKTIr-FM1, build_infektir.sh: its own version; made from 1.26.0) */
-#define HYB_VERSION "1.0.13"
+#define HYB_VERSION "1.0.15"
 #else
 #define HYB_VERSION "1.26.0"             /* the firmware's version, shown in GLO > ABOUT: the one place to change it (the
                                           * 1.19.7: OCT- / OCT+ the octave while RECORD is armed.

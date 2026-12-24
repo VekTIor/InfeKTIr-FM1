@@ -284,6 +284,11 @@ int sy_waves_job_step(void);
 int sy_waves_job_owner(const void *owner);
 int sy_waves_job_busy(void);
 void sy_waves_job_cancel(const void *owner);
+void sy_waves_job_forget(void);
+#define SY_WM_TOP 96                    /* a model's wave: its harmonics at level 0 (sy_waves.c), */
+#define SY_WM_LVL(l) ((l) ? 128 >> (l) : SY_WM_TOP)   /* and at each level: 96, 64, 32, 16, 8, 4, 2 */
+#define SY_WM_HZ0 138.f                 /* level 0 up to this pitch: a harmonic n of a 256-point table read by a straight line
+                                         * has an image at 256 - n, 9 dB under it at 96: under half the rate so far */
 #endif
 void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const float *mr);
 void sy_fx_reset(sy_synth *s);

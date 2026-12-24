@@ -49,7 +49,8 @@ them to files first.
 
 This repository contains **no patches and no sound sets** of the Virus TI, and no part of its firmware. It does hold an
 example wavetable set, rebuilt from recordings of the instrument's tables, in `wavetables/`: the installer's
-Wavetables tab loads that file, or one you make from your own instrument. Patches are imported from your own `.syx` / `.mid` files. Where to find banks to try: [`demo/`](demo/README.md).
+page fetches it when a patch needs a table (or by its button in the Wavetables tab), or loads a file you make from
+your own instrument. Only the tables your patches use are sent: the FM-1 has room for 375 frames. Patches are imported from your own `.syx` / `.mid` files. Where to find banks to try: [`demo/`](demo/README.md).
 
 ## How it was made
 
@@ -67,7 +68,7 @@ in `downloads/` as built), then:
     cd firmware/cleaner/tools/web && python3 make_page.py OUT.html --fwsc ../../fm1/build/infektir-fm1-usb.fwsc \
         --lang en --brand infektir                         # the installer page
 
-The package's identity is `FM-1_2005` followed by the version (1.0.13: `FM-1_2005010013`).
+The package's identity is `FM-1_2005` followed by the version (1.0.15: `FM-1_2005010015`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 

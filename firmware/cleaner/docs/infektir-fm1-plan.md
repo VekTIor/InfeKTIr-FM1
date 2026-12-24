@@ -253,3 +253,38 @@ A006, A050, A004 ok (the formant stutter gone). A008: a slight clip, high proces
   them could move if the times say the effects are the cost; the 1-pole tap's limiter (1.0.11) is a table read a
   sample a voice more.
 - 1.0.13 on the device (the user, 20:12): A017 and A008 "both acceptable". 1.0.13 is the version to publish (the clone holds it, uncommitted; release file infektir-build/infektir-fm1-1.0.13.fwsc).
+
+## 1.0.14 (2026-12-23, evening): the table models against their fitted formulas (NOT yet on the device)
+
+1.0.13 was published by the user (commit 6d8f005). Then step 2 of the open list, first half, on the PC: the FM-1's
+small table oscillator in the simulator against the formulas fitted to the reference (docs/s3-port.md, the S3
+variant's wt_run), table 6 of the pack, three pitches, a frame of 7 low harmonics and a bright one (19 to 64):
+- Wave PWM, Grain: lines within 0.1 dB. Formant in 1.0.12 / 1.0.13: up to 8 dB off on keys an odd number of semitones
+  from C4 (a wave per two keys): now a wave per key, within 0.2 dB.
+- FOUND: the wave was cut to a power of two of harmonics within 64, so with the bright frame a formant patch was
+  SILENT at G2 and the grains lost their top octave. Now as many harmonics as fit (SY_WM_TOP 96 at level 0, levels of
+  96, 64, 32 .. 2, SY_WM_LVL; osc_setup picks a model's level by them).
+- Left: above 96 x the pitch there is nothing (9.4 kHz at G2), and 3 to 5 dB is missing in 8 to 16 kHz at G3 and up.
+- A wave takes about 13 blocks (38 ms) instead of 9; the peak of a frame is kept (no second sum of the whole wave).
+- 37 host scripts pass as before; pool 299,520.
+Second half, open: the same against the reference itself on the Mac (render fo1; tools/perf/host/hostfm.sh HOSTDIR
+builds the simulator with the FM-1's flags there too).
+
+## 1.0.15 (2026-12-23, night): the table oscillator against the reference (the Mac; NOT yet on the device)
+
+The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
+- FOUND: the page sent every table at the same peak (the file's `peak` and the frame's own level dropped), so tables
+  played 8 to 21 dB over the reference (the user: A050 "a bit loud"). Now: the record's trim is the frame's true peak
+  (`wtlTrim`, `WV.harmonics` gives `pk`), the engine's `SY_WTL_DB` -16.65. Every table, 315 cases: median -0.2 dB, 80 %
+  within 1 dB, 94 % within 3. The five models on a rich table: within 0.7 dB; lines 0.6 to 1.4 dB rms from C4 up.
+- The list of tables on the FM-1 is "D2" now; an older one counts as empty, so an upload sends the tables again. ALL
+  banks with wavetable patches must be uploaded again (the frames' places change).
+- A frame written anew marks the tables holding it (`sy_waves_stale`; `waves_update` builds them again).
+- Left: 64 harmonics a frame (low notes lose their top, bright frames their level), 16 of 128 waves in seven tables,
+  Formant Spread and Local Detune.
+- The user manual of the first TI OS (2006) knows Classic, HyperSaw and WaveTable only: no grain, formant or wave PWM
+  model in it. It says that polyphony falls with unison, reverb and the analog filter models.
+
+- 1.0.15 built on the PC (2026-12-24, 07:45): image 460,748, pool 299,520; 37 FM-1 scripts (the same 14 fail), 51 S3. The clone stays at 1.0.13 until the user has tried it on the device.
+- The page (2026-12-24): "Load example wavetables" (wavetables/example.json beside the page, from a page on the disk the site copy); a bank upload that needs tables fetches it by itself when no file is loaded. The whole set does not fit (910 frames of 375).
+- 1.0.15 on the device (the user, 2026-12-24 08:50): "all sound good". Put into the clone for the user to commit and push; release file infektir-build/infektir-fm1-1.0.15.fwsc.

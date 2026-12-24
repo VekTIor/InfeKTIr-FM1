@@ -5971,6 +5971,12 @@ static int tix_frame(const uint8_t *f, uint32_t n)   /* (the bytes between F0 an
                     for (k = 0; k < 7u && i < 6u + pk && o < WF_REC; k++) r[o++] = (uint8_t)(f[i++] | (hi >> k & 1u) << 7);
                 }
                 st = o != WF_REC ? 1u : ub_put(WF_L0 + fi / WF_PER, fi % WF_PER * WF_REC, r, WF_REC) != 0 ? 3u : 0u;
+                if (!st) {              /* (1.0.15: a part that holds this frame's wave builds it anew at its next patch) */
+                    sy_waves_stale(&S, (int)(64u + fi));
+#ifdef HYB_MULTI
+                    sy_waves_stale(&SB, (int)(64u + fi));
+#endif
+                }
             }
         }
         bu_send(0x57, f[4], f[5], st, 3);

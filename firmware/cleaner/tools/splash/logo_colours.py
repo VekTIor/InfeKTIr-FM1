@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """logo_colours.py IN_DIR OUT_DIR: the logo's three pictures (boot_logo_infektir2*.png, the owner's drawing: fill 3B3F43,
-white outline) in the owner's two gradients (1.0.18): the fill, and all that was white (outline and letters), each top
+white outline) in the owner's two gradients (1.0.18; the fill A8A8A8 to 101010 since 1.0.20): the fill, and all that was white (outline and letters), each top
 to bottom over the emblem and over the name. The ground stays. Then mk_splash.py (its command: fm1/splash_logo_infektir.h)."""
 import sys
 import cv2
 import numpy as np
 from PIL import Image
-FILL = ((60, 60, 60), (45, 45, 45))
+FILL = ((168, 168, 168), (16, 16, 16))
 LINE = ((206, 206, 207), (183, 183, 185))
 PARTS = {'': ((0, 802, 0, 1254), (802, 1254, 0, 1254)), '_crop': ((0, 705, 0, 419), (705, 1090, 0, 419)),
          '_stacked': ((0, 720, 0, 460), (0, 720, 460, 590))}

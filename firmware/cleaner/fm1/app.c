@@ -177,6 +177,11 @@ static int shx_ri(uint32_t b)            /* byte b's place in SHX_RB, -1 none */
 #define TIX_N 28u
 enum { SH_TIX = SH_LEN };
 #undef SH_LEN
+#if defined(INFEKTIR) && !defined(HYB_SHIMMER)
+#define UI_TIP                           /* (1.0.20) the TI's settings on the panel (ui.c T_ROW) */
+#define TV_N 40u                         /* (their values as the panel shows them, past the patch's bytes in shadow: tv_sync) */
+#define SH_TIV SH_LEN
+#endif
 #define SH_LEN ((uint32_t)SH_TIX + TIX_N)
 #endif
 _Static_assert(BANK_N <= PA_N && BANKB_N == 128u, "banks A and B: 128 slots each");
@@ -5788,7 +5793,12 @@ void app_panic(void)
 
 
 static UI_LATE void fv_load(void);
-static uint8_t shadow[SH_LEN];           /* the patch as the screen and the knobs see it (the engine's copy follows
+#ifdef UI_TIP
+static uint8_t shadow[SH_LEN + TV_N];
+#else
+static uint8_t shadow[SH_LEN];
+#endif
+                                         /* the patch as the screen and the knobs see it (the engine's copy follows
                                           * through the queue; its extension past it: SH_LEN) */
 static uint8_t sx_edit;                  /* shadow holds a single from SysEx (app_sysex), not set.patch: SAVE lit by it
                                           * (em_set leaves it), SAVE stores it; another patch chosen ends it */
@@ -6378,7 +6388,12 @@ static struct {
     uint8_t qpos;                        /* V_QUICK: 0 HOME, 1 .. n the list's blocks, n + 1 EDIT */
     uint8_t menu, pos, gcur, grp;        /* the menu (U_MENU); the place in its blocks or its group's rows (rl_*); the
                                           * cursor in its EDIT list; the group (U_GRP) */
-    uint8_t mpos[7];                     /* the place each menu was left at (U_NMENU) */
+#ifdef UI_TIP
+    uint8_t mpos[8];
+#else
+    uint8_t mpos[7];
+#endif
+                                         /* the place each menu was left at (U_NMENU) */
     uint8_t d_cm;                        /* (1.19.55, in the padding after mpos) the lit row's columns to draw again,
                                           * bit k column k (a controller's edit: cx_cols, cs_run) */
     const struct u_param_s *vl_p;        /* the parameter whose list of values is up (until vl_until) */
@@ -7290,6 +7305,12 @@ static UI_LATE void rz_apply(uint32_t seed);
 #endif
 static struct { uint16_t patch, byte; uint8_t old; } undo[UNDO_N] PLAT_POOL;
 static uint32_t undo_n, undo_t;          /* the step kept (0, 1); its time */
+#ifdef UI_TIP
+static uint8_t tv_in;                    /* (a TI setting's own bytes being written: one undo step, tv_set's) */
+static UI_LATE void tv_set(uint32_t i, uint32_t v, uint32_t now);
+static UI_LATE void tv_put(uint32_t i, uint32_t v, uint32_t now);
+static UI_LATE void tv_sync(void);
+#endif
 static uint8_t undo_sh[SH_LEN] PLAT_POOL;   /* (1.19.28) a patch change's step: the patch left as it was (its edits,
                                           * its extension), with its sx_edit and ed_dirty */
 static uint8_t undo_sx PLAT_POOL, undo_dd PLAT_POOL;
@@ -7407,6 +7428,19 @@ static UI_SMALL void undo_step(void)
         patch_line(a);
     } else {
         const u_param_t *q = param_of(b);
+#ifdef UI_TIP
+        uint32_t tr, tk;
+        for (tr = 0; !q && b >= SH_TIV && tr < TR_N; tr++)
+            for (tk = 0; tk < 4u; tk++)
+                if (T_ROW[tr].p[tk].x && SH_TIV + T_ROW[tr].p[tk].byte == b) q = &T_ROW[tr].p[tk];
+#endif
+#ifdef UI_TIP
+        if (b >= SH_TIV) {
+            const uint32_t o = undo[undo_n].old;
+            tv_in = 1; tv_put(b - SH_TIV, o, plat_ms()); tv_in = 0;
+            tv_sync();
+        } else {
+#endif
         shadow[b] = undo[undo_n].old;
         em_set(p, b, shadow[b]);
 #ifdef HYB_SHIMMER
@@ -7414,6 +7448,9 @@ static UI_SMALL void undo_step(void)
         if (b < 256u)
 #endif
         ev_put(EV_PARAM, b, SHX_EB(b, shadow[b]));
+#ifdef UI_TIP
+        }
+#endif
         text_cat(a, "UNDO ");
         if (q) { p_name(q, a); value_text(q, shadow[b], v); }
     }
@@ -7663,6 +7700,11 @@ static uint32_t menu_button(uint32_t b)  /* the menu a button opens (SEL: its pa
     if (b == B_SEL)
         return ui.view != V_QUICK && ui.view != V_LIST && ui.view != V_GLO && ui.view != V_SAVE && ui.view != V_NAME
                && !play_on() && ui.menu == M_SEL1 ? M_SEL2 : M_SEL1;
+#ifdef UI_TIP
+    if (b == B_FX)
+        return ui.view != V_QUICK && ui.view != V_LIST && ui.view != V_GLO && ui.view != V_SAVE && ui.view != V_NAME
+               && !play_on() && ui.menu == M_FX ? M_FX2 : M_FX;
+#endif
     for (m = 0; m < U_NMENU; m++)
         if (U_MENU[m].btn == b) return m;
     return U_NMENU;
@@ -9893,6 +9935,9 @@ static UI_LATE int32_t lit_col(const u_param_t *p)   /* p's column in the lit ro
 static int col_ok(uint32_t by)
 {
     uint32_t k;
+#ifdef UI_TIP
+    if (by >= SH_TIV) return 0;          /* (a TI setting: its type changes the others' look) */
+#endif
     if (lit.it < 0 || by == 17u || by == 22u || by == 112u || (ui.view == V_GROUP && ui.menu == M_MTX))
         return 0;
     if (lit.dim >= 0)
@@ -9955,6 +10000,10 @@ static UI_LATE void edit_put(uint32_t by, uint32_t v, uint32_t now, uint32_t eng
         glo_touch_v(GA_TP);              /* (1.19.46: GLO > TEMPO's written by itself, ALGO's for SAVE) */
         return;
     }
+#endif
+#ifdef UI_TIP
+    if (tv_in) ;
+    else
 #endif
     if (!undo_n || undo[undo_n - 1u].byte != by || undo[undo_n - 1u].patch != set.patch
         || now - undo_t > UNDO_GAP_MS)   /* (a new turn: a new step) */
@@ -10046,8 +10095,156 @@ static UI_LATE void edit_set(uint32_t by, uint32_t v, uint32_t now)
 #ifdef HYB_MULTI
     cx_drain(now);                       /* (1.19.54: a controller's value before it first: this edit is the last) */
 #endif
+#ifdef UI_TIP
+    if (by >= SH_TIV) { tv_set(by - SH_TIV, v, now); return; }
+    if (by == 112u && v && (shadow[128u + 62u] & 64u)) {   /* (the classic delay on: the tape delay, in its memory, off) */
+        edit_put(128u + 62u, shadow[128u + 62u] & ~64u, now, 1u);
+        edit_put(128u + 20u, 0u, now, 1u);
+    }
+#endif
     edit_put(by, v, now, 1u);
 }
+#ifdef UI_TIP
+/* (1.0.20) the TI's settings (ui.c TV_*) and the bytes the engine reads them from (docs/ti-pages.md; as the page's tiMap puts them) */
+#define TB_(n) shadow[128u + (n)]
+static UI_LATE uint32_t tv_get(uint32_t i)
+{
+    const uint32_t c = TB_(98), a = TB_(97);
+    switch (i) {
+    case TV_RVT: return TB_(62) >> 1 & 3u;
+    case TV_RVS: return TB_(28);
+    case TV_RVI: return TB_(51);
+    case TV_RVD: return TB_(52);
+    case TV_RVM: return TB_(62) >> 3 & 3u;
+    case TV_RVC: return TB_(53);
+    case TV_RVP: return TB_(122) > 96u ? (TB_(122) > 112u ? 108u : TB_(122) - 4u) : TB_(122) > 92u ? 92u : TB_(122);
+    case TV_RVF: return (TB_(63) >> 1 & 31u) << 2;
+    case TV_TPT: return TB_(62) & 64u ? TB_(20) & 3u : 0u;
+    case TV_TPS: return shadow[116];
+    case TV_TPI: return (TB_(20) & 3u) == 1u ? shadow[114] & 7u : shadow[114];
+    case TV_TPC: return shadow[114] >> 3 & 7u;
+    case TV_TPF: return shadow[115];
+    case TV_TPR: return TB_(20) >> 2 & 7u;
+    case TV_TPB: return shadow[118];
+    case TV_TPM: return shadow[117];
+    case TV_TPQ: return shadow[119];
+    case TV_FBT: return TB_(29) & 15u;
+    case TV_FBM: return TB_(37);
+    case TV_FBF: return TB_(38);
+    case TV_FBP: return TB_(39);
+    case TV_FBR: return TB_(40);
+    case TV_FBK: return TB_(29) >> 4 & 7u;
+    case TV_CHT: return c < 112u ? 0u : c == 112u ? (a <= 6u ? a : 0u) : c <= 120u ? 7u : 8u;
+    case TV_CHI: return a;
+    case TV_CHU: return c < 112u ? c : c < 113u ? 0u : c <= 120u ? c - 113u : c <= 125u ? c - 121u : 4u;
+    case TV_DMX: return 127u - (TB_(59) & 127u);
+    case TV_CHY: return shadow[103] >= 3u && shadow[103] <= 6u ? shadow[103] - 2u : 0u;
+    case TV_OM1: case TV_OM2: return osc_model(i - TV_OM1);
+    default: return i < TV_MAX ? shadow[SH_TIX + i - TV_E3] : 0u;
+    }
+}
+static UI_LATE void tv_sync(void)        /* what the panel shows of them (app_frame) */
+{
+    uint32_t i;
+    for (i = 0; i < TV_N; i++) shadow[SH_TIV + i] = (uint8_t)tv_get(i);
+}
+static UI_LATE void tv_w(uint32_t by, uint32_t v, uint32_t now) { if (shadow[by] != (uint8_t)v) edit_put(by, v, now, 1u); }
+#define TW_(n, v) tv_w(128u + (n), (v), now)
+static UI_LATE void tv_put(uint32_t i, uint32_t v, uint32_t now)
+{
+    const uint32_t was = tv_get(i);
+    uint32_t k;
+    if (i != TV_RVT && tv_idle(i)) return;
+    switch (i) {
+    case TV_RVT:
+        if (tv_idle(i)) return;
+        if (!was && v && !TB_(28)) {     /* (first on: a room to hear) */
+            TW_(28, 40u); TW_(51, 64u); TW_(52, 40u); TW_(53, 64u); TW_(122, 0u);
+            TW_(63, TB_(63) & ~62u); TW_(62, (TB_(62) & ~24u) | 16u);
+        }
+        TW_(62, (TB_(62) & ~6u) | v << 1);
+        break;
+    case TV_RVS: TW_(28, v); break;
+    case TV_RVI: TW_(51, v); break;
+    case TV_RVD: TW_(52, v); break;
+    case TV_RVM: TW_(62, (TB_(62) & ~24u) | v << 3); break;
+    case TV_RVC: TW_(53, v); break;
+    case TV_RVP: TW_(122, v > 92u ? v + 4u : v); break;
+    case TV_RVF: TW_(63, (TB_(63) & ~62u) | (v > was ? (v + 3u) >> 2 : v >> 2) << 1); break;   /* (steps of four: a detent moves one) */
+    case TV_TPT:
+        if (!v) { TW_(62, TB_(62) & ~64u); TW_(20, 0u); break; }
+        if (!was) {                      /* (in the classic delay's place, its send kept) */
+            const uint32_t sn = shadow[112] && shadow[113] ? shadow[113] : 48u;
+            tv_w(112u, 0u, now); tv_w(113u, 0u, now);
+            tv_w(116u, sn, now); tv_w(117u, 0u, now); tv_w(118u, 0u, now); tv_w(119u, 64u, now);
+            if (shadow[115] > 64u) tv_w(115u, 40u, now);
+        }
+        if (!was || (was == 1u) != (v == 1u)) tv_w(114u, v == 1u ? 4u | 3u << 3 : 64u, now);
+        TW_(20, v | (was ? TB_(20) & 28u : 3u << 2));
+        TW_(62, TB_(62) | 64u);
+        break;
+    case TV_TPS: tv_w(116u, v, now); break;
+    case TV_TPI: tv_w(114u, (TB_(20) & 3u) == 1u ? (shadow[114] & 56u) | v : v, now); break;
+    case TV_TPC: tv_w(114u, (shadow[114] & 7u) | v << 3, now); break;
+    case TV_TPF: tv_w(115u, v, now); break;
+    case TV_TPR: TW_(20, (TB_(20) & 3u) | v << 2); break;
+    case TV_TPB: tv_w(118u, v, now); break;
+    case TV_TPM: tv_w(117u, v, now); break;
+    case TV_TPQ: tv_w(119u, v, now); break;
+    case TV_FBT:
+        if (!was && v && !TB_(37)) { TW_(37, 100u); TW_(38, 64u); TW_(40, 40u); }
+        if (!was || (was >= 9u) != (v >= 9u)) TW_(39, 64u);
+        TW_(29, v | (was >= 5u && v >= 5u ? TB_(29) & 112u : 0u));
+        break;
+    case TV_FBM: TW_(37, v); break;
+    case TV_FBF: TW_(38, v); break;
+    case TV_FBP: TW_(39, v); break;
+    case TV_FBR: TW_(40, v); break;
+    case TV_FBK: TW_(29, (TB_(29) & 15u) | v << 4); break;
+    case TV_CHT:
+        k = was - 1u < 6u ? 64u : TB_(97);   /* (the amount it had; a fixed one had none) */
+        if (!v) { TW_(98, 32u); TW_(97, was - 1u < 6u ? 0u : k); }
+        else if (v <= 6u) { TW_(97, v); TW_(98, 112u); }
+        else { TW_(97, k ? k : 64u); TW_(98, v == 7u ? 116u : 123u); }
+        break;
+    case TV_CHI: TW_(97, v); break;
+    case TV_CHU: TW_(98, TB_(98) >= 121u ? 121u + v : TB_(98) >= 113u ? 113u + v : v); break;
+    case TV_DMX: TW_(59, 127u - v); break;
+    case TV_CHY: tv_w(103u, v ? v + 2u : 0u, now); break;
+    case TV_OM1: case TV_OM2:            /* (a table: the site's to change, its frames sent from there) */
+        if (was == 2u) { app_say("Wavetable", "KEPT"); break; }
+        k = i == TV_OM1 ? 62u : 63u;
+        TW_(k, (TB_(k) & ~1u) | (v & 1u));
+        break;
+    default:
+        if (i < TV_MAX) {                /* Envelope 3, 4: page C's, to the engine by themselves */
+            sy_synth *const p =
+#ifdef HYB_MULTI
+                ed_part ? &SB :
+#endif
+                &S;
+            const uint32_t e = i < TV_E4 ? 0u : 5u;
+            uint32_t z = 0, o = i - TV_E3;
+            for (k = 0; k < 5u; k++) z |= shadow[SH_TIX + e + k];
+            if (!z && o != e + 3u) shadow[SH_TIX + e + 3u] = p->tix[e + 3u] = 64u;   /* (never set: its slope flat) */
+            shadow[SH_TIX + o] = p->tix[o] = (uint8_t)v;
+            if (!sx_edit) ED_D = (uint8_t)ed_diff();
+        }
+    }
+}
+static UI_LATE void tv_set(uint32_t i, uint32_t v, uint32_t now)
+{
+    const uint32_t by = SH_TIV + i;
+    if (!undo_n || undo[undo_n - 1u].byte != by || undo[undo_n - 1u].patch != set.patch || now - undo_t > UNDO_GAP_MS)
+        undo_push(set.patch, by, shadow[by]);
+    undo_t = now;
+    tv_in = 1;
+    tv_put(i, v, now);
+    tv_in = 0;
+    tv_sync();
+    ui.d_rows = 1;
+}
+#endif
 static UI_LATE void mw_turn(int32_t e);
 static UI_LATE void sw_turn(const u_param_t *p, int32_t e, int32_t col);
 static UI_SMALL void param_turn(const u_param_t *p, uint32_t k, int32_t e, int32_t col)
@@ -10349,10 +10546,16 @@ static const u_param_t *pl_p(uint32_t i) { return &U_ROW[pl_row(pl_tab[i])].p[pl
 static UI_LATE void pl_add_row(uint32_t r)
 {
     uint32_t k, i;
+#ifdef UI_TIP
+    if (r >= ROW_TI) return;             /* (ui.c T_ROW: its patch bytes are in U_ROW's rows too) */
+#endif
     for (k = 0; k < 4u; k++) {
         const u_param_t *p = &U_ROW[r].p[k];
         if (!p->label)
             continue;
+#ifdef UI_TIP
+        if (p->x) continue;              /* (a TI setting: not a patch byte, not PLAY mode's) */
+#endif
 #ifdef HYB_SHIMMER
         if (P_EXT(p)) continue;          /* (EDIT > SHIMMER's, 0.91: the extension's, not a patch byte; as the
                                           * SHIMMER block, not in PLAY mode's list) */
@@ -10372,6 +10575,9 @@ static UI_LATE void pl_build(void)               /* (once) each menu's blocks as
     for (m = 0; m < U_NMENU; m++) {
         for (i = 0; i < (m == M_FX ? sizeof FX_ALL : menu_nb(m, shadow)); i++)   /* (1.19.36: ENV's SLOPES) */
             pl_add_row(m == M_FX ? FX_ALL[i] : menu_blk(m, i, shadow));
+#ifdef UI_TIP
+        if (m == M_ENV) pl_add_row(ROW_SLOPE);
+#endif
         for (g = menu_g0(m); g < menu_g0(m) + U_MENU[m].ng; g++)
             for (i = 0; i < U_GRP[g].nr; i++)
                 pl_add_row(group_r0(g) + i);
@@ -16612,7 +16818,11 @@ static void input(void)
             played_go();
         } else if ((m = menu_button(k)) < U_NMENU) {   /* a menu's button: its blocks (SEL again: its other page) */
             overlay_off();
-            if ((m == M_FX || m == M_ENV || m == M_LFO) && ui.view == V_MENU && ui.menu == m && !(btn >> B_OCTDN & 1u))
+            if ((
+#ifndef UI_TIP
+                 m == M_FX ||
+#endif
+                 m == M_ENV || m == M_LFO) && ui.view == V_MENU && ui.menu == m && !(btn >> B_OCTDN & 1u))
                 rl_go(ui.pos + 1u < rl_n() ? ui.pos + 1u : 0u);   /* (1.19.65, the owner's request) FX, ENV, LFO
                                           * again while its blocks show: the next block, as a SELECT detent (rl_go,
                                           * qa_select's step), after the last the first (a button cannot go back; the
@@ -17391,7 +17601,13 @@ static UI_SMALL void draw_place(int32_t it, int on, int32_t y, uint32_t slot)
 #define TB_Y (TB_LOW ? UI_ROW0_Y + UI_BODY_H - TB_H - 1 : UI_ROW0_Y + TB_LIT_H + 6)
 /* the blocks' short names (U_ROW's blocks, U_NBLK, in U_ROW's order; 4 characters, a shorter one NUL-padded): USER n
  * "USR n" and a group's rows "PG n" by rule (tb_name), EDIT and BACK as they are */
-static const char TB_SHORT[U_NBLK][4] = {"DLY", "REV", "D/R", "DMOD", "PHAS", "CHOR", "DIST", "FLT1", "FLT2", "FLTM",
+static const char TB_SHORT[U_NBLK][4] = {
+#ifdef UI_TIP
+                                         "DLY+", "CREV", "DLY", "DMOD",
+#else
+                                         "DLY", "REV", "D/R", "DMOD",
+#endif
+                                         "PHAS", "CHOR", "DIST", "FLT1", "FLT2", "FLTM",
                                          "OSC1", "OSC2", "OSC3", "FM", "MIX", "MIX2", "AENV", "FENV", "LFO1", "LFO2",
                                          "LFO3", "ARP", "GRV", "LVL",
 #ifdef HYB_SHIMMER
@@ -17423,6 +17639,9 @@ static UI_LATE void tb_name(int32_t it, char *s)   /* item it's short name into 
     if (it < 0) { for (k = 0; k < 4; k++) s[k] = "EDIT"[k]; return; }
     if (it < (int32_t)U_NBLK) { for (k = 0; k < 4; k++) s[k] = TB_SHORT[it][k]; return; }
     s[0] = 'P'; s[1] = 'G'; s[2] = ' ';
+#ifdef UI_TIP
+    if (it >= (int32_t)ROW_TI) { for (k = 0; k < 4; k++) s[k] = TT_SHORT[it - (int32_t)ROW_TI][k]; return; }
+#endif
     if (it >= (int32_t)ROW_USER) { s[0] = 'U'; s[1] = 'S'; s[2] = 'R'; it -= (int32_t)ROW_USER; }
     else it -= (int32_t)group_r0(ui.grp);
     s[3] = (char)('1' + it);
@@ -18700,7 +18919,13 @@ UI_SMALL void app_frame(void)
     cx_drain(now);                       /* (1.19.54: the controllers' edits in before the buttons and knobs) */
     ln_pre();                            /* (1.18C10: the launcher's buttons and knobs, before input's) */
 #endif
+#ifdef UI_TIP
+    tv_sync();
+#endif
     input();
+#ifdef UI_TIP
+    tv_sync();
+#endif
     tp_watch();                          /* (1.19.59: the tempo shown, an external clock's) */
 #ifdef HYB_MULTI
     cm_run();                            /* (1.19.6: the MIDI CC map's learn) */

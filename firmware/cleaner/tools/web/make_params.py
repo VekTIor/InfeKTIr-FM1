@@ -101,6 +101,24 @@ def parse_init(toks):
     return items()
 
 
+def no_tip(text):
+    """ui.c without its UI_TIP parts (1.0.20, the TI's settings on the panel: not patch bytes by themselves, not the page's)"""
+    out, st = [], []                         # st: per open #if: [ours, shown]
+    for l in text.split("\n"):
+        t = l.strip()
+        if re.match(r"#\s*if", t):
+            ours = bool(re.match(r"#\s*ifn?def\s+UI_TIP\b", t))
+            st.append([ours, not ours or "ifndef" in t])
+            if ours: continue
+        elif re.match(r"#\s*else", t) and st and st[-1][0]:
+            st[-1][1] = not st[-1][1]
+            continue
+        elif re.match(r"#\s*endif", t) and st and st.pop()[0]:
+            continue
+        if all(x[1] for x in st): out.append(l)
+    return "\n".join(out)
+
+
 def expand_macros(text):
     """ui.c's row macros written out: {byte, kind, en, max, label, name}"""
     text = re.sub(r"PB_\((\d+)\)", lambda m: str(128 + int(m.group(1))), text)
@@ -141,7 +159,7 @@ def _split(args):
 
 def main():
     global UIC
-    ui = UIC = (FM1 / "ui.c").read_text()
+    ui = UIC = no_tip((FM1 / "ui.c").read_text())
     app = (FM1 / "app.c").read_text()
     uic = strip_comments(ui)
 

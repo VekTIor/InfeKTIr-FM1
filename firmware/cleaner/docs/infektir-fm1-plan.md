@@ -330,3 +330,9 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
   laid out) until it reported its size. Firefox gave getBBox 0 there, so the 49 hit areas had no size; Safari did not report. Now the
   frame is laid out but not seen while it loads (class off) and the panel measures again until it has a size (make_live_page.py PLACE).
   Reproduced and checked in Firefox 162 and WebKitGTK 2.52, Chromium as before. The firmware stays 1.0.19.
+- 1.0.19 went public on 2026-12-27 (84769e7), the Live tab's fix too (e088c8d). 1.0.20: the TI's settings on the panel (docs/ti-pages.md),
+  put into the clone at the owner's word ("put the 1.0.20 as well") before a test on a device. Host: every value against the bytes the page
+  writes, undo, saved and loaded, part B; 34 scripts as before, 3 name the old tabs (block_labels, block_view, two_controls); S3 51.
+  Image 464,164 B. Next: the user guide (PDF, a download on the site), then the arpeggiator (B 15, C 127 on).
+- 1.0.20's logo (the owner, 2026-12-27: "i dont really see a gradient"): the fill A8A8A8 to 101010 instead of 3C3C3C to 2D2D2D (his choice after 6F6F6F to 282828).
+- Asked for: Alan Marcero's free TI bank (128 patches) in bank B. Not in: no licence with it or found on his site; to be asked by the owner.

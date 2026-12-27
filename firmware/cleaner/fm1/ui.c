@@ -229,9 +229,18 @@ enum { V_NUM, V_BI, V_SEMI, V_ENUM, V_BPM, V_OFFON,
 #define P_BYTE0(p) (P_EXT(p) ? 256u + (p)->byte : (uint32_t)(p)->byte)   /* (its byte in shadow, the wave / PW's
                                           * own; app.c param_of, col_ok) */
 #else
+#ifdef UI_TIP
+#define P_BYTE0(p) ((p)->x ? SH_TIV + (p)->byte : (uint32_t)(p)->byte)
+#else
 #define P_BYTE0(p) ((uint32_t)(p)->byte)
 #endif
-typedef struct u_param_s { uint8_t byte; uint8_t kind; uint8_t en; uint8_t max; const char *label; const char *name; } u_param_t;
+#endif
+typedef struct u_param_s { uint8_t byte; uint8_t kind; uint8_t en; uint8_t max; const char *label; const char *name;
+#ifdef UI_TIP
+                         uint8_t x;      /* (1.0.20) 1: byte is a TI setting's number (TV_*), its value in shadow past the
+                                          * patch (SH_TIV: app.c tv_get, tv_set: packed bits, page C, one byte by another) */
+#endif
+                       } u_param_t;
                                           /* (label: 8 letters at most, "CHO RATE"; max 0: the kind's own, 127 or the
                                           * list's end; name: p_name. 1.19.15: pointers, no longer char[9] / char[14]
                                           * arrays: U_ROW 8,024 -> 3,536 B, the strings shared; an empty knob: label 0) */
@@ -244,6 +253,9 @@ enum { E_ROUTE, E_LFOSH, E_DLYMODE, E_ARP, E_FILT, E_SAT, E_CLOCK, E_MXSRC, E_MX
        E_POLY, E_KEYMODE, E_INMODE, E_SMOOTH, E_STAGES, E_FXSH, E_L3DST,
 #ifdef HYB_SHIMMER
        E_SHLAY, E_SHTAIL,
+#endif
+#ifdef UI_TIP
+       E_TRV, E_TRM, E_TTP, E_TRT, E_TFB, E_TPO, E_TCH, E_TCY, E_TOM,
 #endif
        E_N };
 static const char *const EN_ROUTE[] = {"SER 4", "SER 6", "PARALLEL", "SPLIT", 0};
@@ -259,7 +271,11 @@ static const char *const EN_CLOCK[] = {"OFF", "1/64", "1/32", "1/16", "1/8", "1/
     "3/8", "1/16 T", "1/8 T", "1/4 T", "1/2 T", "2/3 BAR", "3/4 BAR", "1 BAR", "2 BARS", "4 BARS", 0};
 static const char *const EN_MXSRC[] = {"OFF", "BEND", "PRESSURE", "CC 1", "CC 2", "CC 3", "CC 4", "CC 6", "CC 8",
     "CC 9", "CC 11", "CC 12", "CC 13", "CC 14", "CC 15", "CC 16", "CC 64", "CC 65", "CC 66", "AMP ENV", "FILT ENV",
-    "LFO 1", "LFO 2", "LFO 3", "VELOCITY", "VELO 2", "KEYFLW", "CONST", 0};   /* (25: as 24; 27: a constant, measured) */
+    "LFO 1", "LFO 2", "LFO 3", "VELOCITY", "VELO 2", "KEYFLW", "CONST",
+#ifdef UI_TIP
+    "--", "L1 UNI", "L2 UNI", "L3 UNI", "CONST 1", "CONST 10", "--", "--", "--", "--", "ENV 3", "ENV 4",   /* (docs/s3-port.md) */
+#endif
+    0};   /* (25: as 24; 27: a constant, measured) */
 static const char *const EN_MXDST[] = {"OFF", "VOLUME", "VOLUME 2", "PAN", "TRANSP", "PORTA", "O1 SHAPE", "O1 PW",
     "O1 WAVE", "O1 PITCH", "O1 KEYF", "O2 SHAPE", "O2 PW", "O2 WAVE", "O2 PITCH", "O2 DETUN", "FM AMT", "FE>PITCH",
     "FE>FM", "O2 KEYF", "OSC BAL", "SUB VOL", "OSC VOL", "NOISE", "CUTOFF 1", "CUTOFF 2", "RESO 1", "RESO 2", "FENV 1",
@@ -292,10 +308,25 @@ static const char *const EN_SHLAY[] = {"OCT", "OCT+5TH", "2 OCT", "OCT+SUB", "5T
 static const char *const EN_SHTAIL[] = {"LIMITED", "FREE", 0};   /* (0.91: the shimmer's tail coupled to the
                                           * reverb's, or free as 0.89 / 0.90; the extension's 0, 1) */
 #endif
+#ifdef UI_TIP
+static const char *const EN_TRV[] = {"OFF", "REVERB", "REV+FB 1", "REV+FB 2", 0};
+static const char *const EN_TRM[] = {"AMBIENCE", "SMALL", "LARGE", "HALL", 0};
+static const char *const EN_TTP[] = {"OFF", "CLOCKED", "FREE", "DOPPLER", 0};
+static const char *const EN_TRT[] = {"1/4", "2/4", "3/4", "4/4", "4/3", "4/2", "4/1", 0};
+static const char *const EN_TFB[] = {"OFF", "RING MOD", "FREQ SHF", "VOWEL", "COMB", "1 POLE", "2 POLE", "4 POLE", "6 POLE", "LP VAR",
+    "HP VAR", "BP VAR", 0};
+static const char *const EN_TPO[] = {"0", "1", "2", "3", "4", "5", "6", 0};
+static const char *const EN_TCH[] = {"ANALOG", "VINT 1", "VINT 2", "VINT 3", "PAD", "LEAD", "BASS", "WIDENER", "CABINET", 0};
+static const char *const EN_TCY[] = {"CLASSIC", "HYPER", "AIR", "VIBRATO", "ROTARY", 0};
+static const char *const EN_TOM[] = {"CLASSIC", "HYPER", "TABLE", 0};
+#endif
 static const char *const *const U_EN[] = {EN_ROUTE, EN_LFOSH, EN_DLYMODE, EN_ARP, EN_FILT, EN_SAT, EN_CLOCK, EN_MXSRC,
     EN_MXDST, EN_DIST, EN_O3, EN_FMMODE, EN_POL, EN_POLY, EN_KEYMODE, EN_INMODE, EN_SMOOTH, EN_STAGES, EN_FXSH, EN_L3DST,
 #ifdef HYB_SHIMMER
     EN_SHLAY, EN_SHTAIL,
+#endif
+#ifdef UI_TIP
+    EN_TRV, EN_TRM, EN_TTP, EN_TRT, EN_TFB, EN_TPO, EN_TCH, EN_TCY, EN_TOM,
 #endif
 };
 _Static_assert(sizeof U_EN / sizeof U_EN[0] == E_N, "a list an E_*");
@@ -308,6 +339,36 @@ _Static_assert(sizeof U_EN / sizeof U_EN[0] == E_N, "a list an E_*");
 #define DRY_P {PB_(58), V_DRY, 0, 0, "DRY", "Dry Level"}   /* (until 0.83 an OFF / ON switch "OUT 2": a turn set 0 or 1) */
 #define MX(i, s, d, a) {"SLOT " #i, {EN(PB_(s), E_MXSRC, 0, "SOURCE", "Mx" #i " Source"), \
                          EN(PB_(d), E_MXDST, 0, "DEST", "Mx" #i " Dest"), BI(PB_(a), "AMOUNT", "Mx" #i " Amount")}}
+#ifdef UI_TIP
+/* (1.0.20) the TI's settings on the panel. Each a number here; app.c tv_get reads it from where the engine has it, tv_set writes
+ * it there (docs/ti-pages.md) */
+enum { TV_RVT, TV_RVS, TV_RVI, TV_RVD, TV_RVM, TV_RVC, TV_RVP, TV_RVF,          /* the reverb beside the delay */
+       TV_TPT, TV_TPS, TV_TPI, TV_TPF, TV_TPR, TV_TPC, TV_TPB, TV_TPM, TV_TPQ,  /* the tape delay */
+       TV_FBT, TV_FBM, TV_FBF, TV_FBR, TV_FBP, TV_FBK,                          /* the filter bank */
+       TV_CHT, TV_CHI, TV_CHU, TV_DMX, TV_CHY, TV_OM1, TV_OM2,                  /* character, distortion mix, chorus, models */
+       TV_E3, TV_E4 = TV_E3 + 5, TV_MAX = TV_E4 + 5 };                          /* Envelopes 3, 4: A D S slope R */
+_Static_assert(TV_MAX == TV_N, "app.c TV_N");
+#define TN(i, l, n) {i, V_NUM, 0, 0, l, n, 1}
+#define TB(i, l, n) {i, V_BI, 0, 0, l, n, 1}
+#define TE(i, e, l, n) {i, V_ENUM, e, 0, l, n, 1}
+static const u_row_t T_ROW[] = {
+    {"TAPE DELAY", {TE(TV_TPT, E_TTP, "TYPE", "Tape Type"), TN(TV_TPS, "SEND", "Tape Send"), TN(TV_TPI, "TIME", "Tape Time"), TN(TV_TPF, "FEEDBK", "Tape Feedbk")}},
+    {"REVERB", {TN(TV_RVS, "SEND", "Reverb Send"), TN(TV_RVI, "TIME", "Reverb Time"), TN(TV_RVD, "DAMP", "Reverb Damp"), TE(TV_RVT, E_TRV, "TYPE", "Reverb Type")}},
+    {"REVERB +", {TE(TV_RVM, E_TRM, "ROOM", "Reverb Room"), TB(TV_RVC, "COLOUR", "Reverb Colour"), TN(TV_RVP, "PREDLY", "Pre-Delay"), TN(TV_RVF, "FEEDBK", "Reverb Feedbk")}},
+    {"EQ", {BI(PB_(95), "LO GAIN", "EQ Low Gain"), BI(PB_(92), "MID GAIN", "EQ Mid Gain"), N_(PB_(93), "MID FREQ", "EQ Mid Freq"), BI(PB_(96), "HI GAIN", "EQ High Gain")}},
+    {"DISTORTION", {EN(PB_(100), E_DIST, 0, "TYPE", "Dist Type"), N_(PB_(101), "INTENS", "Dist Intens"), TN(TV_DMX, "MIX", "Dist Mix")}},
+    {"CHARACTER", {TE(TV_CHT, E_TCH, "TYPE", "Char Type"), TN(TV_CHI, "AMOUNT", "Char Amount"), TN(TV_CHU, "TUNE", "Char Tune")}},
+    {"FILTER BANK", {TE(TV_FBT, E_TFB, "TYPE", "FBank Type"), TN(TV_FBM, "MIX", "FBank Mix"), TN(TV_FBF, "FREQ", "FBank Freq"), TN(TV_FBR, "RESO", "FBank Reso")}},
+    {"ENV 3", {TN(TV_E3, "ATTACK", "Env3 Attack"), TN(TV_E3 + 1, "DECAY", "Env3 Decay"), TN(TV_E3 + 2, "SUSTAIN", "Env3 Sustain"), TN(TV_E3 + 4, "RELEASE", "Env3 Release")}},
+    {"ENV 4", {TN(TV_E4, "ATTACK", "Env4 Attack"), TN(TV_E4 + 1, "DECAY", "Env4 Decay"), TN(TV_E4 + 2, "SUSTAIN", "Env4 Sustain"), TN(TV_E4 + 4, "RELEASE", "Env4 Release")}},
+    {"SLOPES", {BI(62, "A SLOPE", "AEnv Slope"), BI(57, "F SLOPE", "FEnv Slope"), TB(TV_E3 + 3, "3 SLP", "Env3 Slope"), TB(TV_E4 + 3, "4 SLP", "Env4 Slope")}},
+    {"OSC MODEL", {TE(TV_OM1, E_TOM, "OSC1", "Osc1 Model"), TE(TV_OM2, E_TOM, "OSC2", "Osc2 Model")}},
+};
+enum { TR_TAPE, TR_REV, TR_REV2, TR_EQ, TR_DIST, TR_CHAR, TR_FB, TR_E3, TR_E4, TR_SLP, TR_OM, TR_N };
+_Static_assert(sizeof T_ROW / sizeof T_ROW[0] == TR_N, "T_ROW's rows");
+static const char TT_SHORT[TR_N][4] = {"TAPE", "REVB", "REV+", "EQ", "DIST", "CHAR", "FBNK", "ENV3", "ENV4", "SLP", "MODL"};
+#define ROW_TI (ROW_USER + UB_NB)         /* (the rows past the USER blocks'; not among HOME's quick-access blocks) */
+#endif
 /* the rows: the menus' blocks first (U_NBLK, in the menus' order: the quick-access list holds their indices), then
  * the EDIT groups' rows in the groups' order (U_GRP) */
 static const u_row_t U_ROW[] = {
@@ -422,8 +483,22 @@ static const u_row_t U_ROW[] = {
      * keeps the delay clock: in the reverb modes it sets the pre-delay and no block holds it (the DELAY block only in
      * the delay modes) */
     {"DLY/REV", {EN(PB_(20), E_CLOCK, 0, "CLOCK", "Delay Clock")}},
+#ifdef UI_TIP
+    {"TAPE", {TE(TV_TPR, E_TRT, "RTIO", "Tape Ratio"), TN(TV_TPC, "R CLK", "Tape R Clock"), TN(TV_TPB, "WIDTH", "Tape Bandwidth"), TN(TV_TPQ, "FREQ", "Tape Freq")}},
+    {"TAPE", {TN(TV_TPM, "MOD", "Tape Mod")}},
+    {"EQ", {BI(PB_(95), "LO GAIN", "EQ Low Gain"), N_(PB_(45), "LO FREQ", "EQ Low Freq"),
+               BI(PB_(92), "MID GAIN", "EQ Mid Gain"), N_(PB_(93), "MID FREQ", "EQ Mid Freq")}},
+    {"EQ", {N_(PB_(94), "MID Q", "EQ Mid Q"), BI(PB_(96), "HI GAIN", "EQ High Gain"),
+               N_(PB_(46), "HI FREQ", "EQ High Freq")}},
+    {"INPUT", {EN(101, E_INMODE, 0, "MODE", "Input Mode"), N_(102, "SELECT", "Input Select"),
+                  N_(PB_(99), "RING", "Input Ring")}},
+#endif
     {"PHASER", {EN(PB_(84), E_STAGES, 0, "STAGES", "Phaser Stages"), N_(PB_(88), "FREQ", "Phaser Freq"),
                    N_(PB_(90), "SPREAD", "Phaser Spread")}},
+#ifdef UI_TIP
+    {"CHORUS", {N_(108, "DELAY", "Chorus Delay"), EN(110, E_FXSH, 7, "SHAPE", "Chorus Shape"), TE(TV_CHY, E_TCY, "TYPE", "Chorus Type")}},
+    {"FBANK", {TB(TV_FBP, "PHASE", "FBank Phase"), TE(TV_FBK, E_TPO, "POLE", "FBank Poles")}},
+#else
     {"CHORUS", {N_(108, "DELAY", "Chorus Delay"), EN(110, E_FXSH, 7, "SHAPE", "Chorus Shape")}},
     {"EQ", {BI(PB_(95), "LO GAIN", "EQ Low Gain"), N_(PB_(45), "LO FREQ", "EQ Low Freq"),
                BI(PB_(92), "MID GAIN", "EQ Mid Gain"), N_(PB_(93), "MID FREQ", "EQ Mid Freq")}},
@@ -431,6 +506,7 @@ static const u_row_t U_ROW[] = {
                N_(PB_(46), "HI FREQ", "EQ High Freq")}},
     {"INPUT", {EN(101, E_INMODE, 0, "MODE", "Input Mode"), N_(102, "SELECT", "Input Select"),
                   N_(PB_(99), "RING", "Input Ring")}},
+#endif
 #ifdef HYB_SHIMMER
     /* EDIT > SHIMMER (0.91): the extension's TAIL and SWELL (app.c SHX_TAIL, SHX_SWELL; FX > SHIMMER keeps K1-K4;
      * FX's last group: the others keep their places); (1.18C45) K3 GRAIN, off FX > SHIMMER; (1.18C47) K4 WIDTH (the
@@ -477,7 +553,11 @@ static const u_param_t P_ARP = {PB_(1), V_OFFON, 0, 1, "ARP", "Arp On/Off"};   /
                                           * choice: CC 1 to the engine (app.c mw_turn; not a patch byte: pv_v) */
 #define U_NROW (sizeof U_ROW / sizeof U_ROW[0])
 #define MX_N 9u                          /* the matrix's rows, U_ROW's last (slots 1, 2A, 2B, 3A-3C, 4, 5, 6) */
+#ifdef UI_TIP
+_Static_assert(U_NROW == 28u + U_NBLK, "the blocks and the groups' rows (U_GRP)");
+#else
 _Static_assert(U_NROW == 25u + U_NSHG + U_NBLK, "the blocks and the groups' rows (U_GRP)");
+#endif
 _Static_assert(U_NBLK == QA_NSEC, "the quick-access list's blocks (app.c QA_NSEC)");
 /* (1.19.29) the USER blocks: rows past U_ROW's (ROW_USER + n, a quick-access slot's QA_USER + n), their knobs the
  * parameters the player gave them (app.c ub_fill: set.ub's codes as pointers to U_ROW's own parameters, ub_p; a knob
@@ -488,14 +568,31 @@ static const u_param_t *ub_p[UB_NB][4] PLAT_POOL;
 static const char *const UB_TAG[UB_NB] = {"USER 1", "USER 2", "USER 3", "USER 4"};
 static const u_param_t *row_par(uint32_t r, uint32_t k)   /* row r's knob k */
 {
+#ifdef UI_TIP
+    if (r >= ROW_TI) return &T_ROW[r - ROW_TI].p[k];
+#endif
     return r >= ROW_USER ? ub_p[r - ROW_USER][k] : &U_ROW[r].p[k];
 }
-static const char *row_tag(uint32_t r) { return r >= ROW_USER ? UB_TAG[r - ROW_USER] : U_ROW[r].tag; }
+static const char *row_tag(uint32_t r)
+{
+#ifdef UI_TIP
+    if (r >= ROW_TI) return T_ROW[r - ROW_TI].tag;
+    if (r == 0u) return "DELAY +";
+    if (r == 1u) return "CLASSIC REV";
+    if (r == 2u) return "DELAY";
+#endif
+    return r >= ROW_USER ? UB_TAG[r - ROW_USER] : U_ROW[r].tag;
+}
 static const u_group_t U_GRP[] = {
+#ifdef UI_TIP
+    {"DELAY", 1}, {"TAPE DELAY", 2}, {"EQ", 2}, {"INPUT", 1},   /* FX */
+    {"PHASER", 1}, {"CHORUS", 1}, {"FILTER BANK", 1},           /* FX 2 */
+#else
     {"DELAY/REVERB", 1}, {"PHASER", 1}, {"CHORUS", 1}, {"EQ", 2}, {"INPUT", 1},   /* (1.19.42: what the blocks hold
                                           * taken out; DIST/BOOST, OUTPUT gone) */
 #ifdef HYB_SHIMMER
     {"SHIMMER", 2},                      /* (0.91: TAIL, SWELL; 1.18C45: GRAIN; 1.18C47: WIDTH, W GLIDE) */
+#endif
 #endif
     {"ENV POLARITY", 1}, {"CUTOFF LINK", 1}, {"KEY BASE", 1},   /* (1.19.37: VELOCITY a block; 1.19.42: SATURATION
                                           * gone, MIX 2's SATUR) */
@@ -505,10 +602,19 @@ static const u_group_t U_GRP[] = {
     {"SLOT 4", 1}, {"SLOT 5", 1}, {"SLOT 6", 1},
 };
 #define U_NGRP (sizeof U_GRP / sizeof U_GRP[0])
-enum { M_FX, M_SEL1, M_SEL2, M_ENV, M_LFO, M_MTX, M_ARP, U_NMENU };
+enum { M_FX,
+#ifdef UI_TIP
+       M_FX2,                            /* (1.0.20: FX's two pages as the TI's two rows of effects) */
+#endif
+       M_SEL1, M_SEL2, M_ENV, M_LFO, M_MTX, M_ARP, U_NMENU };
 _Static_assert(U_NMENU == sizeof ui.mpos, "a place a menu (app.c ui.mpos)");
 static const u_menu_t U_MENU[U_NMENU] = {
-    {"FX", B_FX, 7, 5 + (U_NSHG != 0u)},   /* (FX's nb: its blocks in U_ROW's run, menu_b0; LEVEL past ARP's, FX_BLK) */ {"FILTERS", B_SEL, 3, 3}, {"OSCS", B_SEL, 6, 4}, {"ENV", B_ENV, 2, 0}, {"LFO", B_LFO, 3, 2},
+#ifdef UI_TIP
+    {"FX", B_FX, 4, 4}, {"FX 2", B_FX, 3, 3},   /* (nb: together U_ROW's first seven; what they show: FX_BLK, FX2_BLK) */
+#else
+    {"FX", B_FX, 7, 5 + (U_NSHG != 0u)},   /* (FX's nb: its blocks in U_ROW's run, menu_b0; LEVEL past ARP's, FX_BLK) */
+#endif
+    {"FILTERS", B_SEL, 3, 3}, {"OSCS", B_SEL, 6, 4}, {"ENV", B_ENV, 2, 0}, {"LFO", B_LFO, 3, 2},
     {"MATRIX", B_EDIT, 0, MX_N}, {"ARP", B_ARP, 2, 0},
 };
 static uint32_t menu_b0(uint32_t m) { uint32_t i, n = 0; for (i = 0; i < m; i++) n += U_MENU[i].nb; return n; }
@@ -531,30 +637,76 @@ static const uint8_t FX_BLK[3][7] = {{2, 4, 5, 6, ROW_LEVEL}, {2, 0, 3, 4, 5, 6,
                                      {2, 1, ROW_SHIM, 4, 5, 6, ROW_LEVEL}};   /* (SHIMMER after REVERB, 0.89) */
 static const uint8_t FX_NB[3] = {5, 7, 7};
 #else
+#ifdef UI_TIP
+#define FXT ROW_TI + TR_TAPE, ROW_TI + TR_REV, ROW_TI + TR_REV2, ROW_TI + TR_EQ, ROW_LEVEL
+static const uint8_t FX_BLK[3][8] = {{2, FXT}, {2, 0, 3, FXT}, {2, 1, FXT}};
+static const uint8_t FX_NB[3] = {6, 8, 7};
+static const uint8_t FX2_BLK[5] = {ROW_TI + TR_DIST, ROW_TI + TR_CHAR, 5, 4, ROW_TI + TR_FB};
+#else
 static const uint8_t FX_BLK[3][7] = {{2, 4, 5, 6, ROW_LEVEL}, {2, 0, 3, 4, 5, 6, ROW_LEVEL}, {2, 1, 4, 5, 6, ROW_LEVEL}};
 static const uint8_t FX_NB[3] = {5, 7, 6};
 #endif
+#endif
 /* (1.19.36) ENV's blocks: AMP ENV, FILT ENV (U_MENU's nb: its run in U_ROW), then SLOPES past the menus' runs */
+#ifdef UI_TIP
+static const uint8_t ENV_BLK[5] = {16, 17, ROW_TI + TR_E3, ROW_TI + TR_E4, ROW_TI + TR_SLP};
+#else
 static const uint8_t ENV_BLK[3] = {16, 17, ROW_SLOPE};
+#endif
 /* (1.19.37) SEL page 1's blocks: FILTER 1, FILTER 2, FLT MODES (its run in U_ROW), then FILT VELO past the runs */
 static const uint8_t SEL1_BLK[4] = {7, 8, 9, ROW_FVEL};
 /* SEL page 2's blocks in the player's order, the mixers before FM/SYNC (U_ROW keeps its order: the quick-access
  * list holds the indices) */
+#ifdef UI_TIP
+static const uint8_t SEL2_BLK[9] = {ROW_TI + TR_OM, 10, 11, 12, 14, 15, 13, ROW_VOICE, ROW_VOICE + 1u};
+#else
 static const uint8_t SEL2_BLK[8] = {10, 11, 12, 14, 15, 13, ROW_VOICE, ROW_VOICE + 1u};   /* (1.19.37: VOICE, BEND) */
+#endif
 /* (1.19.40) the LFO menu's blocks: each LFO (its run in U_ROW), then its SET block and (LFO 1, 2) its MOD past the runs */
 static const uint8_t LFO_BLK[8] = {18, ROW_LSET, ROW_LSET + 1u, 19, ROW_LSET + 2u, ROW_LSET + 3u, 20, ROW_LSET + 4u};
 static __attribute__((noinline)) uint32_t menu_nb(uint32_t m, const uint8_t *patch)   /* the menu's blocks now */
 {
+#ifdef UI_TIP
+    if (m == M_FX2) return sizeof FX2_BLK;
+#endif
     return m == M_FX ? FX_NB[fx_class(patch)] : m == M_ENV ? sizeof ENV_BLK : m == M_SEL1 ? sizeof SEL1_BLK
          : m == M_SEL2 ? sizeof SEL2_BLK : m == M_LFO ? sizeof LFO_BLK : U_MENU[m].nb;
 }
 static __attribute__((noinline)) uint32_t menu_blk(uint32_t m, uint32_t pos, const uint8_t *patch)   /* its block pos (< menu_nb): a U_ROW */
 {
+#ifdef UI_TIP
+    if (m == M_FX2) return FX2_BLK[pos];
+#endif
     return m == M_FX ? FX_BLK[fx_class(patch)][pos] : m == M_SEL2 ? SEL2_BLK[pos] : m == M_ENV ? ENV_BLK[pos]
          : m == M_SEL1 ? SEL1_BLK[pos] : m == M_LFO ? LFO_BLK[pos] : menu_b0(m) + pos;
 }
+#ifdef UI_TIP
+/* (1.0.20) oscillator o's model on the panel: 0 classic, 1 HyperSaw (its shape byte the density, its pulse width the spread), 2 a
+ * table (the index, a formant model's shift; its wave byte is the first frame's: not for a knob) */
+static uint32_t osc_model(uint32_t o)
+{
+    return o ? (shadow[PB_(63)] & 64u ? 2u : shadow[PB_(63)] & 1u) : (shadow[PB_(62)] & 32u ? 2u : shadow[PB_(62)] & 1u);
+}
+#define P_OM(p) (!(p)->x && ((p)->kind == V_SHAPE || (p)->kind == V_WPW) ? osc_model((p)->byte >= 22u) : 0u)
+#define TAPE_ON ((shadow[PB_(62)] & 64u) && (shadow[PB_(20)] & 3u))
+static UI_LATE int tv_idle(uint32_t i)
+{
+    const uint32_t t = shadow[PB_(29)] & 15u, c = shadow[PB_(98)];
+    if (i <= TV_RVF) return shadow[112] - 2u < 3u || (i != TV_RVT && !(shadow[PB_(62)] & 6u));   /* (the classic reverb has the room) */
+    if (i <= TV_TPQ) return i != TV_TPT && (!TAPE_ON || (i == TV_TPR && (shadow[PB_(20)] & 3u) == 1u) || (i == TV_TPC && (shadow[PB_(20)] & 3u) != 1u));
+    if (i <= TV_FBK) return i != TV_FBT && (!t || (i == TV_FBR && t == 1u) || (i == TV_FBK && t < 5u));
+    if (i == TV_CHI || i == TV_CHU) return c == 112u && shadow[PB_(97)] - 1u < 6u;
+    if (i == TV_DMX) return !shadow[PB_(100)];
+    return 0;
+}
+#else
+#define P_OM(p) 0u
+#endif
 static int p_idle(const u_param_t *p)    /* a knob that does nothing in the mode now (drawn dim, its value "--") */
 {
+#ifdef UI_TIP
+    if (p->x) return tv_idle(p->byte);
+#endif
     /* MEASURED, the delay / reverb's knobs by the mode (A 112): 114 (any of its knobs) idle
      * with the effect off, a delay clock on (it sets the delay's time and the reverb's pre-delay) or a sync pattern
      * 9-25 (their own times); the clock (B 20) with the effect off or a sync pattern; the feedback (115) off or in
@@ -575,6 +727,9 @@ static int p_idle(const u_param_t *p)    /* a knob that does nothing in the mode
 static int p_ofa(const u_param_t *p)     /* (1.19.55) a knob of part A's delay / reverb, whichever part is edited */
 {
     const uint32_t b = P_BYTE0(p);
+#ifdef UI_TIP
+    if (p->x) return p->byte <= TV_CHT;  /* (the TI's effects run on part A; the envelopes, the models, the mix each part's) */
+#endif
     return p->label && (b >= 256u || b == 112u || (b >= 114u && b <= 119u) || b == PB_(20));
 }
 #define p_parta(p) (ed_part && p_ofa(p))
@@ -622,7 +777,10 @@ static uint32_t p_byte(const u_param_t *p)   /* the byte the knob changes now (w
 #ifdef HYB_SHIMMER
     if (P_EXT(p)) return 256u + p->byte;
 #endif
-    return p->kind == V_WPW && shadow[p->byte - 2u] >= 64u ? p->byte - 1u : p->byte;
+#ifdef UI_TIP
+    if (p->x) return SH_TIV + p->byte;
+#endif
+    return p->kind == V_WPW && (P_OM(p) || shadow[p->byte - 2u] >= 64u) ? p->byte - 1u : p->byte;
 }
 #ifdef HYB_SHIMMER
 /* a destination the shimmer can be a target of (the matrix's, LFO 1's and 2's assigns, LFO 3's: app.c SHX_RB): its
@@ -690,6 +848,17 @@ static UI_LATE uint32_t rt_step(const u_param_t *p, uint32_t i, int32_t s)   /* 
 static uint32_t p_max(const u_param_t *p)
 {
     if (p->kind == V_WPW) return p_byte(p) == p->byte ? 64u : 127u;   /* (the waves 0-64) */
+#ifdef UI_TIP
+    if (p->x)
+        switch (p->byte) {
+        case TV_RVP: return 108u;        /* (to 92 the time, then the 16 clocks) */
+        case TV_TPI: return (shadow[PB_(20)] & 3u) == 1u ? 5u : 127u;
+        case TV_TPC: return 5u;
+        case TV_CHU: return shadow[PB_(98)] >= 121u ? 4u : shadow[PB_(98)] >= 113u ? 7u : 111u;
+        case TV_OM1: case TV_OM2: return osc_model(p->byte - TV_OM1) == 2u ? 2u : 1u;
+        default: break;
+        }
+#endif
     if (p->max) return p->max;
 #ifdef HYB_SHIMMER
     if (p->kind == V_SXEN) return en_count(p->en) - 1u;
@@ -708,6 +877,10 @@ static uint32_t p_list(const u_param_t *p)   /* a list of named values (4 or mor
 static const char *p_label(const u_param_t *p)
 {
     if (p->kind == V_FXT) return fx_class(shadow) == 2u ? "PREDLY" : "TIME";
+#ifdef UI_TIP
+    if (P_OM(p)) return P_OM(p) == 1u ? (p->kind == V_SHAPE ? "DENS" : "SPREAD") : p->kind == V_SHAPE ? "INDEX" : "SHIFT";
+    if (p->x && p->byte == TV_TPI && (shadow[PB_(20)] & 3u) == 1u && TAPE_ON) return "L CLK";
+#endif
     return p->kind == V_WPW ? (p_byte(p) == p->byte ? "WAVE" : "PW") : p->label;
 }
 /* (1.19.35) the menus' blocks show a knob's label in FONT_M on one line, so it must fit a column's inside (53 px, the
@@ -743,6 +916,13 @@ static UI_SMALL const char *p_short(const u_param_t *p)   /* a block's label for
 static void p_name(const u_param_t *p, char *s)   /* its name after s (wave / PW: the one the knob changes now) */
 {
     if (p->kind == V_FXT) { text_cat(s, fx_class(shadow) == 2u ? "Pre-Delay" : "Delay Time"); return; }
+#ifdef UI_TIP
+    if (P_OM(p)) {
+        text_cat(s, p->byte >= 22u ? "Osc2 " : "Osc1 ");
+        text_cat(s, P_OM(p) == 1u ? (p->kind == V_SHAPE ? "Density" : "Spread") : p->kind == V_SHAPE ? "Index" : "Shift");
+        return;
+    }
+#endif
     text_cat(s, p->name);
     if (p->kind == V_WPW) { text_cat(s, " "); text_cat(s, p_byte(p) == p->byte ? "Wave" : "PW"); }
 }
@@ -780,6 +960,15 @@ static UI_LATE void value_text(const u_param_t *p, uint32_t v, char *s)   /* (UI
     s[0] = 0;
     if (!u_vraw && p_idle(p)) { s[0] = s[1] = '-'; s[2] = 0; return; }   /* (a knob that does nothing in the delay /
                                           * reverb mode now; a list's values themselves) */
+#ifdef UI_TIP
+    if (P_OM(p)) { put_sint(s, (int32_t)v, 0); return; }
+    if (p->x && ((p->byte == TV_TPI && (shadow[PB_(20)] & 3u) == 1u) || p->byte == TV_TPC)) {
+        static const char *const TC[6] = {"1/32", "1/16", "2/16", "3/16", "4/16", "5/16"};
+        text_cat(s, TC[v < 6u ? v : 5u]);
+        return;
+    }
+    if (p->x && p->byte == TV_RVP && v > 92u) { text_cat(s, EN_CLOCK[v - 92u]); return; }
+#endif
     switch (p->kind) {
     case V_BI: put_sint(s, (int32_t)v - 64, 1); break;
     case V_SEMI: put_sint(s, (int32_t)v - 64, 1); break;

@@ -6493,6 +6493,7 @@ static void voices2_job(uint32_t arg)   /* the second core's voices (and, piped,
 }
 #endif
 
+volatile float sy_mx_lv[2];
 static void render2(sy_multi_t *mm, float *out_l, float *out_r, const float *in_l, const float *in_r)
 {
     sy_synth *P[2];
@@ -6668,6 +6669,15 @@ static void render2(sy_multi_t *mm, float *out_l, float *out_r, const float *in_
         s->pv_jump = 0;
         s->part_snd = na[k] > 0 || inm[k] >= 1;
         part_mix(s, vl[k], vr[k], in[k], inm[k]);
+        if (na[k]) {                    /* (InfeKTIr 1.0.28: the parts' levels, HOME's lines; reads only) */
+            float t = 0.f, x;
+            for (i = 0; i < SY_BLOCK; i += 8) {
+                x = vl[k][i] < 0.f ? -vl[k][i] : vl[k][i]; if (x > t) t = x;
+                x = vr[k][i] < 0.f ? -vr[k][i] : vr[k][i]; if (x > t) t = x;
+            }
+            t *= s->part_g;
+            if (t > sy_mx_lv[k]) sy_mx_lv[k] = t;
+        }
     }
     PROF(4);
     {

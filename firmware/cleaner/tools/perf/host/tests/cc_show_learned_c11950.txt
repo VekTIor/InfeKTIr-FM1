@@ -1,4 +1,4 @@
-# requires: nofactory
+# requires: nofactory oldhome
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 J0KERPACK
 # (ccshow-learned, on 1.19.50) GLO > MIDI > CC SHOW for a controller on a learned or moved line of the MIDI CC map

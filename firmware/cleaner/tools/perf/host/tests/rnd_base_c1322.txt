@@ -128,7 +128,7 @@ wait 100
 spin PRESET -42
 wait 100
 patchis A003 0 1
-wait 1200
+wait 1050
 turn PRESET -4 350
 plis -1 1
 patchis A003 0 1
@@ -138,7 +138,7 @@ wait 6000
 echo (A001 rested on: A001)
 turn PRESET -3 350
 patchis A001 0 1
-wait 1200
+wait 1050
 turn PRESET -2 350
 plis -1 1
 patchis A001 0 1
@@ -148,7 +148,7 @@ echo (the first detent only shows the list: a wait there is no choice, the edits
 pedit 17 98
 wait 300
 turn PRESET -1
-wait 1500
+wait 1050
 turn PRESET -2 350
 plis -1 1
 patchis A001 0 1
@@ -157,7 +157,7 @@ wait 6000
 echo == INIT: reached and read for two seconds it is still passed; the list closed on it, it is the base, edits and all
 turn PRESET -2 350
 patchis INIT 0 1
-wait 2000
+wait 1050
 turn PRESET -1 350
 plis -1 1
 patchis A001 0 1
@@ -273,7 +273,7 @@ shashis 1 1
 echo (favorite 2 rested on, 1 passed on the way back: favorite 2's; favorite 1 rested on: its own)
 turn PRESET -2 350
 patchis B003 0 1
-wait 1200
+wait 1050
 turn PRESET 1
 wait 300
 patchis A002 0 1
@@ -284,7 +284,7 @@ patchis B003 0 1
 byteis 40 23
 editedis 0
 turn PRESET -1
-wait 1200
+wait 1050
 patchis A002 0 1
 turn PRESET 1
 wait 100

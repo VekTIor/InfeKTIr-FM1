@@ -1,0 +1,66 @@
+# requires: nofactory banks4
+# SPDX-License-Identifier: GPL-3.0-only
+# InfeKTIr 1.0.28: the HOME screen (home2.inc): K1 .. K3, K4 the part, with SHIFT transpose, the volumes, the mode
+wait 1500
+pw46
+ubput C001 Alpha 10
+ubput C002 Bravo 20
+wait 300
+tap HOME
+wait 300
+echo == one sound: K1 turns the cutoff; K4 has no part B
+hsis - - - A
+turn K1 -127
+wait 100
+hsis 0 - - A
+turn K1 5
+wait 100
+listen
+turn K4 1
+wait 100
+hsis - - - A
+echo == SHIFT: transpose, the volumes, the mode
+press OCT-
+wait 300
+hsis 0 100 -- SINGLE
+turn K1 -5
+turn K2 -200
+wait 100
+hsis -5 0 -- SINGLE
+turn K2 200
+turn K1 5
+turn K4 1
+wait 200
+hsis 0 127 100 LAYER
+turn K4 9
+wait 100
+hsis - - - CH
+turn K4 -2
+wait 100
+hsis - - - LAYER
+release OCT-
+wait 200
+echo == K4: part B and back; its own knobs
+turn K4 1
+wait 200
+hsis - - - B
+turn K1 -127
+wait 100
+hsis 0 - - B
+turn K4 -3
+wait 200
+hsis - - - A
+key w0 down 100
+wait 500
+hsvo 2
+key w0 up
+echo == SINGLE from part B: part A again
+turn K4 1
+wait 100
+press OCT-
+wait 300
+turn K4 -3
+wait 200
+release OCT-
+wait 100
+hsis - - - A

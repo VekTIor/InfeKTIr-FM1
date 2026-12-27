@@ -98,7 +98,7 @@ lastpis Osc1_Shape
 tpis 123
 spin K1 -1
 wait 200
-qposis 1
+qposis 0
 byteis 40 126
 spin ALGO -1
 wait 200

@@ -1638,6 +1638,14 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     if (!strcmp(cmd, "ssgl")) {          /* ssgl 1: a voice of part A glides now; 0: none; its pitch */
         int i, g = 0, on = 0; float at = 0.f; for (i = 0; i < (int)S.nv; i++) if (S.v[i].on) { on++; if (S.v[i].glide != S.v[i].target) { g = 1; at = S.v[i].glide; } }
         printf("%s ssgl %d (%d voices, at %.2f)\n", g == atoi(a) ? "  ok" : "FAIL", g, on, (double)at); return 1; }
+#ifdef HOME_NEW
+    if (!strcmp(cmd, "hsis")) {          /* hsis K1 K2 K3 K4: HOME's four values as they stand ("-": any) */
+        char l[12], v[24]; const char *w[4] = {a, b, c, d}; int i, bad = !hs_on();
+        printf("%s", ""); for (i = 0; i < 4; i++) { hs_kval((uint32_t)i, HS_SH, l, v); if (strcmp(w[i], "-") && strcmp(w[i], v)) bad = 1; }
+        printf("%s hsis", bad ? "FAIL" : "  ok"); for (i = 0; i < 4; i++) { hs_kval((uint32_t)i, HS_SH, l, v); printf(" %s=%s", l, v); } printf("\n"); return 1; }
+    if (!strcmp(cmd, "hstype")) { shadow[251] = (uint8_t)atoi(a); shadow_o[251] = (uint8_t)atoi(b); return 1; }   /* hstype EDITED OTHER */
+    if (!strcmp(cmd, "hsvo")) { printf("%s hsvo %u red %u em %u lv %u %u\n", hsv.vo == atoi(a) ? "  ok" : "FAIL", hsv.vo, hsv.red, hsv.em, hsv.lv[0], hsv.lv[1]); return 1; }
+#endif
     if (!strcmp(cmd, "ssmode")) { printf("%s ssmode div %u pad %u run %u%u\n", sqp.div == atoi(a) && sqp.pad == atoi(b) ? "  ok" : "FAIL", sqp.div, sqp.pad, sqr[0].run, sqr[1].run); return 1; }
 #endif
     if (!strcmp(cmd, "viewis")) {        /* a check: the view is a (V_SEQ 10); FAIL else */

@@ -28,7 +28,7 @@ tixis 0 5
 tixis 27 5
 echo == after a restart
 reboot
-wait 1500
+wait 900
 turn PRESET 1 300
 turn PRESET -1 300
 patchis A001 0 1

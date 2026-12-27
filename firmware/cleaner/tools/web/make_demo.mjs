@@ -87,11 +87,14 @@ const P = {
   "VOWEL MOVE": { bpm: 96, len: 64, notes: bars(4, 16, (b) => [0, 6, 10].flatMap((s) => [[50, 57, 62, 65], [46, 58, 62, 65], [48, 55, 60, 64], [45, 57, 60, 64]][b].map((n) => [s, n, s === 10 ? 5 : 3, s ? 84 : 104]))) },
 };
 if (S.length !== 8 || S.some((x) => !P[x[0]])) throw new Error('eight sounds, a phrase each');
+// (the Virus' categories: 1 Lead, 2 Bass, 3 Pad, 5 Pluck, 6 Acid)
+const TYPE = { HYPERPAD: 3, HYPERLEAD: 1, TRANCELEAD: 1, TRANCEBASS: 2, GLASSWALK: 5, CHOIRROOM: 3, ACIDLINE: 6, SOLIDBASS: 2, VOWELMOVE: 3 };
 const single = (name, a, c, k = 0) => {
   const f = new Uint8Array(524), d = new Uint8Array(256), b = new Uint8Array(256);
   for (const [i, v] of Object.entries({ ...BASE, ...a })) d[i] = v;
   if (name.length > 10) name = name.replace(' ', '');      // (the FM-1 shows ten letters)
   [...name.padEnd(10)].slice(0, 10).forEach((x, i) => (d[240 + i] = x.charCodeAt(0)));
+  d[251] = TYPE[name.replace(' ', '')] || 0;                // (1.0.28: B 123, the type shown on HOME)
   b[42] = b[62] = 64; b[22] = 64;
   for (const [i, v] of Object.entries(c)) b[i] = v;
   f.set([0xF0, 0, 0x20, 0x33, 1, 0, 0x10, 1, k]); f.set(d, 9); f.set(b, 266); f[523] = 0xF7;

@@ -15,7 +15,7 @@ mkdir -p "$O"
 printf 'shimhas\n' > "$O/shimhas.in"
 SHX=$("$H" "$O/shimhas.in" "$O" 2>&1); SH=$(echo "$SHX" | grep -c "SHIMMER yes"); MU=$(echo "$SHX" | grep -c "MULTI yes")
 HT=$(echo "$SHX" | grep -c "HAT yes"); RZ=$(echo "$SHX" | grep -c "RAND yes"); SB=$(echo "$SHX" | grep -c "SHIMBT yes")
-NF=$(echo "$SHX" | grep -c "NOFACT yes"); SM=$(echo "$SHX" | grep -c "SIMPLE yes")   # ("oldseq": the sequencer before InfeKTIr 1.0.27, its drums, its launcher)
+NF=$(echo "$SHX" | grep -c "NOFACT yes"); SM=$(echo "$SHX" | grep -c "SIMPLE yes")   # ("oldseq": the sequencer before InfeKTIr 1.0.27, its drums, its launcher; "oldhome": the HOME screen before 1.0.28)
 for t in "$D"/*.txt; do
     if [ "$NF" = 0 ] && head -1 "$t" | grep -q "^# requires: nofactory"; then echo "skip $(basename "$t") (factory banks)"; continue; fi
     if [ "$NF" = 1 ] && ! head -1 "$t" | grep -q "^# requires: nofactory"; then continue; fi
@@ -24,7 +24,7 @@ for t in "$D"/*.txt; do
     if [ "${BANKS:-6}" != 4 ] && head -1 "$t" | grep -q "^# requires: .*banks4"; then continue; fi
     if [ "${BANKS:-6}" = 6 ] && head -1 "$t" | grep -q "^# requires: .* tix"; then continue; fi
     if [ "$SH" = 0 ] && head -1 "$t" | grep -q "^# requires: shimmer"; then echo "skip $(basename "$t") (no shimmer)"; continue; fi
-    if [ "$SM" = 1 ] && head -1 "$t" | grep -q "^# requires: .*oldseq"; then echo "skip $(basename "$t") (the old sequencer)"; continue; fi
+    if [ "$SM" = 1 ] && head -1 "$t" | grep -qE "^# requires: .*old(seq|home)"; then echo "skip $(basename "$t") (the old sequencer)"; continue; fi
     if [ "$MU" = 0 ] && head -1 "$t" | grep -q "^# requires: .*multi"; then echo "skip $(basename "$t") (one part)"; continue; fi
     if [ "$HT" = 0 ] && head -1 "$t" | grep -q "^# requires: hat"; then echo "skip $(basename "$t") (no hat table)"; continue; fi
     if [ "$HT" = 1 ] && head -1 "$t" | grep -q "^# requires: nohat"; then echo "skip $(basename "$t") (a hat table)"; continue; fi

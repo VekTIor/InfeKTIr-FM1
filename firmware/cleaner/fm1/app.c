@@ -1165,6 +1165,7 @@ typedef struct {
 #define CK_FL_UHOST 16u                  /* settings_t ck_fl: GLO > USB HOST ON (1.19.57; 0 OFF, as an older object
                                           * holds it: 1.19.5 .. 1.19.56 clear the bit at load. Not bit 3: an old
                                           * prototype's, see CK_FL_PCOFF) */
+#define CK_FL_NOBEAT 32u                 /* settings_t ck_fl: GLO > LOGO BEAT OFF (InfeKTIr 1.0.28; 0 ON) */
 #define PC_RX() (!(set.ck_fl & CK_FL_PCOFF))   /* PROG CHG RX (1.19.28: MIDI Program Change and Bank Select
                                           * received, docs/program-change.md; the two-part builds alone) */
 #define DC_V1 1u
@@ -6456,7 +6457,7 @@ static UI_SMALL int settings_load(settings_t *s)
         s->osc_cl = 0;
     }
     if (n < SET_LEN_V14 || s->flt_sm > 1u) s->flt_sm = 0;   /* (FILT KNOBS: an older object's, ORIGINAL) */
-    s->ck_fl = n < SET_LEN_V14 ? 0u : s->ck_fl & (CK_FL_UNLOCK | CK_FL_USBFIX | CK_FL_PCOFF | CK_FL_UHOST);   /* (1.19.5:
+    s->ck_fl = n < SET_LEN_V14 ? 0u : s->ck_fl & (CK_FL_UNLOCK | CK_FL_USBFIX | CK_FL_PCOFF | CK_FL_UHOST | CK_FL_NOBEAT);   /* (1.19.5:
                                           * CLK LOCK; an older object's ON. 1.19.17: USB LEVEL; an older object's KNOB.
                                           * 1.19.28: PROG CHG; an older object's RX. 1.19.57: USB HOST; an older
                                           * object's OFF) */
@@ -6745,6 +6746,11 @@ static struct {
     uint32_t ls_t;                       /* (1.18C35) a list's last detent (ls_acc) */
 } ui;
 #define PLIST_MS 3000u                   /* the patch list's time after PRESET's last turn */
+#ifdef HOME_NEW
+#define PSL_MS (fv.ed ? PLIST_MS : 1500u)   /* (InfeKTIr 1.0.28, the owner: PRESET's list half as long; the favorites editor's as before) */
+#else
+#define PSL_MS PLIST_MS
+#endif
 #define SHIFT_HOLD_MS 500u               /* OCT- held this long: SHIFT (released sooner, nothing else pressed: the
                                           * octave down) */
 #define OC_PAIR_MS 300u                  /* OCT- and OCT+: the second within this of the first is the pair (quick_panic) */
@@ -8091,6 +8097,7 @@ enum { G_NONE, G_TR, G_MIDI, G_BT, G_AUDIO, G_BACK, G_CH, G_THRU, G_CLK, G_PANIC
        G_ALGO,                           /* (1.19.30: ALGO KNOB, TEMPO or a parameter: set.ak, ak_*) */
        G_TEMPO,                          /* (1.19.31: TEMPO, the global tempo ALGO turns as shipped: tp_run, TP_BYTE) */
        G_BVIEW,                          /* (1.19.32: BLOCK VIEW, STACK / TABS: set.bv, bv_tabs) */
+       G_LOGO,                           /* (InfeKTIr 1.0.28: LOGO BEAT, ON / OFF: set.ck_fl CK_FL_NOBEAT) */
        G_UHOST,                          /* (1.19.57: MIDI's USB HOST, OFF / ON: set.ck_fl CK_FL_UHOST, uh_*) */
        G_N };
 enum { GP_TOP, GP_MIDI, GP_BT, GP_AUDIO, GP_ABOUT, GP_IN, GP_OUT, GP_CLK,
@@ -8187,8 +8194,15 @@ static const uint8_t GLO_PN[GP_N] = {13, 9, 5, 9, 6, 4, 3, 3, 6};   /* (AUDIO: U
 #elif defined(HYB_MULTI)   /* the USB build with two parts: VELOCITY and MULTI after TRANSPOSE, its
                                           * page (1.19.1: the order and B CHANNEL as the Bluetooth build's) */
 #ifdef SQ_SIMPLE                         /* (no DRUM KIT, SEQ, DRUM CHANNEL, DRUM ACC) */
+#ifdef HOME_NEW
+#define G_HOME_ROW G_LOGO,
+#define G_HOME_N 1
+#else
+#define G_HOME_ROW
+#define G_HOME_N 0
+#endif
 static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI, G_MIDI, G_AUDIO, G_KEYL,
-                                                  G_BVIEW, G_ALGO, G_ASAVE, G_ABOUT, G_BACK},
+                                                  G_BVIEW, G_HOME_ROW G_ALGO, G_ASAVE, G_ABOUT, G_BACK},
                                                  {G_ACH, G_BCH, G_INP, G_OUT, G_CLKP, G_CLKO, G_CLKL, G_THRU,
                                                   G_VCC, G_CC, G_CCSH, G_PCHG, G_PANIC, G_BACK},
                                                  {G_BACK},
@@ -8203,7 +8217,7 @@ static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI
                                                  {G_VON, G_VFIX, G_VCRV, G_VSENS, G_VCAL, G_BACK},
                                                  {G_VK0, G_VK1, G_VK2, G_VK3, G_VK4, G_VK5, G_VK6, G_VSKIP, G_VNORM,
                                                   G_VRST, G_BACK}};
-static const uint8_t GLO_PN[GP_N] = {12, 14, 1, 13 + G_OSC_N, 6, 3, 2, 3, 12, 3, 3, 8, 6, 11};
+static const uint8_t GLO_PN[GP_N] = {12 + G_HOME_N, 14, 1, 13 + G_OSC_N, 6, 3, 2, 3, 12, 3, 3, 8, 6, 11};
 #else
 static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI, G_MIDI, G_AUDIO, G_SEQ, G_KIT, G_KEYL,
                                                   G_BVIEW, G_ALGO, G_ASAVE, G_ABOUT, G_BACK},
@@ -8279,7 +8293,7 @@ static const char *const G_NAME[G_N] = {"", "TRANSPOSE", "MIDI", "BLUETOOTH", "A
 #elif FM1B_BLE
                                         "UNISON MAX", "MONO UNI MAX", "UNISON AUTO", "STEAL",
 #endif
-                                        "ALGO KNOB", "TEMPO", "BLOCK VIEW", "USB HOST",
+                                        "ALGO KNOB", "TEMPO", "BLOCK VIEW", "LOGO BEAT", "USB HOST",
                                         };
 static UI_LATE uint32_t glo_page_of(uint32_t g)   /* the page line g opens (GP_TOP: none) */
 {
@@ -9350,6 +9364,8 @@ static UI_LATE UI_SMALL void glo_val(uint32_t g, char *v)   /* a line's value ("
     if (glo_value(g)) gv_text(g, gv_get(g), v);
     else if (g == G_KEYL)
         text_cat(v, set.key_dark == KL_NIGHT ? "NIGHT" : set.key_dark ? "OFF" : "ON");
+    else if (g == G_LOGO)
+        text_cat(v, set.ck_fl & CK_FL_NOBEAT ? "OFF" : "ON");
     else if (g == G_BVIEW)
         text_cat(v, bv_tabs() ? "TABS" : "STACK");
     else if (g == G_ASAVE)
@@ -9691,6 +9707,9 @@ static UI_LATE UI_SMALL void glo_rec(void)                /* REC on the cursor's
         set.key_dark = (uint8_t)(set.key_dark == KL_ON ? KL_NIGHT : set.key_dark == KL_NIGHT ? KL_OFF : KL_ON);   /* (ON,
                                           * NIGHT, OFF: 1.18C43) */
         glo_touch();
+    } else if (g == G_LOGO) {            /* (InfeKTIr 1.0.28) */
+        set.ck_fl ^= CK_FL_NOBEAT;
+        glo_touch();
     } else if (g == G_BVIEW) {           /* (1.19.32) BLOCK VIEW: STACK / TABS, as chosen (no longer the build's default);
                                           * the lists show it as GLO is left */
         set.bv = (uint8_t)(bv_tabs() ? BV_STACK : BV_TABS);
@@ -9769,7 +9788,7 @@ static UI_LATE uint32_t glo_k4_kind(uint32_t g)   /* 1 a list's value, 2 a value
 {
     if (glo_value(g)) return 1;
     if (g == G_KEYL) return 3;
-    if (g == G_THRU || g == G_BVIEW || g == G_VCC || (g >= G_SPARP && g <= G_SRQ) || g == G_SDOUT || (g >= G_IUSB && g <= G_IBT)
+    if (g == G_THRU || g == G_LOGO || g == G_BVIEW || g == G_VCC || (g >= G_SPARP && g <= G_SRQ) || g == G_SDOUT || (g >= G_IUSB && g <= G_IBT)
 #ifdef HYB_MULTI
         || g == G_CLKL || g == G_CCSH
 #endif
@@ -12837,7 +12856,7 @@ static UI_LATE void rz_rest(void)        /* (1.32.2) the list up, PRESET or OCT-
                                           * on it: ps_turn), nor while the list still stands as it opened (RZ_OWN) */
 {
     if (!ui.plist_new && !ui.ps_cur && !rp_on() && set.patch < PATCH_INIT
-        && (int32_t)(plat_ms() + PLIST_MS - ui.plist_until) >= (int32_t)RZ_REST_MS)
+        && (int32_t)(plat_ms() + PSL_MS - ui.plist_until) >= (int32_t)RZ_REST_MS)
         rz_from = (uint16_t)(set.patch + 1u);
 }
 #endif
@@ -12860,7 +12879,7 @@ static UI_LATE void ps_go(uint32_t q)   /* PRESET: patch q loaded, the patch lis
     if (ui.plist_new || plat_ms() >= ui.plist_until)   /* (a browse with the list up: one undo step) */
         undo_patch();
     ui.plist_new = 0;
-    ui.plist_until = plat_ms() + PLIST_MS;
+    ui.plist_until = plat_ms() + PSL_MS;
     set.patch = (uint16_t)q;
     load_patch(set.patch);
     ui.last = -1;
@@ -12899,7 +12918,7 @@ static UI_LATE void ps_bank(int32_t d)   /* OCT- / OCT+ tapped with the patch li
     if (ps_nb(d, &q) > 0) ps_go(q);
     else if (d < 0 && !fv.sec && set.patch < PATCH_INIT) rp_go();   /* (A's OCT-: INIT; the patch edited, asked first) */
     else if (d < 0 && !fv.sec) fv_to((int32_t)PL_RZ - 1);   /* (1.18C33: INIT's OCT-: favorite 1, none: EDIT FAVORITES) */
-    else ui.plist_until = plat_ms() + PLIST_MS;   /* (none further: the list's time again) */
+    else ui.plist_until = plat_ms() + PSL_MS;   /* (none further: the list's time again) */
 }
 static UI_LATE void ps_turn(int32_t e)   /* PRESET turned on HOME by e detents: within the patch's bank, the order
                                           * INIT, 001 .. 128 (pb_*: the empty slots left out), not round: below the
@@ -12919,7 +12938,7 @@ static UI_LATE void ps_turn(int32_t e)   /* PRESET turned on HOME by e detents: 
     }
     if (!ui.plist_until || now >= ui.plist_until) {
         ui.vl_until = 0;                 /* (a value's list away: the patch list instead) */
-        ui.plist_until = now + PLIST_MS;
+        ui.plist_until = now + PSL_MS;
         ui.plist_new = 1;
         ui.rp_ask = 0;                   /* (a question left by the list's close: gone) */
 #ifdef HYB_RAND
@@ -12947,7 +12966,7 @@ static UI_LATE void ps_turn(int32_t e)   /* PRESET turned on HOME by e detents: 
     p = ls_acc(5u, (int32_t)pb_pos(PS_AT), e, 1, np - 1);   /* (1.18C35: fast, several a detent within the bank) */
     if (ui.ls_fly && p > 0 && p < np) {  /* (a fast turn: the cursor alone, the patch loaded where it settles) */
         ui.ps_cur = (uint16_t)(pb_patch((uint32_t)p) + 1u);
-        ui.plist_until = now + PLIST_MS;
+        ui.plist_until = now + PSL_MS;
         ui.d_rows = ui.d_lcd = 1;
         return;
     }
@@ -12958,7 +12977,7 @@ static UI_LATE void ps_turn(int32_t e)   /* PRESET turned on HOME by e detents: 
     if (p < 0) { rz_go(); return; }     /* (below INIT: RANDOMIZE, the patch up its original) */
 #endif
     if (p > np - 1) p = np - 1;          /* (ASSUMED, 0.96: the top end stops at the bank's last patch, no wrap) */
-    if (pb_patch((uint32_t)p) == set.patch) { ui.plist_until = now + PLIST_MS; return; }   /* (an end: the list's
+    if (pb_patch((uint32_t)p) == set.patch) { ui.plist_until = now + PSL_MS; return; }   /* (an end: the list's
                                           * time again, nothing loaded or drawn) */
     if (!p) rp_go(); else ps_go(pb_patch((uint32_t)p));
 }
@@ -13141,7 +13160,7 @@ static UI_LATE void rp_back(void)        /* taken back: the patch's list again *
 {
     ui.rp_ask = 0;
     ui.msg_until = 0;
-    ui.plist_until = plat_ms() + PLIST_MS;
+    ui.plist_until = plat_ms() + PSL_MS;
     ui.d_rows = ui.d_lcd = 1;
 }
 static UI_LATE int rp_rec(void)          /* REC on RANDOMIZE: a roll (rz_*; 1 = taken) */
@@ -13402,7 +13421,7 @@ static UI_LATE void fe_open(void)        /* EDIT FAVORITES: the editor, on the p
     fv.ei = (uint8_t)fe_place(q);
     fe_show();
     ui.msg_until = 0;
-    ui.plist_until = plat_ms() + PLIST_MS;
+    ui.plist_until = plat_ms() + PSL_MS;
 }
 static UI_LATE void fv_leave(void)       /* the editor left: part A as the panel has it again */
 {
@@ -13427,7 +13446,7 @@ static UI_LATE void fv_leave(void)       /* the editor left: part A as the panel
     fv.t = plat_ms() - FV_MOVE_MS;       /* (a move: written now) */
     fv.sec = 1u;
     ui.msg_until = 0;
-    if (ui.view == V_QUICK && !ui.qpos) ui.plist_until = plat_ms() + PLIST_MS;   /* (HOME: the list again; left by
+    if (ui.view == V_QUICK && !ui.qpos) ui.plist_until = plat_ms() + PSL_MS;   /* (HOME: the list again; left by
                                           * another button, fv_idle: its view) */
     ui.d_rows = ui.d_lcd = 1;
 }
@@ -13436,7 +13455,7 @@ static UI_LATE void fv_to(int32_t i)     /* the patch list's cursor to line i, f
     const uint32_t now = plat_ms();
     ui.rp_ask = fv.ask = 0;
     ui.msg_until = 0;
-    ui.plist_until = now + PLIST_MS;
+    ui.plist_until = now + PSL_MS;
     if (i < 0) i = 0;
     if ((uint32_t)i >= PL_RZ) {          /* (down out of it: RANDOMIZE, INIT, the bank) */
         fv.sec = 0;
@@ -13473,7 +13492,7 @@ static UI_LATE int fv_rec(void)          /* REC: the editor's; the patch list's 
     fv_drop(k);
     fv.ask = fv.sec = 0;                 /* (the patch stays up: the cursor on its place in the bank) */
     fv_said("FAV REMOVED");
-    ui.plist_until = now + PLIST_MS;
+    ui.plist_until = now + PSL_MS;
     return 1;
 }
 static UI_LATE int fv_home(void)         /* HOME: the editor left, the question taken back (1 = taken) */
@@ -13482,7 +13501,7 @@ static UI_LATE int fv_home(void)         /* HOME: the editor left, the question 
     if (!fv.ask || !ui.plist_until) return 0;
     fv.ask = 0;
     ui.msg_until = 0;
-    ui.plist_until = plat_ms() + PLIST_MS;
+    ui.plist_until = plat_ms() + PSL_MS;
     ui.d_rows = ui.d_lcd = 1;
     return 1;
 }
@@ -13490,7 +13509,7 @@ static UI_LATE void fv_idle(uint32_t now)   /* app_frame: the editor kept up, th
 {
     if (fv.ed) {
         if (ui.view != V_QUICK || ui.qpos) fv_leave();   /* (HOME left another way) */
-        else ui.plist_until = now + PLIST_MS;
+        else ui.plist_until = now + PSL_MS;
     }
     if (fv.ask && now - fv.t >= FV_ASK_MS) { fv.ask = 0; ui.d_rows = ui.d_lcd = 1; }
     if (ui.ls_fly && (!ui.plist_until || (int16_t)(uint16_t)(now - ui.ls_fly) >= (int16_t)LS_SETTLE)) {   /* (1.18C35: a fast turn
@@ -17429,6 +17448,9 @@ UI_LATE                                  /* (the USB build: after all the code, 
 #define SS_NEW 0
 #define SS_OLD(x) (x)
 #endif
+#ifdef HOME_NEW
+static UI_LATE void hs_knob(uint32_t k, int32_t e);
+#endif
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k, shift, kc;
@@ -17801,6 +17823,13 @@ static void input(void)
             kit_knob(k, e);
             continue;
         }
+#ifdef HOME_NEW
+        if (ui.view == V_QUICK && !ui.qpos && !pm_on && !ps_ret && !fv.ed) {   /* (HOME: home2.inc) */
+            overlay_off();
+            hs_knob(k, e);
+            continue;
+        }
+#endif
         if (ui.view == V_QUICK && !ui.qpos && !pm_on && !ps_ret && set.qa[0] != QA_EMPTY) {   /* (1.19.29) HOME: K1 ..
                                           * K4 go to page 1 (slot 1's block; the patch list away) and the turn acts
                                           * there at once; slot 1 empty: nothing, as before */
@@ -17999,6 +18028,9 @@ static uint32_t cpu_calm(uint32_t shown, uint32_t *t, uint32_t now)
     *t = (now & ~1u) | w;
     return shown;
 }
+#ifdef HOME_NEW
+#include "home2.inc"
+#endif
 static void draw_home(uint32_t now)
 {
     static uint32_t t_fig, t_row2, t_light, sig_rest;
@@ -18800,6 +18832,9 @@ static void draw(void)
 #endif
     fx_follow();
     ui_theme_follow();
+#ifdef HOME_NEW
+    if (hs_frame(now)) return;           /* (HOME: its own page, no strip) */
+#endif
     {   /* PLAY mode: the battery, a thin bar under the controls (0.63: the strip's icon went in 0.57), drawn again
          * only when its level changes; gone with PLAY mode */
         const int b = ui.view == V_PLAY ? plat_battery() : -9;

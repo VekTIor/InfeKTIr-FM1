@@ -468,3 +468,63 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
   14 voices in all. 4 tracks look possible (two without effects, their struct made smaller, one shared delay / reverb), 8 not.
   First a build that measures what a track costs at rest; else 4 note lanes on the two parts.
 - 1.0.27 final = test 7. Guide, README, Live page made anew; the scripts of the old sequencer marked "oldseq".
+
+## 1.0.28: soft knobs and a new home screen (being designed with the owner, 27 Dec 2026)
+
+- 1.0.27 is online (commit 52d8606).
+- Decided: on HOME K1..K3 are the patch's three soft knobs (the TI's; where it stores them is NOT measured yet), K4 is PART A /
+  PART B, with SHIFT MULTI's mode SINGLE, LAYER, SPLIT, CHANNELS. K1..K3 follow the part chosen.
+- Proposed, not decided: one sound: the patch's name large with the knobs below; two parts: a row each with its level, the part
+  chosen dark. Hold, octave, transpose, CPU only when they matter; latency and voices to GLO > AUDIO.
+- Soft knobs in the TI's singles (27 Dec, read from two banks of patch dumps, 256 singles): B 51, 52, 53 are the three NAMES
+  (numbers 0 .. 83 in use), B 62 and B 63 what knob 1 and 2 do (name 30 with 39, 51 with 42, 67 with 61, 31 with 18, 43 with 94:
+  the same pairs on both knobs). B 54, 55, 60, 61 are not theirs. Open: knob 3's destination, which number is which name.
+  The owner's TI shows "Shape, Pitch, Soften" for RAM-B 40 "Freaks MS" (photo): the names are a list of their own, not the
+  parameters' names.
+- Knob 3's destination: C 28 (the TI's third page; the same set of values as B 62, B 63, tied to the name in B 53). So a
+  single has names B 51-53, destinations B 62, B 63, C 28. Open: which number is which name and which parameter.
+- HOME rebuilt step by step with the owner (27 Dec): (1) one sound: bank and number (A 001) large, a little lighter, above the
+  patch's name on one large line, only the widest names smaller. Names stay at 10 characters (the TI's format; 16 considered).
+- (1) goes on: the level's thin line below the name stays. (2) The top bar: the mode left, then BPM, the CPU as a bar at the far
+  right (the owner's choice; not a number).
+- (2) done: "CPU" stays beside its bar; the bar turns red (C86058, "warm") from about 76 %, grey again a little below.
+  Open: (3) two sounds, (4) the four knobs, (5) turning a knob, (6) SHIFT, (7) what shows only at times.
+- (3) and (7), the owner: a second bar, like the top one, between the level's line and the knobs' names, with the remaining
+  information. Drawn: OCT, TRANS, HOLD, voices (2/14), MIDI; grey at rest, light when set. To be confirmed.
+- The second bar (the owner): OCT, TRANS, VOICE 2/14 (the word in front), MIDI. No HOLD (REC's light shows it).
+- The second bar made calm (agreed): VOICE 2/14 left, always; one word at the right: USB while connected, lit while MIDI comes in,
+  TRS in its place while the jack receives; OCT +1 and TR -5 between them only when not 0.
+- (3) two sounds agreed: a row a part (A above, B below), the part chosen dark, small PART A / PART B labels stay.
+- (4) the four knobs: the name with its value below (the owner; a line was tried and dropped); K4 PART / A.
+  Asked: knobs of a patch without soft knobs: CUTOFF, RESO, ENV AMT proposed.
+- Agreed: a patch without soft knobs has CUTOFF, RESO, ENV AMT. LAT asked about: it stays in GLO > AUDIO, not on HOME.
+- (5) agreed: while a knob turns the screen stays; its block turns light (E8E8F8), the second bar shows what it really does
+  ("Filter 1 Cutoff", no number), back after ~2 s. Dark: the part chosen.
+- (6) proposed: SHIFT held: all four blocks dark: TRANS, VOL A, VOL B (-- with one sound), MODE.
+- (6) the owner: with SHIFT K1..K3's blocks a little darker (989898, dark text); MODE dark as PART is (K4 is an item of its own).
+- The owner's extra, an experiment: the logo's round emblem (without FM1, ~20 px) left of the BPM, grey, lit on the beat with a
+  fade. K4's block is dark with one sound too (proposed). The CPU bar 28 px wide so that CHANNELS still fits.
+- The emblem and the BPM: in the middle between the mode's end and CPU (equal gaps for every mode; CHANNELS written CHANNEL there).
+- A setting LOGO BEAT ON / OFF (GLO; OFF: the emblem stays grey). The design is complete (22:38); building 1.0.28 started.
+- The owner (22:44): the GitHub page is to be the project's own after this: a short line that it was forked from InfeKt-FM1, no
+  "What it adds" / "What is different" sections; what it does, what it has (4 banks ...), what it has not (Bluetooth ...).
+- 1.0.28 test 1: the HOME screen built (`fm1/home2.inc`, -DHOME_NEW; the old one's code stays in the source). K1..K3 are CUTOFF,
+  RESO, ENV AMT of the part for now. A controller's name and value (CC SHOW) and the messages go to the second bar. The levels
+  of two parts: the output's level shared out as the parts' own peaks stand (`sy_mx_lv`). Without a sequencer running the emblem
+  counts by the tempo alone (under an external clock not in step with its beats then).
+- The patch's type (the owner, 23:07: on the TI's screen "Bass" beside SINGLE): B 123 and B 124, Category 1 and 2 (1 Lead, 2 Bass,
+  3 Pad, 5 Pluck by the names of a bank whose patches begin with their type). To go beside the slot's number on HOME.
+- The maker's own manual of the older Virus (OS5, its MIDI appendix, public) names B 51 / 52 "Soft Knob 1 / 2 ShortName", B 62 / 63
+  "Soft Knob-1 / 2 Single", B 123 / 124 Category 1 / 2: what was read from the dumps. Its tables give the numbers' names.
+- 1.0.28 test 2: the patch's type on HOME, one sound laid out as a row of two (the owner, 23:09): number and type, the name below,
+  the level across. Types 0 .. 16 from the maker's older manuals (Off, Lead, Bass, Pad, Decay, Pluck, Acid, Classic, Arpeggiator,
+  Effects, Drums, Percussion, Input, Vocoder, Favourite 1-3); 17 .. 21 (the TI's own) not known, not shown. The demo sounds have
+  types. The tables of the soft knobs' names and destinations are in the MIDI appendix of that manual (virus.info/download/170).
+- 1.0.28 test 3: PRESET's list goes after 1.5 s (3 s before; the owner, 23:14). Offered, not decided: gone at a key played.
+- Soft knobs, what each does (the maker's public Virus C manual, p. 184 "Soft Knob Destinations", numbered in its order from 0 Off):
+  checked against 256 TI singles: 9 / 10 / 11 Contr 12 / 13 / 14 (the most used, then through the matrix), 18 Portamento, 19 / 20
+  Unison detune / spread, 39 FM env amount, 42 Filter 1 reso, 61 LFO 3 osc amount, 64 PW velocity, 87 distortion, 94 phaser mix. The
+  names' numbers of the TI are not in it (34 words, no numbers): read from the owner's TI with a page that sends 32 test singles
+  to its edit buffer (three names and a category each): virus-ti-name-finder.html.
+- 1.0.28 final = test 3 ("all work well", the owner, 23:20). The soft knobs' names put off (the owner). The GitHub page rewritten:
+  "Alpha version", "Based on InfeKt-FM1 by J0KERPACK", no comparison with it. Guide: a page for the home screen.

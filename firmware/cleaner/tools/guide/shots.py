@@ -1,8 +1,8 @@
 import subprocess,sys
-H="/tmp/h27/h/fm1t/build/host/infektir-usb_host"
+H="/tmp/h28/h/fm1t/build/host/infektir-usb_host"
 P=["wait 1500","wsxf /root/s19/sent.syx a.syx","wait 6000","lncyc 1","turn PRESET 1","wait 300","turn PRESET 1","wait 300","turn PRESET -1","wait 5000","tap HOME","wait 500"]
 S={
-"home":["key w5 down","key w7 down","wait 1500","shot home.png"],
+"home":["hstype 3 0","key w5 down","key w7 down","wait 1500","shot home.png","turn K1 -9","wait 300","shot hometurn.png","wait 2500","press OCT-","wait 700","shot homeshift.png","turn K4 1","wait 200","release OCT-","wait 300","turn K4 1","wait 300","turn PRESET 1","wait 300","turn PRESET 1","wait 300","turn PRESET 1","wait 3000","hstype 1 3","key w5 up","key w7 up","wait 200","key w5 down","key w9 down","wait 900","shot hometwo.png"],
 "preset":["turn PRESET 1","wait 300","shot preset.png"],
 "quick":["turn SELECT 1","wait 400","shot quick1.png","turn SELECT 1","wait 400","shot quick2.png"],
 "fx":["tap FX","wait 3500","shot fx-dly.png","turn SELECT 1","wait 300","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 3500","shot fx-tape.png","turn SELECT 1","wait 300","shot fx-rev.png","turn SELECT 1","wait 300","shot fx-rev2.png","turn SELECT 1","wait 300","shot fx-eq.png","turn SELECT 1","wait 300","shot fx-lvl.png","turn SELECT 1","wait 300","shot fx-edit.png"],"fxb":["tap FX","wait 200","tap FX","wait 200","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 300","turn K2 9","wait 3500","shot fx-dist.png","turn SELECT 1","wait 300","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 3500","shot fx-char.png","turn SELECT 1","wait 300","shot fx-chor.png","turn SELECT 1","wait 300","shot fx-phas.png","turn SELECT 1","wait 300","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 400","turn K1 1","wait 3500","shot fx-fb.png","turn K1 1","wait 300","shot fx-fblist.png"],"sel":["tap SEL","wait 3500","shot flt1.png","turn K1 -20","wait 200","shot fltk.png","tap SEL","wait 3500","shot model.png","turn SELECT 1","wait 300","shot osc1.png"],

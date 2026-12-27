@@ -133,7 +133,7 @@ window.s3AppPart = (() => {
   // the page around: its height told, the sound paused while the tab is not shown
   if (window.parent !== window) {
     document.documentElement.classList.add("framed");
-    const tell = () => window.parent.postMessage({ infektirLive: "size", h: Math.ceil(document.querySelector("main").getBoundingClientRect().bottom) }, "*");
+    const tell = () => { if (typeof placeHits === "function") placeHits(); window.parent.postMessage({ infektirLive: "size", h: Math.ceil(document.querySelector("main").getBoundingClientRect().bottom) }, "*"); };
     new ResizeObserver(tell).observe(document.querySelector("main"));
     addEventListener("load", tell);
     addEventListener("message", (e) => {

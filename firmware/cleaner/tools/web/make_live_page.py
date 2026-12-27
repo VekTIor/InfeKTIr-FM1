@@ -41,6 +41,20 @@ cores = [x for x in re.findall(r"<script[^>]*>.*?</script>\n?", h[:h.index('"use
 for x in cores:
     assert h.count(x) == 1
     h = h.replace(x, "")
+# (the hit areas over the drawn panel take its shapes' boxes once; laid out later than that, a browser gives 0 for them: taken
+# again until they have a size)
+a = "  const b = c.g.getBBox(), d = document.createElement(\"div\");\n"
+assert h.count(a) == 1
+h = h.replace(a, a.replace("const b = c.g.getBBox(), d", "const d")).replace("function hit(c, parent, attrs, cls) {", """const PLACE = [];
+function placeHits() {
+  for (const f of PLACE) f();
+  return PLACE.length && PLACE.every((f) => f.ok);
+}
+addEventListener("resize", () => { if (!PLACE.every((f) => f.ok)) placeHits(); });
+function hit(c, parent, attrs, cls) {""", 1)
+i = h.index("  Object.assign(d.style, { left: `${b.x")
+j = h.index("});\n", i) + 4
+h = h[:i] + "  const place = () => {\n    const b = c.g.getBBox();\n    place.ok = b.width > 0;\n  " + h[i:j] + "  };\n  PLACE.push(place);\n  place();\n" + h[j:]
 k = h.index("</main>") + 7
 out.write_text(h[:k] + "\n" + "".join(cores) + h[k:], encoding="utf8")
 print(f"live     {out}  {out.stat().st_size} B")

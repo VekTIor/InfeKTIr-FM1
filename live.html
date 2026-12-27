@@ -1033,7 +1033,7 @@ window.s3AppPart = (() => {
   // the page around: its height told, the sound paused while the tab is not shown
   if (window.parent !== window) {
     document.documentElement.classList.add("framed");
-    const tell = () => window.parent.postMessage({ infektirLive: "size", h: Math.ceil(document.querySelector("main").getBoundingClientRect().bottom) }, "*");
+    const tell = () => { if (typeof placeHits === "function") placeHits(); window.parent.postMessage({ infektirLive: "size", h: Math.ceil(document.querySelector("main").getBoundingClientRect().bottom) }, "*"); };
     new ResizeObserver(tell).observe(document.querySelector("main"));
     addEventListener("load", tell);
     addEventListener("message", (e) => {
@@ -1354,10 +1354,22 @@ function group(label) {
   controls.appendChild(d);
   return d;
 }
+const PLACE = [];
+function placeHits() {
+  for (const f of PLACE) f();
+  return PLACE.length && PLACE.every((f) => f.ok);
+}
+addEventListener("resize", () => { if (!PLACE.every((f) => f.ok)) placeHits(); });
 function hit(c, parent, attrs, cls) {
-  const b = c.g.getBBox(), d = document.createElement("div");
+  const d = document.createElement("div");
   d.className = "hit" + (cls ? " " + cls : "");
-  Object.assign(d.style, { left: `${b.x / 10}%`, top: `${b.y / 6.4}%`, width: `${b.width / 10}%`, height: `${b.height / 6.4}%` });
+  const place = () => {
+    const b = c.g.getBBox();
+    place.ok = b.width > 0;
+    Object.assign(d.style, { left: `${b.x / 10}%`, top: `${b.y / 6.4}%`, width: `${b.width / 10}%`, height: `${b.height / 6.4}%` });
+  };
+  PLACE.push(place);
+  place();
   d.tabIndex = 0;
   for (const [k, v] of Object.entries(attrs)) if (v != null) d.setAttribute(k, v);
   if (attrs["aria-description"]) d.title = attrs["aria-description"];

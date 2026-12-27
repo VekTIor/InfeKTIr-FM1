@@ -198,7 +198,7 @@ def brand(html, logo):
     html = html[:m.end()] + '    <button type="button" role="tab" class="tab" id="tab-live" aria-controls="panel-live">Live</button>\n' + html[m.end():]
     live = '''<section class="tabpanel" role="tabpanel" id="panel-live" aria-labelledby="tab-live" tabindex="0" hidden>
   <p class="livenote" id="live-wait" role="status">Loading the live demo \u2026</p>
-  <iframe id="live-frame" title="InfeKTIr-FM1 live demo" allow="autoplay" hidden></iframe>
+  <iframe id="live-frame" title="InfeKTIr-FM1 live demo" allow="autoplay" class="off"></iframe>
 </section>
 <script>
 (() => {
@@ -208,12 +208,15 @@ def brand(html, logo):
   new MutationObserver(() => {
     if (p.hidden) { post("hide"); return; }
     if (f.src) { post("show"); return; }
+    // (never "hidden" while it loads: a frame that is not laid out measures its panel as nothing in Firefox and does not
+    // report itself in Safari; class off: laid out, not seen)
+    f.addEventListener("load", () => { post("show"); });
     f.src = "live.html";
-    setTimeout(() => { if (!up) w.innerHTML = 'The live demo needs live.html beside this page. <a href="https://vektior.github.io/InfeKTIr-FM1/#live" target="_blank" rel="noopener">Open it on the site</a>.'; }, 8000);
+    setTimeout(() => { if (!up) w.innerHTML = 'The live demo needs live.html beside this page. <a href="https://vektior.github.io/InfeKTIr-FM1/#live" target="_blank" rel="noopener">Open it on the site</a>.'; }, 12000);
   }).observe(p, { attributes: true, attributeFilter: ["hidden"] });
   addEventListener("message", (e) => {
     if (e.source !== f.contentWindow || !e.data || e.data.infektirLive !== "size") return;
-    if (!up) { up = true; w.hidden = true; f.hidden = false; post("show"); }
+    if (!up) { up = true; w.hidden = true; f.classList.remove("off"); post("show"); }
     if (e.data.h > 100) f.style.height = e.data.h + 4 + "px";
   });
 })();

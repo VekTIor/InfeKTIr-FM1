@@ -73,7 +73,7 @@ footer a { color: #f0ecff; }
 .panel input[type=file] { color: #1e1e1e; }
 @media (min-width: 621px) { .wrap { width: calc(100vw - 44px); } }
 .orow { grid-template-columns: 20px 3.6em minmax(6.6em, 1fr) minmax(0, auto); } .orow .otags { min-width: 0; overflow: hidden; white-space: nowrap; }
-#live-frame { display: block; width: 100%; height: 640px; border: 0; background: transparent; } #live-frame[hidden] { display: block; height: 0; } .livenote { color: #e8e8e8; padding: 10px 4px; } .livenote a { color: #e8e8f8; }
+#live-frame { display: block; width: 100%; height: 640px; border: 0; background: transparent; } #live-frame.off { position: absolute; visibility: hidden; pointer-events: none; } .livenote { color: #e8e8e8; padding: 10px 4px; } .livenote a { color: #e8e8f8; }
 .sndopt { margin: 4px 0 10px; padding: 6px 12px 4px; border: 1px solid #888890; border-radius: 6px; } .sndopt legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: #282828; }
 .sndopt .opt { align-items: center; margin: 0 0 5px; flex-wrap: wrap; gap: 6px 10px; } .sndopt .opt input[type=radio] { margin: 0; } .sndopt > .small { margin: 0 0 6px; }
 .factwarn, .facthas { display: none !important; }

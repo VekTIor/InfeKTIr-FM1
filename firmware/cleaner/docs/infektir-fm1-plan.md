@@ -322,3 +322,11 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
   Checked: twelve whole installs on a simulated FM-1, the page's own messages fed to the firmware simulator, all eight sets loaded
   and played there by the panel's keys, notes right; 24 of 24 refused the second time; 37 FM-1 scripts, 51 S3. Image 458,044 B.
   The owner tested it on his FM-1 (2026-12-27: "tested"; no CPU figures given).
+- What the TI has and we do not (2026-12-27, asked by the owner). FOUND in the TI singles: the arpeggiator's mode is not at B 1 (0 in all 512) but,
+  by the data, at B 15 (0 .. 6: the manual's Off, Up, Down, Up+Down, As Played, Random, Chord), and its pattern 0 is "User": 32 steps
+  at C 128 .. 223 (length, velocity, on), the last step at C 127. The converter reads neither: such patches play held notes. NOT yet
+  compared with the reference (the Mac).
+- The site (2026-12-27, the owner's report: Safari "needs live.html", Firefox's drawn panel dead): the Live tab's frame was "hidden" (not
+  laid out) until it reported its size. Firefox gave getBBox 0 there, so the 49 hit areas had no size; Safari did not report. Now the
+  frame is laid out but not seen while it loads (class off) and the panel measures again until it has a size (make_live_page.py PLACE).
+  Reproduced and checked in Firefox 162 and WebKitGTK 2.52, Chromium as before. The firmware stays 1.0.19.

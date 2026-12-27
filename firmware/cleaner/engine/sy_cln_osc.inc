@@ -230,7 +230,11 @@ SY_BLKR static void co_init(co_o *o, const sy_osc_t *s, uint32_t inc, int r1, in
     o->wtd = o->tab && s->wt2 ? (int8_t)((s->wt2 - s->wt) / (int)CO_TSTR) : 0; o->wx = s->wx;
 #endif
     o->np = o->npl ? s->ws * 0.803f : 0.f;             /* (the narrow pulse's level: RMS 10 dB under the sine, as the plain oscillator's) */
+#ifdef INFEKTIR
+    o->tri = s->ws * 1.00916705f;       /* (1.0.26: sy_voice.c wave_at) */
+#else
     o->tri = s->ws * 1.23370055f;
+#endif
     o->wrap = o->saw | o->pul | o->pul0 | o->npl;
     /* the sine's gain: the step response's taps (C's steps) at its frequency (sma) */
     o->sg = s->ws * sma;

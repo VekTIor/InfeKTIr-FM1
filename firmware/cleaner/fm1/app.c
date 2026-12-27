@@ -16847,6 +16847,10 @@ static UI_LATE int lt_frame(uint32_t now, uint32_t act, uint32_t red, uint32_t l
         lb_t0 = now;
         for (i = 0; i < 5u; i++) lb_ref[i] = ref[i];
     }
+    if (lb_st == 3u) {                   /* (InfeKTIr 1.0.26: the run was the logo's, splash.c bi_hold: on from there) */
+        lb_st = 2u;
+        for (i = 0; i < 5u; i++) lb_ref[i] = ref[i];
+    }
     if (lb_st == 2u) {
         t = now - lb_t0;
         for (i = 0; i < 5u; i++) act |= ref[i] ^ lb_ref[i];

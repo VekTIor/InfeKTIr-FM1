@@ -54,6 +54,28 @@ _Static_assert(sizeof BI_LOGO > 20u + 2u * BI_LOGO_NCOL && BI_LOGO_K <= 6u && BI
 #define BI_VER_RGB RGB(150, 150, 156)     /* (the logo's chrome, darker) */
 #endif
 
+#ifdef INFEKTIR
+/* InfeKTIr 1.0.26 (the owner's request): the power-on show's run of lights (app.c lb_*, ~1 s) under the logo, with a bar
+ * that fills in its time, not over the first menu; then the menu, as the keys' lights come up. The bar: the update
+ * screen's (fm1-base ldr_screen.c), smaller. It shows the show's time: the boot's own work is done before it starts */
+#define BI_565(r, g, b) ((uint16_t)((uint32_t)(r) >> 3 << 11 | (uint32_t)(g) >> 2 << 5 | (uint32_t)(b) >> 3))   /* (as it is:
+                                          * RGB is the menus' theme) */
+#define BI_BAR_W 160
+#define BI_BAR_H 10
+#define BI_BAR_Y 206
+static UI_LATE void bi_bar(uint32_t px)  /* its inside filled px of BI_BAR_W - 4 */
+{
+    int32_t i;
+    cv_begin(BI_BAR_W, BI_BAR_H, BI_565(88, 88, 88));
+    cv_rect(1, 1, BI_BAR_W - 2, BI_BAR_H - 2, BI_565(40, 40, 40));
+    for (i = 0; i < BI_BAR_H - 4; i++) {
+        const uint32_t d = (uint32_t)i * 48u / (BI_BAR_H - 5);
+        cv_rect(2, 2 + i, (int32_t)px, 1, BI_565(232 - d, 232 - d, 248 - d));
+    }
+    cv_blit((240 - BI_BAR_W) / 2, BI_BAR_Y);
+}
+#endif
+
 UI_LATE int app_splash(void)              /* fm1-base at power-on: the built-in logo and the version (1: drawn) */
 {
     uint32_t h[4 + BI_LOGO_NCOL / 2u + 1u];   /* (the header and the palette, word-aligned: the palette as u16) */
@@ -80,6 +102,9 @@ UI_LATE int app_splash(void)              /* fm1-base at power-on: the built-in 
         }
         cv_blit(0, y);
     }
+#ifdef INFEKTIR
+    bi_bar(0);
+#endif
     bi_t0 = plat_ticks24();               /* (1.19.63) the logo is up: the hold counts from here (bi_hold) */
     return *(volatile const uint8_t *)&BI_LOGO[0] != 0u;   /* 1 (the stream's first byte, 'I'). Read so that the compiler
                                           * cannot know the answer: a constant 1 let it drop the platform's name
@@ -107,6 +132,31 @@ static UI_LATE void bi_hold(void)
     uint32_t held;
     if (bi_t0 == ~0u || plat_ms() >= BI_HOLD_MS) return;
     held = plat_buttons();
+#ifdef INFEKTIR
+    if (lb_st == 1u) {                   /* (the show: the run ends with the hold, which waits for it) */
+        const uint32_t us = 1000u * PLAT_TICKS_PER_US;
+        uint32_t at = (plat_ticks24() - bi_t0) / us, t, px, last = 0;
+        at = at + LB_CHASE_MS > BI_HOLD_MS ? at : BI_HOLD_MS - LB_CHASE_MS;   /* the run's start, ms from the logo */
+        for (;;) {
+            const uint32_t b = plat_buttons();
+            t = (plat_ticks24() - bi_t0) / us;
+            if (b & ~held) { lb_st = 0; return; }   /* a button pressed: the menu at once, no show */
+            held &= b;
+            if (t >= at) {
+                t -= at;
+                if (t >= LB_CHASE_MS) break;
+                if (lb_st == 1u) { lb_st = 3u; lb_t0 = plat_ms(); }
+                lt_frame(lb_t0 + t, 0, 0, 0, 0, 0, 0, 0);
+                lb_st = 3u;
+                px = (t + 20u) * (BI_BAR_W - 4u) / LB_CHASE_MS;
+                if (px > BI_BAR_W - 4u) px = BI_BAR_W - 4u;
+                if (px != last) { bi_bar(px); last = px; }
+            }
+            BI_FEED();
+        }
+        return;
+    }
+#endif
     while (bi_hold_on(plat_ticks24(), plat_buttons(), &held))
         BI_FEED();
 }

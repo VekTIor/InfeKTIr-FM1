@@ -574,7 +574,12 @@ static inline __attribute__((always_inline)) float wave_at(const sy_osc_t *o, ui
     case 0: return SIN_PH(ph, t);
     case 1: {                           /* triangle, its fundamental 1, in phase with the sine */
         float y = t < 0.25f ? 4.f * t : t < 0.75f ? 2.f - 4.f * t : 4.f * t - 4.f;
+#ifdef INFEKTIR
+        return y * 1.00916705f;         /* (1.0.26: 1.75 dB under the sine, as osc 3's was; osc 1 and 2 had it 2 dB loud:
+                                         * MEASURED, tools/titest wav_tests) */
+#else
         return y * 1.23370055f;
+#endif
     }
     case 64: {                          /* the narrow pulse (duty 0.02), RMS as the sine */
         uint32_t p2 = ph + 85899346u;   /* 0.02 cycle */

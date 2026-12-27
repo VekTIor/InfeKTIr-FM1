@@ -885,6 +885,9 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         host_bi_t = c[0] && c[0] != '-' ? (uint32_t)atoi(c) : ~0u;
         host_bi_held = !strcmp(d, "held");
         if (host_bi_held) held_btn |= 1u << B_HOME;
+#ifdef INFEKTIR
+        if (!strcmp(d, "show")) lb_st = 1u;   /* (1.0.26: with the power-on show's run and the bar) */
+#endif
         host_bi_0 = t0 = bi_t0;          /* (from when the logo went up: what the hold promises) */
         bi_hold();
         ms = (plat_ticks24() - t0) / (1000u * PLAT_TICKS_PER_US);

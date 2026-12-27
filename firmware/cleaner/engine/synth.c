@@ -1616,6 +1616,35 @@ static SY_NSL int uni_cap(const sy_synth *s, int n, int key)
 }
 #endif
 
+#if defined(INFEKTIR) && defined(SY_TI_UNI)
+/* InfeKTIr 1.0.26: the osc init phase on, the reference starts a light patch's unison voices in step (a saw, two saws, a
+ * filter or a saturation, 4 voices: 0.1 dB from ours) and a heavy one's not: seven voices of a two-octaves-up patch add
+ * 5 to 8 dB where ours in step added 14, five at C3 10 instead of 12.4 (MEASURED: tools/titest stp_tests, grp_tests:
+ * no one setting does it; more so the higher the oscillators play). Played as starts some ms apart, UNI_LATE_MS at the
+ * most (an analog mode's up to five times that), for a patch whose sounding parts times its voices pass a limit (OWN: the count; the reference's own reason is
+ * not known) */
+#ifndef UNI_LATE_MS
+#define UNI_LATE_MS 1.3f
+#endif
+SY_COLD __attribute__((noinline)) static void uni_late(sy_synth *s, sy_voice_t *v, int key, int n)
+{
+    const uint8_t *p = s->patch;
+    const int parts = 1 + (p[33] != 0) + (p[O2_SYNC] != 0) + (p[27] != 0) + (p[34] != 0) + (p[37] != 0) + (p[38] != 0)
+                    + (p[49] != 0) + (p[F1_MODE] != 0) + (p[B_O3_MODE] != 0);
+    float w = 0.f, f, t;
+    if (SY_ANA(F1M(p))) w = 1.f + 4.f * sy_clampf((float)(parts * n - 8) * (1.f / 8.f), 0.f, 1.f);   /* (an analog mode
+                                         * does it by itself, from three voices on) */
+    else if (n > 4) w = sy_clampf((float)(parts * n - 14) * (1.f / 6.f), 0.f, 1.f);   /* (four voices of the same weight stay
+                                         * within 1 dB of in step) */
+    if (w <= 0.f) return;
+    t = (v->ana_tol + 0.5f) * w * UNI_LATE_MS * 0.001f;
+    f = t * 8.1757989f * sy_exp2(((float)(key + p[O1_SEMI]) - 64.f) * (1.f / 12.f)); f -= (float)(int)f;
+    v->ph1 += (uint32_t)(f * 4294967040.f); v->phs += (uint32_t)(f * 2147483520.f);
+    f = t * 8.1757989f * sy_exp2(((float)(key + p[O2_SEMI]) - 64.f) * (1.f / 12.f)); f -= (float)(int)f;
+    v->ph2 += (uint32_t)(f * 4294967040.f); v->ph3 += (uint32_t)(f * 4294967040.f);
+}
+#endif
+
 /* a note's unison voice i of n: a voice (alloc_voice; with UNISON FIRST uni_alloc, how as there: 0 none, the voice
  * waits), started, its oscillators' phases handed over (note_on), its tuning step */
 static SY_NSL sy_voice_t *note_voice(sy_synth *s, int key, int vel, int i, int n, float from, uint32_t n0, int alone, int how)
@@ -1666,10 +1695,14 @@ static SY_NSL sy_voice_t *note_voice(sy_synth *s, int key, int vel, int i, int n
      * thrown within 0.45 of a period (the width that gives a saw that average) from three voices on (ASSUMPTION for
      * three and four: not measured); a spread of the cutoff did nothing with the filter open. What the reference
      * does there is not known. */
+#ifdef INFEKTIR
+            if (n > 2) uni_late(s, v, key, n);   /* (1.0.26: in time, not in cycles: the analog modes too) */
+#else
             if (n > 2 && SY_ANA(F1M(s->patch))) {
                 const uint32_t d = (uint32_t)(int32_t)(v->ana_tol * 0.45f * 4294967296.f);
                 v->ph1 += d; v->ph2 += d; v->ph3 += d; v->phs += d >> 1;
             }
+#endif
 #endif
         }
 #endif
@@ -4007,6 +4040,11 @@ static SY_LATE void pw_ph(sy_vblk_t *b, float d1, float d2, float q1, float q2)
  * block): dw_w[0] for its first voice, dw_w[1] for the others. ASSUMED: free running whether used or not (the
  * reference's common wander is not a function of the time since the load alone: its history there unresolved);
  * a part of a multi build has its own pair and its own first voice */
+#ifdef INFEKTIR
+#define O3_TRI 1.f                      /* (1.0.26: the triangle's own level: sy_voice.c wave_at) */
+#else
+#define O3_TRI 0.818f
+#endif
 #define DW_K 0.206f                     /* (the triangle's peak, of the nominal amount: sd 0.118 through the tracker) */
 #define DW_R0 0.318f                    /* Hz */
 #define DW_OCT 0.8f
@@ -4830,7 +4868,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
             else if (w == -2) osc_setup(s, &b->o3, &vc[vi].o[2], 127.f, 0.f, 0, 2, hz3);
             else osc_setup(s, &b->o3, &vc[vi].o[2], 0.f, 0.f, w, 2, hz3);
             b->o3_on = 1;
-            b->g3 = ((float)s->patch[B_O3_VOL] + m[B_O3_VOL]) / 127.f * (m3 == 5 ? O3_G * 0.818f : O3_G);   /* rest.json osc3: +4.5 dB, the
+            b->g3 = ((float)s->patch[B_O3_VOL] + m[B_O3_VOL]) / 127.f * (m3 == 5 ? O3_G * O3_TRI : O3_G);   /* rest.json osc3: +4.5 dB, the
                                                                                          * triangle 1.75 dB under the sine */
         } else {
             b->o3_on = 0;

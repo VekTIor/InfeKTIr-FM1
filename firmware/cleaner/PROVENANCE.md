@@ -99,6 +99,14 @@ the reference against itself as the noise floor (fE, fp). docs/v1.19.27.md.
 The measurement builds come from `tools/measure/cbuild.py`; the targets are set in `mlab.py` and by the environment
 variables above.
 
+## InfeKTIr-FM1 1.0.26: the waves against the saw, the triangle, a heavy patch's unison
+
+| What | How |
+|---|---|
+| `WAVE_TURN` (`sy_waves.c`) | one phase turn per designed wave, solved from one measured level each (the wave half mixed with the saw, `tools/titest/wav_tests.py`), the sign by its level under sync (`sgn_tests.py`). No harmonic or phase of the reference is read or stored |
+| The triangle (`wave_at`, `co_*`) | 1.75 dB under the sine on osc 1 and 2, as osc 3's was (`wav_tests.py`) |
+| `uni_late` (`synth.c`) | with the init phase on, a heavy patch's unison voices start up to 1.3 ms apart (an analog mode's more). Fitted on `stp_tests.py`; what counts as heavy is an own rule |
+
 ## InfeKTIr-FM1 1.0.25: the platform's update loader
 
 `fm1/fm1-base-loader.patch` (MPL-2.0, on fm1-base 1.26.0's felucca-bsp loader by Leo Kuroshita and Charles Vestal) is this project's:

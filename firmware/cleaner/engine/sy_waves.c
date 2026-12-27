@@ -85,6 +85,21 @@ static const uint8_t WAVE_FLAGS[62] = {1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 4, 8, 10
 static const int8_t WAVE_LEVEL_DB10[62] = {-41, -70, -39, -60, -54, -66, -16, -41, -38, -47, -59, -22, -56, -44, -73, -38, -47, -39, -69, -53, -55, -95, -71, -53, -63, -86, -78, -59, -48, -34, -48, -36, -17, -61, -36, -63, -22, -47, -28, -46, -25, -34, -25, -36, -37, -26, -36, -34, -41, -31, -45, -43, -44, -38, -31, -31, -32, -33, -21, -33, -61, -54};
 static const int8_t WAVE_ODD_EVEN_DB[62] = {9, 6, 6, 6, 0, 0, 9, 3, 0, 3, 3, 0, -6, -18, 3, -9, 12, -9, 0, -3, 0, -3, 3, 9, -3, -6, 0, 3, 12, 12, 3, 9, 9, 0, 12, 3, 6, 3, 3, -27, -39, -42, -3, -45, -42, -6, -12, 0, 0, -3, -27, 0, 0, -39, -18, -3, -3, -3, 15, 21, 3, 6};
 
+/* InfeKTIr 1.0.26: each wave's turn against the saw (1/256 cycle, one figure for all its harmonics). A wave alone
+ * sounds the same whatever its phases, but half mixed with the saw (the shape under 64) it adds to the saw or takes from
+ * it: with every fundamental in the saw's phase ours were 1.8 dB over the reference in the mean, up to 6. From ONE level
+ * per wave (tools/titest wav_tests: the half mix's RMS; of the two turns that give it, the one nearer in level under
+ * sync, sgn_tests; 24, alike there, by a patch that syncs it to
+ * wave 49), as the levels above; no phase or
+ * harmonic of the reference is known here. Left: 0.1 dB in the mean, 1.8 at most (13) */
+#ifdef INFEKTIR
+static const uint8_t WAVE_TURN[62] = {
+    18, 84, 19, 34, 58, 14, 222, 137, 175, 157, 194, 115, 0, 90, 192, 0,
+    60, 0, 220, 218, 57, 229, 85, 177, 181, 205, 223, 72, 115, 41, 117, 40,
+    19, 253, 163, 55, 231, 182, 197, 41, 190, 219, 243, 239, 23, 203, 244, 113,
+    17, 226, 3, 120, 0, 44, 210, 13, 29, 97, 217, 194, 115, 120};
+#endif
+
 static float hash01(uint32_t x)          /* a seeded value in [0, 1) */
 {
     x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
@@ -127,6 +142,9 @@ void sy_waves_harm(int id, float *amp, float *phs)   /* the designed wave id's h
     for (n = 1; n <= 64; n++) { tot += 0.5f * amp[n] * amp[n]; phs[n] = n == 1 ? 0.f : hash01((uint32_t)(id * 7919 + n * 104729)); }
     scale = sy_sqrt(0.5f / tot) * FDB2LIN((float)WAVE_LEVEL_DB10[id - 2] * 0.1f);   /* (its RMS: the measured level) */
     for (n = 1; n <= 64; n++) amp[n] *= scale;
+#ifdef INFEKTIR
+    for (n = 1; n <= 64; n++) phs[n] += (float)WAVE_TURN[id - 2] * (1.f / 256.f);
+#endif
 }
 
 static float half2f(uint32_t h)          /* an IEEE half float (no infinities or NaNs expected: read as large) */

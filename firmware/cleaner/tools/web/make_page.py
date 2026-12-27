@@ -271,16 +271,20 @@ def sounds(html):
     cut('      <div id="i-factopt" hidden>', '      <div id="i-wavesopt" hidden>', '''      <div id="i-factopt" hidden>
         <fieldset class="sndopt"><legend>Sounds after installing</legend>
           <p class="opt"><input type="radio" name="i-snd" id="i-fact" value="demo" checked><label for="i-fact">8 demo sounds (the ones in the Live tab)</label></p>
+          <p class="opt sub"><input type="checkbox" id="i-tunes" checked><label for="i-tunes">with their melodies for the FM-1's sequencer</label></p>
           <p class="opt"><input type="radio" name="i-snd" id="i-sndown" value="own"><label for="i-sndown">My own patches</label>
             <button type="button" class="plain small" id="i-sndpick">Choose .syx / .mid</button><input type="file" id="i-sndfile" accept=".syx,.mid,.midi,.bin" hidden> <span class="small" id="i-sndname"></span></p>
           <p class="opt"><input type="radio" name="i-snd" id="i-sndno" value="no"><label for="i-sndno">Nothing</label></p>
-          <p class="small">Only empty banks are filled. Patches already on your FM-1 are never overwritten.</p>
+          <p class="small">Only empty banks and unused patterns are filled. Nothing of yours on the FM-1 is ever overwritten.</p>
+          <details class="small"><summary>How to play the melodies</summary>On the FM-1: press SEQ until you see the pattern launcher (five rows of cells). On row 1, turn SELECT up for its sets. Choose one with K1, press REC to load it, HOME, then PLAY. Hold OCT- and press SEQ to stop. The keys play over the melody. TRANCELEAD also switches part B on (MULTI: CHANNELS). The melodies take 21 of the 32 patterns, 3 drum patterns and 8 of the 16 sets.</details>
         </fieldset>
       </div>
 ''')
     one('const factOn = () => !!FACT && !$i("factopt").hidden && $i("fact").checked;', '''let sndOwn = null;                       /* the player's own file: { name, list } */
 const sndWhat = () => ($i("sndno").checked ? "no" : $i("sndown").checked && sndOwn ? "own" : "demo");
 const sndDemo = () => FACT[0].slots.filter((s) => s);
+const sndSeq = (() => { try { return JSON.parse($("factdata").textContent).tunes || []; } catch (_) { return []; } })();   /* the melodies: { name, bpm, a, b, d, rows } */
+document.querySelectorAll('input[name="i-snd"]').forEach((e) => e.addEventListener("change", () => { $i("tunes").disabled = sndWhat() !== "demo"; }));
 $i("sndpick").addEventListener("click", () => $i("sndfile").click());
 $i("sndown").addEventListener("change", () => { if (!sndOwn) $i("sndfile").click(); });
 $i("sndfile").addEventListener("cancel", () => { if (!sndOwn) $i("fact").checked = true; });
@@ -297,7 +301,7 @@ const factOn = () => !!FACT && !$i("factopt").hidden && sndWhat() !== "no";''')
     # the run: what it says at its end comes from the write
     one('    const total = FACT.reduce((n, B) => n + B.slots.filter((x) => x).length, 0);\n', '''    const own = sndWhat() === "own", list = own ? sndOwn.list : sndDemo(), total = Math.max(1, list.length);
 ''')
-    one('org.writeFactory(FACT, (b, k, n) => {', 'org.writeSounds(list, { own, after, name: own ? sndOwn.name : "InfeKTIr_demo.syx" }, (b, k, n) => {')
+    one('org.writeFactory(FACT, (b, k, n) => {', 'org.writeSounds(list, { own, after, tunes: !own && $i("tunes").checked, name: own ? sndOwn.name : "InfeKTIr_demo.syx" }, (b, k, n) => {')
     one('    sayFn(() => t(after ? "fact_done" : "fact_doneonly"));\n    iLog("factory banks: written and read back");\n',
         '    sayFn(() => (after ? "Firmware installed. " : "") + r.said);\n    iLog("sounds: " + r.said);\n')
     html = html.replace('iLog(`factory banks: bank ', 'iLog(`sounds: bank ').replace('iLog("factory banks: " + ', 'iLog("sounds: " + ')
@@ -313,7 +317,18 @@ const factOn = () => !!FACT && !$i("factopt").hidden && sndWhat() !== "no";''')
     const all = [...Array(nb).keys()], free = all.filter((b) => !has(b)), abc = (l) => l.map(dLetter).join(", ");
     if (!o.own) {
       const names = new Set(all.flatMap((b) => DB.banks[b].slots.filter((x) => x).map((x) => x.name.trim())));
-      if (list.every((s) => names.has(s.name.trim()))) return { ok: true, said: "The demo sounds are on your FM-1 already." };
+      const lack = list.filter((s) => !names.has(s.name.trim()));
+      if (!lack.length) return { ok: true, said: "The demo sounds are on your FM-1 already." + (await tunes(o)) };
+      const at = all.find((b) => DB.banks[b].slots.filter((x) => x && list.some((s) => s.name.trim() === x.name.trim())).length >= 8);
+      if (at !== undefined) {            // (1.0.17's eight are there: only what is new, into free slots of that bank)
+        const gap = DB.banks[at].slots.map((x, k) => (x || DB.banks[at].pending.has(k) ? -1 : k)).filter((k) => k >= 0);
+        if (gap.length < lack.length || DB.banks[at].pending.size) return { ok: true, said: "The demo sounds are on your FM-1 already." };
+        lack.forEach((s, i) => DB.banks[at].pending.set(gap[i], itemOf(s, o.name)));
+        render();
+        const r = await write({ banks: [at], quiet: true, onSlot });
+        if (!r.ok) { DB.banks[at].pending.clear(); render(); return r; }
+        return { ...r, said: "The demo sounds are on your FM-1 already, " + lack.map((s) => s.name.trim()).join(", ") + ` added in bank ${dLetter(at)}.` + (await tunes(o)) };
+      }
       if (o.after && free.length < nb) return { ok: true, said: `Your FM-1 has patches in bank ${abc(all.filter(has))}: left as they are, no demo sounds added.` };
     }
     if (!free.length) return { ok: false, why: "no empty bank left: use the Patches tab to choose the place" };
@@ -323,8 +338,56 @@ const factOn = () => !!FACT && !$i("factopt").hidden && sndWhat() !== "no";''')
     const r = await write({ banks: used, quiet: true, onSlot });
     if (!r.ok) { used.forEach((b) => DB.banks[b].pending.clear()); render(); return r; }
     const left = list.length - put.length;
-    return { ...r, said: `${o.own ? put.length + " of your patches" : "The " + put.length + " demo sounds"} are in bank ${abc(used)}` + (put.length <= 128 ? ` (${dLetter(used[0])}001 to ${dLetter(used[0])}${String(put.length).padStart(3, "0")}).` : ".")
-                         + (left ? ` No room for the other ${left}.` : "") };
+    return { ...r, said: `${o.own ? put.length + " of your patches" : "The demo sounds"} are in bank ${abc(used)}` + (put.length <= 128 ? ` (${dLetter(used[0])}001 to ${dLetter(used[0])}${String(put.length).padStart(3, "0")}).` : ".")
+                         + (left ? ` No room for the other ${left}.` : "") + (o.own ? "" : await tunes(o)) };
+  }
+  // (1.0.19) the demo sounds' melodies: patterns and launcher sets (remote.c 07, 08, 0A, 0B), each only where none was ever used
+  // (the firmware refuses the others too); what it says goes after the sounds' line
+  async function tunes(o) {
+    const L = o.tunes && sndSeq.length ? await link() : null;
+    if (!L) return "";
+    const R = new AskLink(L.input, L.output, RE.parse), un = (h) => Uint8Array.from(atob(h), (c) => c.charCodeAt(0));
+    const ask = async (m, want) => (await R.ask(m, want, 2500)) || R.ask(m, want, 2500);
+    try {
+      const st = await ask(RE.msg(0x0A), (r) => r.cmd === 0x4E);
+      if (!st) return " Their melodies need firmware 1.0.19 or newer.";
+      const bit = (off, k) => st.a[off + ((k / 7) | 0)] >> (k % 7) & 1, none = (off, n) => [...Array(n).keys()].filter((k) => !bit(off, k));
+      const free = { a: none(0, 32), d: none(5, 16), s: none(8, 16) }, have = new Set(), where = new Map();
+      for (let k = 0; k < 16; k++) {     // (the melodies there already: their sets)
+        if (!bit(8, k)) continue;
+        const r = await ask(RE.msg(7, k), (x) => x.cmd === 0x47 && x.a[0] === k);
+        if (!r || r.a[1] !== 0) continue;
+        const rec = RE.unpack(r.a, 4, 192);
+        if (rec[3] & 2) have.add(String.fromCharCode(...rec.slice(76, 86)).trim());
+      }
+      DB.banks.slice(0, nbanks()).forEach((B, b) => B.slots.forEach((x, k) => { if (x && !where.has(x.name.trim())) where.set(x.name.trim(), 256 + b * 128 + k); }));
+      let n = 0, full = 0, bad = 0;
+      const put = async (kind, k, u) => { const r = await ask(RE.msg(0x0B, kind, k, ...RE.pack(u)), (x) => x.cmd === 0x4F && x.a[0] === kind && x.a[1] === k); return !!r && r.a[2] === 0; };
+      const need = (T) => T.a.length + T.b.length, left = sndSeq.filter((T) => !have.has(T.name));
+      if (free.a.length < left.reduce((x, T) => x + need(T), 0)) left.sort((x, y) => need(x) - need(y));   // (short of patterns: the small ones first)
+      for (const T of left) {
+        if (!where.has(T.name) || (T.nameB && !where.has(T.nameB))) continue;
+        const na = T.a.length + T.b.length;
+        if (free.a.length < na || free.d.length < T.d.length || !free.s.length) { full++; continue; }
+        const A = free.a.splice(0, na), D = free.d.splice(0, T.d.length), s = free.s.shift(), rec = new Uint8Array(192), pa = where.get(T.name), pb = T.nameB ? where.get(T.nameB) : null;
+        let ok = true;
+        for (let i = 0; ok && i < na; i++) ok = await put(0, A[i], un(i < T.a.length ? T.a[i] : T.b[i - T.a.length]));
+        for (let i = 0; ok && i < D.length; i++) ok = await put(1, D[i], un(T.d[i]));
+        if (ok) {
+          rec.set([0x4C, 0x53, 2, 2 | (T.b.length ? 1 : 0)]);
+          T.rows.forEach(([a, b, d, m], i) => rec.set([a ? A[a - 1] + 1 : 0, b ? A[T.a.length + b - 1] + 1 : 0, d ? D[d - 1] + 1 : 0, m], 4 + i * 4));
+          rec.set([100, 100, 60, T.bpm - 62], 68);
+          const q = pb === null ? pa : pb;
+          rec.set([pa & 255, pa >> 8, q & 255, q >> 8], 72);
+          [T.name, T.nameB || T.name].forEach((x, i) => [...x.padEnd(10)].forEach((c, k) => { rec[76 + i * 10 + k] = c.charCodeAt(0); }));
+          const r = await ask(RE.msg(8, s, ...RE.pack(rec)), (x) => x.cmd === 0x4C && x.a[0] === s);
+          ok = !!r && r.a[1] === 0;
+        }
+        if (!ok) { bad = 1; break; }
+        n++;
+      }
+      return (n ? ` ${n === 1 ? "1 melody is" : n + " melodies are"} in the pattern launcher's sets.` : "") + (full ? ` No room for ${full === 1 ? "one melody" : full + " melodies"}: too few unused patterns or sets.` : "") + (bad ? " The FM-1 did not take a melody: press \\"Put sounds on the FM-1\\" again with its sequencer stopped." : "");
+    } finally { try { L.output.send(RE.msg(RE.BYE)); } catch (_) { /* gone */ } R.close(); }
   }
   // the factory banks (FACT: [{bank, name, file, slots}]) into the FM-1''')
     one('rename, write, writeFactory,', 'rename, write, writeFactory, writeSounds,')
@@ -397,8 +460,19 @@ def main():
         raise SystemExit(f'{a.template}: the factdata slot is not there')
     fact = None
     if a.demo:                                             # (one bank file, the sounds at 1, 2 ..: their program numbers)
-        raw = b''.join(base64.b64decode(d['b64']) for d in json.loads(pathlib.Path(a.demo).read_text()))
-        fact = {'banks': [{'name': 'Demo sounds', 'file': 'InfeKTIr_demo.syx', 'syx': base64.b64encode(raw).decode('ascii')}]}
+        demo = json.loads(pathlib.Path(a.demo).read_text())
+        syx = [bytearray(base64.b64decode(d['b64'])) for d in demo]
+        nm = lambda m: bytes(m[9 + 240:9 + 250]).decode('ascii').strip()
+        tunes = [{'name': nm(m), **d['seq']} for d, m in zip(demo, syx) if d.get('seq')]
+        for d, m in zip(demo, list(syx)):                  # (a tune's sound for part B: after the eight)
+            if d.get('part2'):
+                b = bytearray(base64.b64decode(d['part2']))
+                b[265] = (b[265] + len(syx) - b[8]) & 127
+                b[8] = len(syx)
+                syx.append(b)
+                next(t for t in tunes if t['name'] == nm(m))['nameB'] = nm(b)
+        fact = {'banks': [{'name': 'Demo sounds', 'file': 'InfeKTIr_demo.syx',
+                           'syx': base64.b64encode(b''.join(syx)).decode('ascii')}], 'tunes': tunes}
     if a.factory:
         fact = {'banks': []}
         for k, f in enumerate(a.factory):

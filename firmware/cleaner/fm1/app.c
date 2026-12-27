@@ -1671,7 +1671,9 @@ static UI_LATE int ln_back(void);
 #define LS_V1 1u                         /* (1.18C27 .. C29: pt in 1.18C29's index, the init patch OLD_PATCH_INIT) */
 #define LS_V2 2u                         /* (1.18C30: in this one; a record of LS_V1 read as one of LS_V2, ls_v1) */
 typedef struct {
-    uint8_t m0, m1, ver, fl;             /* LS_M0, LS_M1, LS_V2 (LS_V1); fl 0 (none yet) */
+    uint8_t m0, m1, ver, fl;             /* LS_M0, LS_M1, LS_V2 (LS_V1); fl (1.0.19, the demo tunes'; 0 the panel's): 1
+                                          * needs part B's sound (LOAD: SINGLE goes to CHANNELS), 2 LOAD leaves the
+                                          * drum kit and the drums' LEVEL as they are */
     uint8_t ln[LN_ROWS][4];              /* the rows as set.ln */
     uint8_t vol[2], dlev, tempo;         /* VOL A, VOL B (0 .. 127), the drums' LEVEL (0 .. DR_LMAX), the tempo's byte + 1 */
     uint8_t pt[2][2];                    /* part A's, part B's patch: its number over all banks (PATCH_N's), low byte first */
@@ -16131,12 +16133,21 @@ static UI_LATE void ls_load(uint32_t k)  /* LOAD: slot k into the launcher */
     ln_reset_run();
     pv_vol[0] = ls_buf.vol[0] & 127u;
     pv_vol[1] = ls_buf.vol[1] & 127u;
-    set.dr_lev = (uint8_t)(ls_buf.dlev > DR_LMAX ? DR_LMAX : ls_buf.dlev);
-    for (i = 0; i < DR_NI; i++) drk.k[i] = kit_valid(&ls_buf.kit.k[i]) ? ls_buf.kit.k[i] : kit_p0(i);
-    drk.drv = (uint8_t)((ls_buf.kit.drv & 15u) < DV_N && (ls_buf.kit.drv >> 4) < DC_N ? ls_buf.kit.drv : DV_WARM);
-    kv.dirty_t = plat_ms() | 1u;         /* (the kit changed: saved as the kit's page's changes are) */
-    dr_level();
-    set_touch();                         /* (the drums' LEVEL: GLO's) */
+    if (!(ls_buf.fl & 2u)) {
+        set.dr_lev = (uint8_t)(ls_buf.dlev > DR_LMAX ? DR_LMAX : ls_buf.dlev);
+        for (i = 0; i < DR_NI; i++) drk.k[i] = kit_valid(&ls_buf.kit.k[i]) ? ls_buf.kit.k[i] : kit_p0(i);
+        drk.drv = (uint8_t)((ls_buf.kit.drv & 15u) < DV_N && (ls_buf.kit.drv >> 4) < DC_N ? ls_buf.kit.drv : DV_WARM);
+        kv.dirty_t = plat_ms() | 1u;     /* (the kit changed: saved as the kit's page's changes are) */
+        dr_level();
+        set_touch();                     /* (the drums' LEVEL: GLO's) */
+    }
+    if ((ls_buf.fl & 2u) && !LN_RUN) lset.rsel = ln.sel = 0;   /* (1.0.19: a demo tune: PLAY from its first row) */
+    if ((ls_buf.fl & 1u) && set.mx_mode == SY_M_SINGLE) {   /* (1.0.19: a tune for both parts, as GLO > MULTI sets it) */
+        all_off_both();
+        set.mx_mode = SY_M_CHANNELS;
+        mx_apply();
+        glo_touch();
+    }
     if (ls_buf.tempo && ls_buf.tempo <= 128u && !sp_runs() && !LN_RUN && ls_buf.tempo != tp_run)
         edit_set(TP_BYTE, ls_buf.tempo - 1u, plat_ms());   /* (stopped: the set's tempo; running: the one running) */
     ia = ls_pnum(&ls_buf, 0u, &chg);

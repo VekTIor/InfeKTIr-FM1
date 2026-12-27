@@ -29,6 +29,12 @@
  *                 4C k st (write) / 4D k st (empty): 0 done, 1 not a set of this format, 2 no such slot, 3 the
  *                 transport runs (STOP FIRST: no flash write while it plays), 4 the flash failed, 5 the panel's own
  *                 write waits (SAVE PENDING). A write is the page's explicit import (its user's click), as SAVE
+ *   (InfeKTIr 1.0.19, hello's flags 16: patterns, the page's explicit write, only where none was ever used)
+ *   page -> FM-1: 0A which are used; 0B kind n PACK(record): kind 0 the arp sequencers' pattern n (sq_pat_t, 308 B),
+ *                 1 the drums' (its first 16 steps: on 22, st 176, neg 22, the time division: 221 B)
+ *   FM-1 -> page: 4E sq(5) dr(3) sets(3): a bit each, 7 a byte, lowest first (used: saved, or edits waiting; the
+ *                 launcher's sets); 4F kind n st: 0 done, 1 not a pattern, 2 no such, 3 the transport runs, 4 the
+ *                 flash failed, 6 in use (never written over)
  *   STAT: part, state (1 edited, 2 a SysEx single, 4 part B can be edited), patch_h patch_l, its tag "A012" (4)
  *   PACK(n bytes): their low 7 bits, then their high bits, 7 a byte (bit i of byte j: byte 7 j + i's bit 7) */
 #define RE_VER 1u
@@ -189,6 +195,80 @@ static UI_LATE void re_sets(const uint8_t *a, uint32_t n)   /* 07, 08, 09: the l
     re_out(m);
 }
 #endif
+#ifdef HYB_MULTI
+static UI_LATE int re_pused(uint32_t kind, uint32_t n)   /* (1.0.19) a pattern saved, or with edits waiting */
+{
+    uint8_t m;
+    if (jr_pats() >> (kind ? n : DR_PATS + n) & 1u) return 1;
+    if (kind)
+        return (plat_store_read(OBJ_DRUM, n * DR_REC + DR_REC - 2u, &m, 1u) == 1 && m == DR_MARK)
+               || (plat_store_read(OBJ_DRUMX + n / DR_XPER, (n % DR_XPER) * DR_XREC + DR_XREC - 2u, &m, 1u) == 1 && m == DR_XMARK);
+    return (plat_store_read(OBJ_SEQ, n * SQ_REC + SQ_N * 4u, &m, 1u) == 1 && m == SQ_MARK)
+           || (plat_store_read(OBJ_SEQX + n / SQ_XPER, (n % SQ_XPER) * SQ_XREC + SQ_XREC - 4u, &m, 1u) == 1 && m == SQ_XMARK);
+}
+static UI_LATE void re_unpack(uint8_t *b, const uint8_t *a, uint32_t n)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) b[i] = (uint8_t)((a[i] & 0x7Fu) | (a[n + i / 7u] >> (i % 7u) & 1u) << 7);
+}
+#define RE_DRN (DR_NI * 2u + DR_NI * SQ_N + DR_NEGH + 1u)
+static UI_LATE uint32_t re_pput(uint32_t kind, uint32_t n, const uint8_t *a, uint32_t len)   /* 0B: its status */
+{
+    const uint32_t rn = kind ? RE_DRN : (uint32_t)sizeof(sq_pat_t);
+    uint32_t i, k;
+    if (kind > 1u || n >= (kind ? DR_PATS : SQ_PATS)) return 2;
+    if (len != rn + (rn + 6u) / 7u) return 1;
+    if (sp_runs()) return 3;
+    if (re_pused(kind, n)) return 6;
+    if (kind) {
+        uint8_t b[RE_DRN];
+        dr_pat_t d;
+        re_unpack(b, a, rn);
+        if (b[RE_DRN - 1u] >= SQ_NDIV) return 1;
+        dr_defaults(&d, 0, 0);
+        for (i = 0; i < DR_NI; i++) {
+            d.on[0][i] = (uint16_t)(b[2u * i] | b[2u * i + 1u] << 8);
+            d.neg[0][i] = (uint16_t)(b[DR_NI * (2u + SQ_N) + 2u * i] | b[DR_NI * (2u + SQ_N) + 2u * i + 1u] << 8);
+            for (k = 0; k < SQ_N; k++) d.st[0][i][k] = b[DR_NI * 2u + i * SQ_N + k];
+        }
+        d.div = b[RE_DRN - 1u];
+        if (dr_parts(&d, n, 1u, store_stage) | store_flush()) return 4;
+        if (set.dr_pat == n) dr_load(n);
+    } else {
+        sq_pat_t q;
+        re_unpack((uint8_t *)&q, a, rn);
+        if (q.mark != SQ_MARK || q.div >= SQ_NDIV || q.lc >= SQ_NLC || !sq_valid(&q, 0, SQ_NMAX)) return 1;
+        q.pad &= SQ_PADX;
+        if (sq_store(&q, n, q.lc ? 3u : 1u)) return 4;
+        for (i = 0; i < SQ_NI; i++)      /* (the one a sequencer holds: taken as PATTERN takes it) */
+            if ((i ? set.sqb_pat : set.sq_pat) == n) {
+                sq_load_to(&sqpa[i], n);
+                sq_cut[i] = 1u;
+                un_load(1u + i);
+            }
+    }
+    ui.d_rows = 1;
+    return 0;
+}
+static UI_LATE void re_pats(const uint8_t *a, uint32_t n)   /* 0A, 0B */
+{
+    uint8_t *f = re_fr;
+    uint32_t m = re_hdr(f, a[0] == 0x0Au ? 0x4Eu : 0x4Fu), i;
+    if (a[0] == 0x0Au) {
+        const uint32_t s = ls_full();
+        for (i = 0; i < 11u; i++) f[m + i] = 0;
+        for (i = 0; i < SQ_PATS; i++) if (re_pused(0, i)) f[m + i / 7u] |= (uint8_t)(1u << (i % 7u));
+        for (i = 0; i < DR_PATS; i++) if (re_pused(1, i)) f[m + 5u + i / 7u] |= (uint8_t)(1u << (i % 7u));
+        for (i = 0; i < LS_SLOTS; i++) if (s >> i & 1u) f[m + 8u + i / 7u] |= (uint8_t)(1u << (i % 7u));
+        re_out(m + 11u);
+        return;
+    }
+    f[m] = n > 1u ? a[1] & 0x7Fu : 0x7Fu;
+    f[m + 1u] = n > 2u ? a[2] & 0x7Fu : 0x7Fu;
+    f[m + 2u] = (uint8_t)(n > 3u ? re_pput(a[1], a[2], a + 3, n - 3u) : 1u);
+    re_out(m + 3u);
+}
+#endif
 static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7D 52 45) */
 {
     uint8_t *f = re_fr;
@@ -204,7 +284,7 @@ static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7
         f[k++] = RE_VER;
         f[k++] = (uint8_t)(
 #ifdef HYB_MULTI
-            1u | 8u |                    /* (8: the launcher's sets, 07 .. 09) */
+            1u | 8u | 16u |              /* (8: the launcher's sets, 07 .. 09; 16: patterns, 0A, 0B) */
 #endif
 #ifdef HYB_SHIMMER
             (SHX_LIVE ? 2u : 0u) |       /* (1.04: none with Bluetooth on in the Bluetooth two-part build) */
@@ -242,6 +322,7 @@ static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7
     if (c == 0x06u) { undo_step(); re_say(0x46); return; }
 #ifdef HYB_MULTI
     if (c >= 0x07u && c <= 0x09u) { re_sets(a, n); return; }
+    if (c == 0x0Au || c == 0x0Bu) { re_pats(a, n); return; }
 #endif
 }
 #if HYB_REMOTE_LV

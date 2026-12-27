@@ -3,7 +3,7 @@
 # InfeKTIr-FM1
 
 *A Virus TI inspired fork of [InfeKt-FM1](https://github.com/j0kerpack/InfeKt-FM1), the virtual analog synthesizer
-firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.18, an early build tested on one device: errors are possible.
+firmware for the M-VAVE FM-1 by J0KERPACK.* Version 1.0.19, an early build tested on one device: errors are possible.
 
 InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from there: it converts the complete TI's
 512-byte singles and plays as much of what they use as the FM-1's processor and memory allow.
@@ -31,6 +31,9 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 - Its own look: logo, colours, boot screen and site.
 - A **Live** tab on the site: the firmware itself in the browser, with eight demo sounds and your own `.syx` / `.mid` files.
 - **Eight demo sounds**, put on an FM-1 without patches after installing (or your own file, or nothing: your choice).
+- **Their melodies for the FM-1's own sequencer**: patterns and one pattern launcher set per sound, written only where the
+  FM-1 has unused ones (21 of 32 patterns, 3 of 16 drum patterns, 8 of 16 sets). On the FM-1: SEQ until the launcher shows,
+  SELECT up from row 1 for the sets, K1 chooses, REC loads, HOME, PLAY; hold OCT- and press SEQ to stop.
 
 ## What is different from InfeKt-FM1, and what is missing
 
@@ -74,7 +77,7 @@ in `downloads/` as built), then:
         --lang en --brand infektir --demo ../../fm1/web/emu/live_demo.json      # the installer page
     cd firmware/cleaner/fm1 && sh build_live.sh live.html  # the Live tab's page (emcc, or pip install ziglang)
 
-The package's identity is `FM-1_2005` followed by the version (1.0.18: `FM-1_2005010018`).
+The package's identity is `FM-1_2005` followed by the version (1.0.19: `FM-1_2005010019`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 

@@ -313,3 +313,12 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
 - 1.0.17 went public on 2026-12-27 (the owner's commit f5b7e1c). 1.0.18 (same day): only the logo's colours, by the owner: the
   fill in a gradient 3C3C3C to 2D2D2D, all that was white (outline and letters) in CECECF to B7B7B9
   (tools/splash/logo_colours.py, from 1.0.17's pictures); on the boot screen, the site and the README. Not on a device yet.
+- 1.0.18 went public on 2026-12-27 (the owner's commit 311cabb). 1.0.19 (same day; the owner: "can't they be written as a sequencer pattern
+  for these patches?", yes to all eight with the short track): remote.c 0A / 0B (which patterns are used; one written, refused where
+  one was ever used or has edits waiting; hello flag 16), the launcher set's fl (1: part B's sound needed, SINGLE goes to CHANNELS;
+  2: a demo tune, the drum kit and drum LEVEL stay, the cursor to row 1). make_demo.mjs tune(): the patterns from the Live tab's
+  phrases; make_page.py tunes(): the installer's part, with the box "with their melodies". A ninth sound, TRANCEBASS. Acid Line's own
+  cutoff 40 to 62 (a pattern moves no controller; the Live tab's sweep is its own). The track: eight bars of the drop, no pumping.
+  Checked: twelve whole installs on a simulated FM-1, the page's own messages fed to the firmware simulator, all eight sets loaded
+  and played there by the panel's keys, notes right; 24 of 24 refused the second time; 37 FM-1 scripts, 51 S3. Image 458,044 B.
+  The owner tested it on his FM-1 (2026-12-27: "tested"; no CPU figures given).

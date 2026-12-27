@@ -77,3 +77,4 @@ footer a { color: #f0ecff; }
 .sndopt { margin: 4px 0 10px; padding: 6px 12px 4px; border: 1px solid #888890; border-radius: 6px; } .sndopt legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: #282828; }
 .sndopt .opt { align-items: center; margin: 0 0 5px; flex-wrap: wrap; gap: 6px 10px; } .sndopt .opt input[type=radio] { margin: 0; } .sndopt > .small { margin: 0 0 6px; }
 .factwarn, .facthas { display: none !important; }
+.sndopt .opt.sub { margin-left: 26px; } .sndopt details { margin: 0 0 8px; } .sndopt summary { cursor: pointer; }

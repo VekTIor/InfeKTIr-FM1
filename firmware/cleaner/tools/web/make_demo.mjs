@@ -23,7 +23,7 @@ const S = [
     { 17: 72, 18: 50, 22: 72, 23: 58, 26: 68, 33: 64, 40: 84, 59: 62, 60: 64, 61: 127, 63: 72, 67: 78, 68: 0, 74: 66, 75: 67, 105: 58, 106: 22, 107: 50, 108: 70, 91: 98, 212: 4, 213: 64, 214: 27, 215: 90, 216: 62, 217: 90, 218: 110 },   // (212 on: the phaser)
     { 30: 1, 35: 1, 19: 3, 20: 100, 21: 34, 25: 44, 22: 80, 1: 1, 2: 72, 3: 3, 4: 92, 5: 48, 6: 58 }],  // (the drive: the bigger model's soft clip, its mix C72 at full; mode 4: a held note under the next one slides, its envelopes go on)
   ["ACID LINE", "A 303-style line: slides, accents, squelch", "low notes, one over the other to slide",
-    { 17: 64, 94: 4, 5: 36, 40: 40, 41: 64, 42: 106, 44: 62, 46: 64, 51: 0, 36: 127, 54: 0, 55: 45, 56: 0, 57: 64, 58: 45, 59: 0, 60: 64, 61: 127, 63: 6, 91: 127,
+    { 17: 64, 94: 4, 5: 36, 40: 62, 41: 64, 42: 106, 44: 62, 46: 64, 51: 0, 36: 127, 54: 0, 55: 45, 56: 0, 57: 64, 58: 45, 59: 0, 60: 64, 61: 127, 63: 6, 91: 127,
       182: 98, 188: 84, 228: 12, 229: 70, 112: 1, 113: 12, 114: 70, 115: 40, 117: 64, 119: 64 }, { 72: 127 }],
   ["SOLID BASS", "Two oscillators and a sub", "C1 to C3",
     { 17: 64, 22: 127, 25: 64, 26: 74, 33: 58, 34: 90, 40: 66, 42: 16, 44: 92, 54: 0, 55: 58, 56: 20, 58: 24, 59: 0, 61: 127, 63: 14, 36: 90, 91: 120 }, {}],
@@ -99,4 +99,46 @@ const single = (name, a, c, k = 0) => {
   f[265] = s & 127;
   return Buffer.from(f).toString("base64");
 };
-writeFileSync(process.argv[2], JSON.stringify(S.map(([name, about, keys, a, c], k) => ({ name, about, keys, phrase: P[name], b64: single(name, a, c, k), ...(B2[name] ? { part2: single(...B2[name]) } : {}) }))));
+// (1.0.19) the phrases for the FM-1's own sequencer: patterns (app.c sq_pat_t, 308 bytes; the drums' first 16 steps as remote.c takes
+// them, 221) and one launcher set each (rows, tempo, the parts' sounds). A step holds one event: a note, or a chord with one length
+// and one loudness; a pattern 8 chords; no controllers. The track: its eight bars of the drop, a pattern a bar
+const BASE_N = 60, LEN = (i) => (i < 2 ? 2 << i : i <= 17 ? (i - 1) * 8 : (i - 13) * 32);
+function arp(notes, lc) {
+  const b = new Uint8Array(308), at = new Map(), chs = [];
+  for (let k = 0; k < 64; k++) b.set([1, 0, 2, 100], k * 4);     // (off: a note, 1/16)
+  for (const [t, n, l, v] of notes) at.set(t, [...(at.get(t) || []), [n, l, v]]);
+  for (const [t, e] of at) {
+    if (t % 1 || t >= 16 << lc) throw new Error("a step off the grid");
+    const ns = [...new Set(e.map((x) => x[0]))].sort((x, y) => x - y), l = Math.max(...e.map((x) => x[1])), v = Math.max(...e.map((x) => x[2]));
+    const want = l > 1 ? Math.min(Math.ceil(l) * 8, 8 * (16 << lc)) : l * 8;      // (more than a step: whole ones, so that slides overlap)
+    let i = 0; for (let k = 0; k <= 29; k++) if (Math.abs(LEN(k) - want) < Math.abs(LEN(i) - want)) i = k;
+    if (ns.length === 1) { b.set([0x81, (ns[0] - BASE_N) & 255, i, v], t * 4); continue; }
+    const key = ns.join(); let c = chs.indexOf(key);
+    if (c < 0) { c = chs.push(key) - 1; if (c > 7 || ns.length > 6) throw new Error("too many chords"); ns.forEach((n, k) => (b[260 + c * 6 + k] = n - BASE_N + 64)); }
+    b.set([0x8A, c, i, v], t * 4);
+  }
+  b.set([0x53, 2, lc, 8], 256);                                  // (saved, 1x, the length, PLAY OVER: the keys play over it)
+  return b;
+}
+const DRUM = { 36: 0, 38: 1, 39: 6, 42: 7, 46: 8, 49: 9 };         // (BD SD CP CH OH CY)
+function drums(notes) {
+  const b = new Uint8Array(221); b.fill(4 << 2, 22, 198); b[220] = 2;
+  for (const [t, n, , v] of notes) { const i = DRUM[n]; b[2 * i + (t >> 3)] |= 1 << (t & 7); b[22 + i * 16 + t] = (v >= 115 ? 2 : v >= 80 ? 1 : 0) | 4 << 2; }
+  return b;
+}
+const b64 = (u) => Buffer.from(u).toString("base64");
+function tune(p) {
+  const T = { bpm: p.bpm, a: [], b: [], d: [], rows: [] }, add = (l, u) => { const x = b64(u), i = l.indexOf(x); return i < 0 ? l.push(x) : i + 1; };
+  if (p.notes.every((n) => !n[4])) {                             // (one part: one pattern, its first round; repeated)
+    const all = arp.bind(null), first = p.len > 64 ? p.notes.filter((n) => n[0] < 16) : p.notes, len = p.len > 64 ? 16 : p.len;
+    if (p.len > 64) for (const n of p.notes) if (!first.some((m) => m[0] === n[0] % 16 && m.slice(1, 4).join() === n.slice(1, 4).join())) throw new Error("not one round");
+    T.rows.push([add(T.a, all(first, Math.log2(len / 16))), 0, 0, 1]);
+    return T;
+  }
+  for (let r = 4; r < 12; r++) {
+    const bar = (c) => p.notes.filter((n) => (n[4] || 0) === c && n[0] >= r * 16 && n[0] < r * 16 + 16).map(([t, ...x]) => [t - r * 16, ...x]);
+    T.rows.push([add(T.a, arp(bar(0), 0)), add(T.b, arp(bar(1), 0)), add(T.d, drums(bar(9))), 2]);
+  }
+  return T;
+}
+writeFileSync(process.argv[2], JSON.stringify(S.map(([name, about, keys, a, c], k) => ({ name, about, keys, phrase: P[name], seq: tune(P[name]), b64: single(name, a, c, k), ...(B2[name] ? { part2: single(...B2[name]) } : {}) }))));

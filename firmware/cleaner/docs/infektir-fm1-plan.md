@@ -310,3 +310,6 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
   Decision: after an install they go onto the FM-1 by default, unless the player chooses own patches or nothing; empty banks
   only, an FM-1 with patches is left as it is. This replaces "no factory patches". Decision: the firmware hub is for later.
   Checked: 37 FM-1 scripts as before, simulated installs (test_sounds.mjs), tables, Live tab. Not on a device yet.
+- 1.0.17 went public on 2026-12-27 (the owner's commit f5b7e1c). 1.0.18 (same day): only the logo's colours, by the owner: the
+  fill in a gradient 3C3C3C to 2D2D2D, all that was white (outline and letters) in CECECF to B7B7B9
+  (tools/splash/logo_colours.py, from 1.0.17's pictures); on the boot screen, the site and the README. Not on a device yet.

@@ -74,7 +74,7 @@ in `downloads/` as built), then:
         --lang en --brand infektir --demo ../../fm1/web/emu/live_demo.json      # the installer page
     cd firmware/cleaner/fm1 && sh build_live.sh live.html  # the Live tab's page (emcc, or pip install ziglang)
 
-The package's identity is `FM-1_2005` followed by the version (1.0.17: `FM-1_2005010017`).
+The package's identity is `FM-1_2005` followed by the version (1.0.18: `FM-1_2005010018`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 

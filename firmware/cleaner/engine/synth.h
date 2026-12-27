@@ -480,6 +480,7 @@ int sy_note_voices(const sy_synth *s);   /* (after 1.18C34) the voices a note st
                                          * the caps: UNISON MAX / MONO UNI MAX), for a firmware's governor floor */
 int sy_shed(sy_synth *s, int n, int nb);   /* (the overload guard's: n voices faded out over nb blocks, the released
                                                  * ones first, the quietest first; the count taken) */
+extern volatile uint8_t sy_uni_lim;       /* (InfeKTIr 1.0.25) a firmware's limit of a note's unison voices, 0 none (app.c GOV_MEM) */
 extern volatile uint8_t sy_bud;           /* (synth.c, 1.18C49) a firmware's budget acts: no voice over the cap */
 extern volatile uint8_t sy_fx_why;        /* (sy_fx.c, 1.19.44) part A's effects: 'R' at rest, else the letter of what
                                            * kept them awake last (0: nothing seen yet; sy_fx.c lists them) */

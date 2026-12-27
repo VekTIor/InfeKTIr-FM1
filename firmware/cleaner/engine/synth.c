@@ -131,8 +131,19 @@ static const float CLK_Q[20] = {0, 0.0625f, 0.125f, 0.25f, 0.5f, 1, 2, 0.1875f, 
 #ifndef LFO2_PH0
 #define LFO2_PH0 0.52736f
 #endif
-#ifndef LFO3_PH0
-#define LFO3_PH0 0.86f
+#ifndef LFO3_PH0                        /* (1.27.16) MEASURED (tools/measure/lfo_gaps.py dir, black box): LFO 3 runs free
+                                         * from the instrument's start, through notes and patch loads, and its shapes'
+                                         * polarity is LFO 1's (the saw falls, the square high in the saw's upper half);
+                                         * the reference's phase at its start 0.536 (a falling saw on osc 1's pitch read
+                                         * at three rates and two note times: 0.536 + 0.22 s x rate, LFO 1 free alike:
+                                         * 0.509 + 0.215 s). Until 1.27.15 0.86 (read on the earlier instrument): a
+                                         * square started high at the lab's first note, the reference's low. The
+                                         * reference's start lies 0.14 s before the engine's in the lab, for LFO 1 / 2 as
+                                         * well (not modelled) */
+#define LFO3_PH0 0.536f
+#endif
+#ifndef L3_PW
+#define L3_PW 0.975f                    /* LFO 3 on the pulse widths: pw steps per amount step (voice_block) */
 #endif
 
 #ifndef MX_RND
@@ -177,6 +188,7 @@ static const float CLK_Q[20] = {0, 0.0625f, 0.125f, 0.25f, 0.5f, 1, 2, 0.1875f, 
 #ifndef PW_PH_K
 #define PW_PH_K 0.38f
 #endif
+#define PW_PH_R0 (1.f / 1024.f)         /* (pw_ph: the tick clock's floor; 1.27.17, not a measured number: a guard) */
 /* CLEANER: the oscillators' phases at a note-on (the phase hand-over). This engine's own code, built to the behaviour
  * measured on the development engine as a black box (tools/measure/ph_meas.py, ph_null.py; PROVENANCE.md "phase hand-over"):
  *  - a voice released keeps its three phases (as they are at the release) in a table of PT_N entries, each with a
@@ -495,7 +507,12 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
         if (s->wt[wo].stale || s->wt[2].stale) s->wt[wo].id = s->wt[2].id = -1;   /* (a frame of theirs written anew) */
         if (!(s->wt[wo].id >= b0 && s->wt[wo].id < b0 + n && s->wt[2].id >= b0 && s->wt[2].id < b0 + n && s->wt[wo].id != s->wt[2].id)) {
             s->wtl_req[0] = s->wtl_req[1] = 0;
-            id[wo] = b0; id[2] = b0 + 1;
+            {   /* (1.0.25: the pair the patch's index stands at, not the row's first two: those were left at the first
+                 * note, whose start then paid for building its own two beside its voices) */
+                int k = (int)((float)s->patch[wo ? O2_SHAPE : O1_SHAPE] * (1.f / 127.f) * (float)(n - 1));
+                if (k > n - 2) k = n - 2;
+                id[wo] = b0 + k; id[2] = id[wo] + 1;
+            }
             for (i = wo; i < 3; i += 2 - wo)
                 if (s->wt[i].id != id[i]) {
                     sy_waves_build(&s->wt[i], id[i]); s->wt[i].id = (int16_t)id[i]; s->wt[i].stale = 0;
@@ -753,6 +770,7 @@ static void env_start(sy_env_t *e)
     e->al0 = e->lvl;
 }
 
+#define LFO_CLKD(s, i) ((unsigned)((s)->patch[(i) ? B_CLK_L2 : B_CLK_L1] - 1) < 19u)   /* (LFO 1 / 2 clocked) */
 static void lfo_trigger(sy_lfo_t *l)
 {
     l->ph = 0.f;
@@ -1370,6 +1388,7 @@ static SY_NSL void uni_fade(sy_synth *s, sy_voice_t *w, int nb, int comp)
  * never runs more voices than its budget allows (the new note starts as the old fades end, ~15 ms later, as
  * REL_FADE's). 0 (as shipped by the engine; the firmware sets it only while its budget acts): as 1.18C48 */
 volatile uint8_t sy_bud;
+volatile uint8_t sy_uni_lim;
 static SY_NSL sy_voice_t *uni_spare(sy_synth *s, int over)   /* a free voice of the part (over: one that takes the
                                          * place of a voice fading out, UNI_OVER over the cap at most; with sy_bud
                                          * none over it), 0 none */
@@ -1527,15 +1546,19 @@ static SY_NSL void voice_start(sy_synth *s, sy_voice_t *v, int key, int vel, int
         (void)others;                   /* (a voice added to sounding ones: its free LFOs' phase at its first block,
                                          * CLN_LFO_TAB) */
         v->lfo[i].rng = v->rng + (uint32_t)i * 977u;
-        if (trig) {                     /* key trigger: the byte is the start phase, (B - 2) / 128 of a cycle (MEASURED
-                                         * on LFO 1 and 2, B 1-127, rates 40 and 64: tools/measure/fm_law.py trig;
-                                         * B 1 = 127 / 128; the reference ~8 ms later still, not modelled); until
-                                         * 1.19.23 every value started at 0 */
+        if (trig) {                     /* key trigger: the byte is the start phase, (B - 1) / 128 of a cycle; until
+                                         * 1.19.23 every value started at 0. MEASURED 1.27.17 (tools/measure/
+                                         * assign_gaps.py lst, black box: a falling saw on osc 1's pitch, rates 0-60,
+                                         * B 1 / 2 / 64): the phase at the note is (B - 1) / 128 - 0.0007 - 9.5 ms x the
+                                         * rate; the engine's own pipeline gives 7.2 ms of that. Before: (B - 2) / 128
+                                         * (read at rates 40 and 64 only, where the 9.5 ms look like a 128th): at slow
+                                         * rates a 128th of a long cycle too early (rate 0: 2 s; a square began low) */
             lfo_trigger(&v->lfo[i]);
-            v->lfo[i].ph = (float)((trig + 126) & 127) * (1.f / 128.f);
+            v->lfo[i].ph = (float)((trig + 127) & 127) * (1.f / 128.f);
         }
         v->lfo[i].done = 0;
-        if ((i == 0 && s->patch[L1_ENV]) || (i == 1 && s->patch[L2_ENV])) lfo_trigger(&v->lfo[i]);
+        if (((i == 0 && s->patch[L1_ENV]) || (i == 1 && s->patch[L2_ENV])) && (trig || !LFO_CLKD(s, i))) lfo_trigger(&v->lfo[i]);
+                                        /* (1.27.16: a clocked one in envelope mode keeps the free phase: voice_block) */
     }
 #ifdef CLN_LFO_TAB
     v->lfo_pend = (uint8_t)!keep;       /* (decided at the voice's first block, see sy_render) */
@@ -1553,8 +1576,8 @@ static SY_COLD __attribute__((noinline)) void leg_lfo(sy_synth *s, sy_voice_t *v
     int i;
     for (i = 0; i < 2; i++) {
         const int trig = s->patch[i ? L2_TRIG : L1_TRIG];
-        if (trig) { lfo_trigger(&v->lfo[i]); v->lfo[i].ph = (float)((trig + 126) & 127) * (1.f / 128.f); }
-        if (s->patch[i ? L2_ENV : L1_ENV]) lfo_trigger(&v->lfo[i]);
+        if (trig) { lfo_trigger(&v->lfo[i]); v->lfo[i].ph = (float)((trig + 127) & 127) * (1.f / 128.f); }
+        if (s->patch[i ? L2_ENV : L1_ENV] && (trig || !LFO_CLKD(s, i))) lfo_trigger(&v->lfo[i]);
     }
 }
 #ifdef SY_UNI_CAP
@@ -1588,6 +1611,7 @@ static SY_NSL int uni_cap(const sy_synth *s, int n, int key)
             if (!lim || lim > room) lim = room;
         }
     }
+    if (sy_uni_lim && (!lim || lim > sy_uni_lim)) lim = sy_uni_lim;
     return lim && n > lim ? lim : n;
 }
 #endif
@@ -1815,6 +1839,14 @@ SY_COLD static void note_on(sy_synth *s, int key, int vel)
 #ifdef SY_UNI_CAP
     if (np > s->max_voices) np = s->max_voices;
 #endif
+#endif
+#ifdef SY_UNI_CAP
+    if (sy_uni_lim) {                   /* (InfeKTIr 1.0.25: a patch known to be dearer than the block: the released
+                                         * notes' tails end as a new one starts, within two blocks as the guard's do. A
+                                         * three-second release under each tap doubled the voices until the guard acted) */
+        int k;
+        for (k = 0; k < SY_NV(s); k++) if (s->v[k].on && !s->v[k].gate && !s->v[k].ufade) uni_fade(s, &s->v[k], 2, 1);
+    }
 #endif
     s->held[key] = 1;
     if (mono_mode(s)) {
@@ -2662,10 +2694,47 @@ SY_COLD static void arp_step(sy_synth *s)
 #else
 #define LFO_SH_ATTR
 #endif
+#ifndef LS_A16
+/* the saw's curve below symmetry 64: its exponent at the bytes 0, 16, 32, 48 (64: 0, straight), linear between */
+#define LS_A16 {3.884f, 2.226f, 1.219f, 0.296f, 0.f}
+#endif
+LFO_SH_ATTR static float lfo_shape(const sy_lfo_t *l, float ph, int shape, float sym);
+/* (1.27.19) the symmetry byte b (sym = 0.5 + (b - 64) / 126, the matrix's offset in it) on the sine, the falling saw and
+ * the waves; never at 64 (lfo_shape: the same bits as before there). MEASURED (tools/measure/lfo_symw.py, black box: LFO 1
+ * on osc 1's pitch, rate 40, one cycle 2.86 s, the contour against the byte at 0-127): above 64 the sine and the saw are
+ * scaled by 64 / (128 - b) and clipped to +-1 (b 80 / 96 / 104 / 112 / 120: 1.338 / 2.001 / 2.668 / 3.993 / 7.84
+ * read on the sine, 1.340 / 2.006 / 2.670 / 4.005 / 7.96 on the saw; the period kept), the waves unchanged; below 64
+ * the saw bends, 1 - 2 (1 - e^(-a ph)) / (1 - e^(-a)) (rms 0.008 of the swing; a at 0-64 every 4 fitted: piecewise
+ * linear with breaks at 16, 32 and 48, LS_A16), the waves read only the first b / 64 of their table over the cycle
+ * (0.2525 / 0.5000 / 0.7500 at 16 / 32 / 48 on waves 6, 12, 40), the sine bends to the triangle (as before: the
+ * curve of 1.27.16). Square and triangle: lfo_shape; S&H and glide do not move. Until 1.27.18 the saw and the waves
+ * ignored the byte and the sine above 64 took a soft curve (k = (sym - 0.5) 60) of the earlier instrument. In the
+ * flash: only a patch with the byte off 64 */
+static SY_LATE float lfo_symw(const sy_lfo_t *l, float ph, int shape, float sym)
+{
+    const float d = sy_clampf((sym - 0.5f) * 126.f, -64.f, 63.f);   /* (b - 64) */
+    float x = shape == 2 ? 1.f - 2.f * ph : -FCOS2PI(ph);   /* (the flash's copy: the same polynomial) */
+    if (shape >= 6) return SY_FAR(lfo_shape)(l, d < 0.f ? ph * (64.f + d) * (1.f / 64.f) : ph, shape, 0.5f);
+    if (d > 0.f) return sy_clampf(x * 64.f / (64.f - d), -1.f, 1.f);
+    if (shape == 2) {
+        static const float A[5] = LS_A16;
+        const float b = (64.f + d) * (1.f / 16.f);
+        const int i = b >= 4.f ? 3 : (int)b;
+        const float a = A[i] + (b - (float)i) * (A[i + 1] - A[i]);
+        return a < 1e-4f ? x : 1.f - 2.f * (1.f - FEXP2(-1.44269504f * a * ph)) / (1.f - FEXP2(-1.44269504f * a));
+    }
+    {
+        float tr = ph < 0.5f ? -1.f + 4.f * ph : 3.f - 4.f * ph;
+        float m = sy_minf((0.5f - sym) * 2.f, 1.f);   /* (sym from -0.008 at byte 0: not clamped by the
+                                         * callers since 1.27.16, the square needs byte 0 apart from 1) */
+        return x + m * (tr - x);
+    }
+}
 LFO_SH_ATTR static float lfo_shape(const sy_lfo_t *l, float ph, int shape, float sym)   /* sym 0..1 (0.5 = symmetric);
                                          * ph: the phase read (l->ph, or a clocked LFO's own) */
 {
     float y;
+    if (sym != 0.5f && (shape == 0 || shape == 2 || (shape >= 6 && sym < 0.5f))) return SY_FAR(lfo_symw)(l, ph, shape, sym);
     switch (shape) {
     case 1: {                           /* triangle, the peak at sym */
         float pk = sy_clampf(sym, 0.0001f, 0.9999f);
@@ -2673,7 +2742,13 @@ LFO_SH_ATTR static float lfo_shape(const sy_lfo_t *l, float ph, int shape, float
         break;
     }
     case 2: y = 1.f - 2.f * ph; break;  /* saw, falling */
-    case 3: y = ph < 0.5f ? 1.f : -1.f; break;   /* high while the triangle rises (open.json lfo23) */
+    case 3: y = ph < 0.5f + (sym - 0.5f) * (126.f / 128.f) ? 1.f : -1.f; break;   /* high while the triangle rises
+                                         * (open.json lfo23), for the symmetry byte's 128th of the cycle (b / 128:
+                                         * sym's (b - 64) / 126 rescaled; 0 never high). MEASURED (1.27.16,
+                                         * tools/measure/lfo_gaps.py sym, black box: LFO 1's square on osc 1's pitch,
+                                         * the byte 0-127 static and through the matrix, dest 44: the high share 0.0629 /
+                                         * 0.2510 / 0.5020 / 0.7466 / 0.9412 at 8 / 32 / 64 / 96 / 120, the period
+                                         * unchanged); until 1.27.15 always half */
     case 4: y = l->sh_to; break;        /* sample & hold */
     case 5: y = l->sh_from + l->ph * (l->sh_to - l->sh_from); break;   /* sample & glide: on the phase that draws
                                          * (l->ph wraps: lfo_advance). 0.91: the read phase ph of a clocked LFO (half a
@@ -2690,20 +2765,26 @@ LFO_SH_ATTR static float lfo_shape(const sy_lfo_t *l, float ph, int shape, float
             y = w[i & 63] + fr * (w[(i + 1) & 63] - w[i & 63]);
             break;
         }
-        {                               /* sine, bent by the symmetry */
-        float sn = -sy_cos2pi(ph);
-        if (sym < 0.5f) {
-            float tr = ph < 0.5f ? -1.f + 4.f * ph : 3.f - 4.f * ph;
-            float m = (0.5f - sym) * 2.f;
-            y = sn + m * (tr - sn);
-        } else {
-            float k = (sym - 0.5f) * 60.f;
-            y = sn * (1.f + k) / (1.f + k * sy_absf(sn));
-        }
+        y = -sy_cos2pi(ph);             /* sine (the symmetry: lfo_symw) */
         break;
     }
-    }
     return y;
+}
+
+/* (1.27.16) the envelope mode's one cycle: the free rate's frequency (lfo_hz) times g(rate), g from 1.52 at rate 0
+ * through 1.70 (8-16), 1.94 (64), 2.03 (80) to 3.20 at 112, straight between the multiples of 8; clocked (B 146 /
+ * 147 / 149 = 1-19) the clock's own cycle, g = 1. ENV_G: (g - 1.5) x 64 at 0, 8, .. 128. MEASURED
+ * (tools/measure/lfo_gaps.py envt, black box: a falling saw in envelope mode on osc 1's pitch, its line fitted, at
+ * 0-116 every 8 against the engine's own cycle; clocked 4 / 6 / 9 / 13 at the tempo: the clock's period, at rates 20
+ * and 100 alike); 120 read only roughly (the cycle 2-3 blocks: 4.5), 128 ASSUMED. Until 1.27.15 g = 2 throughout
+ * (mod.json lfo1_envmode): the cycle 12 % short at rate 30, 10 % long at 90, clocked half as long */
+static const uint8_t ENV_G[17] = {2, 12, 13, 18, 19, 23, 22, 25, 28, 31, 34, 41, 49, 67, 109, 192, 255};
+SY_CTLI static float env_g(float r, int ck)
+{
+    int i = (int)(r * 0.125f);
+    float f = r * 0.125f - (float)i;
+    if (ck >= 1 && ck <= 19) return 1.f;
+    return 1.5f + ((float)ENV_G[i] + f * (float)(ENV_G[i + 1] - ENV_G[i])) * (1.f / 64.f);
 }
 
 SY_CTLI static void lfo_advance(sy_lfo_t *l, float hz, float dt, int envmode)
@@ -3592,16 +3673,23 @@ static uint8_t ctl_oth[SY_MAX_VOICES];
  * bc: values of the patch (pv, patch) and the rate alone, the same for every voice: filled once per block in
  * sy_render (blk_cache), before the voices' blocks, which may run on two cores; voice_block only reads it.
  * vc: per voice (and the static path's), keyed by the voice's own inputs: only that voice's block touches its entry. */
+enum { LF_ENV = 1, LF_TRG = 2, LF_CLKD = 4, LF_EM1 = 8, LF_MONO = 16 };   /* (bc.lf: envelope mode, key trigger,
+                                         * clocked and not triggered, the one-shot envelope cycle, the part's LFO) */
+#if HYB_MTUNE
+float sy_mtune;                         /* (1.31.6) MASTER TUNE, semitones (synth.h) */
+#endif
 static struct sy_bc {
-    float fs, col, vfe1, pvol, fade;    /* the keys */
+    float fs, col, vfe1, vfe2, pvol, fade;   /* the keys */
     int punch;
     float olp_a, olp_b, op7;            /* by the rate: the oscillators' roll-off, onepole_a(19.7) */
     int n_mode;                         /* the noise colour */
     float n_lpa, n_lpb, n_hpa, n_gain, nf_gain;
-    float vd1;                          /* velocity -> filter envelope 1: the amount's share, signed */
+    float vd1, vd2;                     /* velocity -> filter envelope 1, 2: the amount's share, signed */
     float pg_base;                      /* patch_gain(pv[PATCH_VOL]) */
     float pk;                           /* the punch's size */
     float fd, fr;                       /* LFO 3's fade delay and rise */
+    float bend;                         /* (1.27.18) the part's bend in semitones, every block (1.31.6: MASTER TUNE in it) */
+    uint8_t lf[3];                      /* (1.27.18) the LFOs' mode bits (LF_*), every block */
 }
 #ifdef HYB_MULTI
 bcs[2] = {{.punch = -1}, {.punch = -1}};   /* (two parts: one each) */
@@ -3633,6 +3721,18 @@ static const float SAT_T[22] = {20000.f, 13469.f, 8606.f, 6353.f, 4820.f, 3679.f
     1144.f, 839.f, 606.5f, 441.f, 317.f, 228.6f, 163.9f, 117.6f, 84.3f, 60.2f, 43.2f, 30.8f, 22.1f};
 static const float SAT_HK[22] = {0.00134041f, 0.00187658f, 0.00261381f, 0.00361913f, 0.00509361f, 0.00710431f, 0.00991938f, 0.0138742f, 0.0194384f, 0.02715f, 0.0381532f, 0.053063f, 0.0747326f, 0.104325f, 0.146811f, 0.20647f, 0.293018f, 0.421347f, 0.623348f, 0.99402f, 1.92506f, 8.60361f};
 static float SAT_T_L2R[21], SAT_HK_L2R[21];   /* log2 of the steps' ratios */
+SY_CTLI static uint8_t lf_bits(int envm, int trg, int ck, int mode)   /* (bc.lf, blk_cache) */
+{
+    const int clkd = (unsigned)(ck - 1) < 19u && !trg;   /* (clocked: 1-19, not with a key trigger) */
+    return (uint8_t)((envm ? LF_ENV : 0) | (trg ? LF_TRG : 0) | (clkd ? LF_CLKD : 0) | (envm && !clkd ? LF_EM1 : 0)
+                     | (mode && !trg && !(envm && !clkd) ? LF_MONO : 0));   /* (1.27.22: an LFO in envelope mode,
+                                         * not clocked, is the voice's in mode 1 / 2 too. MEASURED (tools/measure/
+                                         * lfo_envmono.py, black box: LFO 1 in envelope mode on osc 1's pitch, rate 31,
+                                         * shapes 0 / 2 / 3, modes 0 / 1 / 2): every note starts its own cycle from the
+                                         * note, a second note held over the first as in mode 0 (the first note's
+                                         * sweep runs on); the engine took the part's free LFO, its cycle long run out
+                                         * (or wrapped) at the note. ASSUMPTION: clocked as before; fx_tail unchanged) */
+}
 static void ctl_cache_reset(void)
 {
     int i, j;
@@ -3653,12 +3753,67 @@ static void ctl_cache_reset(void)
     for (i = 0; i < 9; i++) { LAD_LC_L2[i] = FLOG2(LAD_LC[i][0]); SAT_H9_L2[i] = FLOG2(SAT_H9[i]); SAT_H10_L2[i] = FLOG2(SAT_H10[i]); }
     for (i = 0; i < 21; i++) { SAT_T_L2R[i] = FLOG2(SAT_T[i + 1] / SAT_T[i]); SAT_HK_L2R[i] = FLOG2(SAT_HK[i + 1] / SAT_HK[i]); }
 }
-static SY_COLD __attribute__((noinline)) float vd1_of(float x)   /* velocity -> filter envelope 1 (B 54): the amount's share, signed */
+static SY_COLD __attribute__((noinline)) float vd1_of(float x)   /* velocity -> filter envelope 1 (B 54) and 2 (B 55, 1.27.17): the amount's share, signed */
 {
     float vd = (x - 64.f) / 63.f;
     /* (the amount's share is |d|^1.43: filt2.json vel_fenv at 32 / 96 reads 0.37, not 0.5) */
     return vd < 0.f ? -FEXP2(1.43f * FLOG2(sy_maxf(-vd, 1e-6f))) : FEXP2(1.43f * FLOG2(sy_maxf(vd, 1e-6f)));
 }
+#if HYB_NCOL2
+/* MEASURED 2026-12 (tools/measure/noise_colour/, black box: the noise alone, 60 s a colour, all 128 colours; each
+ * spectrum over colour 64's): below 64 a one-pole low pass that ends on a floor, above 64 a low shelf (the bass falls to
+ * a floor, the top stays), 64 white. One pole, one zero for both:
+ *     H(z) = (dc (1 - p) (1 + 1/z) + hf (1 + p) (1 - 1/z)) / 2 / (1 - p / z)
+ * dc, hf: the gains at 0 Hz and at half the rate. The tables hold 1 - p, dc, hf in 1 / 15000 at 46,875 Hz, straight
+ * lines between the nodes; NC_HI's node 64 is the limit from above (the reference steps there: any colour over 64, 64.01
+ * by the matrix too, has 3 dB less bass than 64; from below it runs into 64 without a step), its hf is 1. At another
+ * rate the pole's corner keeps its frequency (p warped by the rates' ratio) */
+#define NC_Q (1.f / 15000.f)
+#ifndef NC_G
+#define NC_G 0.983f                     /* the noise's level re HYB_NCOL2 0 (MEASURED: -0.15 dB, the bands' mean at 64) */
+#endif
+/* osc 2's noise FM (FM mode 3) takes the same coloured noise, high side too (MEASURED, nc_fm.py: the sidebands times the
+ * offset squared, FM amounts 1, 4, 16): its level re the old constant +1.2 dB at 64, +0.6 dB from 48 down; above 64 its
+ * bass falls less than the mix's: to sqrt((dc^2 + 0.155) / 1.155), here a parabola in dc within 0.5 dB (-8.6 dB at 127,
+ * where the mix has -23) */
+#ifndef NC_FM
+#define NC_FM 1.148f
+#endif
+static const uint16_t NC_LO[3 * 17] = {   /* 1 - p, dc, hf at colour 0, 4, .. 64 */
+    421, 495, 620, 795, 1028, 1370, 1786, 2498, 3328, 4476, 5953, 7842, 10341, 13263, 16670, 21466, 29115,
+    57548, 61436, 59646, 55474, 49631, 40161, 35148, 32760, 29961, 26867, 23350, 20182, 19253, 18337, 17251, 16080, 14986,
+    554, 617, 677, 741, 807, 915, 1069, 1083, 1243, 1348, 1487, 1655, 1536, 706, 30, 30, 30};
+static const uint16_t NC_HI[2 * 9] = {    /* 1 - p, dc at colour 64 (from above), 72, .. 128 */
+    126, 203, 333, 542, 904, 1522, 2563, 4351, 7258,
+    10176, 9133, 8128, 6907, 5663, 4435, 3147, 1983, 917};
+static SY_COLD float nc_ip(const uint16_t *t, float x)   /* straight between the nodes */
+{
+    const int i = (int)x;
+    return NC_Q * ((float)t[i] + (x - (float)i) * ((float)t[i + 1] - (float)t[i]));
+}
+static SY_COLD __attribute__((noinline)) void ncol(const sy_synth *s, float col, struct sy_bc *o)   /* the noise colour's coefficients */
+{
+    float g = NC_FM;
+    o->n_mode = col != 64.f;
+    o->n_gain = g; o->n_lpa = 1.f; o->nf_gain = o->n_hpa = o->n_lpb = 0.f;
+    if (o->n_mode) {
+        const int hi = col > 64.f;
+        const uint16_t *t = hi ? NC_HI : NC_LO;
+        const float x = hi ? sy_minf(col - 64.f, 63.f) * 0.125f : sy_maxf(col, 0.f) * 0.25f;
+        const float a = nc_ip(t, x), ra = 46875.f * s->ifs * a, w = 1.f / (2.f - a + ra);   /* 1 - p, 1 + p warped */
+        const float d = nc_ip(t + (hi ? 9 : 17), x);
+        const float k = ra * w, hf = (hi ? 1.f : nc_ip(t + 34, x)) * (2.f - a) * w;
+        float df = d;
+        o->n_lpb = 1.f - 2.f * k;
+        o->n_lpa = d * k + hf;                  /* H = b0 + c / (z - p): b0 = dc k + hf, c = 2 k (dc (1 - k) - hf) */
+        o->n_hpa = 2.f * k * (d * (1.f - k) - hf);
+        if (hi) df = 0.36f + d * (0.1f + 0.76f * d);
+        else g *= 1.f - 0.067f * sy_minf((64.f - col) * (1.f / 16.f), 1.f);
+        o->n_gain = g * (df * k + hf);
+        o->nf_gain = g * 2.f * k * (df * (1.f - k) - hf);
+    }
+}
+#else
 static SY_COLD __attribute__((noinline)) void ncol(const sy_synth *s, float col, struct sy_bc *o)   /* the noise colour's coefficients */
 {
     if (col < 63.5f) {                      /* fitted to the band levels of oscillators.md */
@@ -3681,6 +3836,7 @@ static SY_COLD __attribute__((noinline)) void ncol(const sy_synth *s, float col,
         o->nf_gain = (o->n_mode == 1 ? o->n_gain : 1.f) * FDB2LIN(NFX[ic] + (c4 - (float)ic) * (NFX[ic + 1] - NFX[ic]));
     }
 }
+#endif
 #ifndef VB_FLASH
 #define VB_FLASH 1                      /* (wave 3) the control blocks' code that runs only in some patches' blocks, or
                                          * once a block for the part, in the flash: voice_block's analog-mode and
@@ -3716,11 +3872,37 @@ SY_CTL static void blk_cache(const sy_synth *s)
         bc.vfe1 = s->pv[B_V_FE1];
         bc.vd1 = SY_FAR(vd1_of)(bc.vfe1);
     }
+    if (all || bc.vfe2 != s->pv[B_V_FE2]) {
+        bc.vfe2 = s->pv[B_V_FE2];
+        bc.vd2 = SY_FAR(vd1_of)(bc.vfe2);
+    }
     if (all || bc.pvol != s->pv[PATCH_VOL]) { bc.pvol = s->pv[PATCH_VOL]; bc.pg_base = SY_FAR(patch_gain)(bc.pvol); }
     if (all || bc.fade != s->pv[B_L3_FADE]) {
         bc.fade = s->pv[B_L3_FADE];
         bc.fd = sy_tab(s, T_FADE_D, bc.fade);
         bc.fr = sy_tab(s, T_FADE_R, bc.fade);
+    }
+    /* (1.27.18) the LFOs' mode bits, as voice_block read them for every voice until 1.27.17 (LFO 3: no envelope
+     * mode, no key trigger) */
+    bc.lf[0] = lf_bits(s->patch[L1_ENV] != 0, s->patch[L1_TRIG], s->patch[B_CLK_L1], s->patch[L1_MODE]);
+    bc.lf[1] = lf_bits(s->patch[L2_ENV] != 0, s->patch[L2_TRIG], s->patch[B_CLK_L2], s->patch[L2_MODE]);
+    bc.lf[2] = lf_bits(0, 0, s->patch[B_CLK_L3], s->patch[B_L3_MODE]);
+    {   /* the direct bend is a curve in four straight pieces (measured, range 2: 0.127 / 0.311 / 0.627 of the range at
+         * a quarter / half / three quarters, alike both ways); ASSUMPTION: the same shape for every range. (1.27.18:
+         * here once a block, the same for every voice; until 1.27.17 in voice_block, the same operations) */
+        static const float BC[5] = {0.f, 0.1266f, 0.3112f, 0.6267f, 1.f};
+        float ab = sy_absf(s->bend) * 4.f, bcv;
+        int ib = (int)ab;
+        if (ib > 3) ib = 3;
+        bcv = BC[ib] + (ab - (float)ib) * (BC[ib + 1] - BC[ib]);
+        bc.bend = s->bend >= 0.f ? bcv * (float)(s->patch[B_BEND_UP] - 64) : bcv * (float)(s->patch[B_BEND_DN] - 64);
+#if HYB_MTUNE
+        /* (1.31.6) MASTER TUNE with the bend: osc 1, 2 and 3 take bc.bend, the sub and osc 3's second osc 2 their
+         * frequencies from osc 1's and 2's. Once a block and part, in the flash; no code of the voices changed. The
+         * filters' key follow, the detune's narrowing and the stretch go by the key and stay; the matrix's source bend
+         * reads s->bend and stays. x + 0 = x: at 440 Hz the same output to the bit */
+        bc.bend += sy_mtune;
+#endif
     }
     if (bc.punch != s->patch[B_PUNCH]) {   /* the start transient's size by the punch (0 none, 32 / 64 / 96
                                          * at 0.139 / 0.33 / 0.58 of 127) */
@@ -3791,8 +3973,13 @@ static SY_LATE void pw_ph(sy_vblk_t *b, float d1, float d2, float q1, float q2)
     const float s1 = -PW_PH_K * d1 * FEXP2(q1 * (1.f / 12.f)), s2 = -PW_PH_K * d2 * FEXP2(q2 * (1.f / 12.f));
     if (b->tk) {
         const float x1 = s1 * b->o1.tkn;   /* (osc 1's shift in ticks) */
-        b->tk_r = sy_minf(0.999f, sy_maxf(0.f, b->tk_r + x1 * (0.5f / (float)SY_BLOCK)));
-        b->tk_inc2 += (uint32_t)(int32_t)((s2 * 4294967296.f - x1 * (float)b->tk_inc2) / (2.f * b->tk_r * (float)SY_BLOCK));
+        /* (1.27.17: the clock's floor PW_PH_R0, not 0: a width jumping by about 240 steps in a block (a square LFO on
+         * the width at its range ends) drove the clock to 0, and 0 x 1/0 in co_runp's event estimate and the division
+         * below were undefined: the host renderer crashed. Above the floor nothing changed; the increment's step
+         * clamped to int32's range, the same only where it was in range) */
+        b->tk_r = sy_minf(0.999f, sy_maxf(PW_PH_R0, b->tk_r + x1 * (0.5f / (float)SY_BLOCK)));
+        b->tk_inc2 += (uint32_t)(int32_t)sy_clampf((s2 * 4294967296.f - x1 * (float)b->tk_inc2) / (2.f * b->tk_r * (float)SY_BLOCK),
+                                                   -2147483520.f, 2147483520.f);
     } else {
         b->o1.inc += (uint32_t)(int32_t)(s1 * (4294967296.f / (float)SY_BLOCK));
         b->o2.inc += (uint32_t)(int32_t)(s2 * (4294967296.f / (float)SY_BLOCK));
@@ -3998,7 +4185,29 @@ static SY_LATE void porta_step(const sy_synth *s, sy_voice_t *v, const float *m,
 /* (the memos in the flash: 2^x by the flash's copy, the same polynomial) */
 static SY_INL float fmemo_exp2(float *c, float x) { if (c[0] != x) { c[0] = x; c[1] = FEXP2(x); } return c[1]; }
 static SY_INL float fmemo_db2lin(float *c, float x) { if (c[0] != x) { c[0] = x; c[1] = FDB2LIN(x); } return c[1]; }
-/* filter 1 in an analog mode (5, 7): filter 2's own damping and the ladder's coefficients (voice_block; per block
+#ifndef M4_G0
+#define M4_G0 (-4.61f)                  /* filter 1 mode 4's level (dB), its drive and resonance terms (lad_set) */
+#define M4_GV (-4.16f)
+#define M4_GR 0.0079f
+#endif
+#ifndef M6_G0
+#define M6_G0 0.255f                    /* mode 6's level line (dB at osc volume 64, its rise to 127; lad_set) */
+#define M6_GV 0.880f
+#endif
+static const float M46_HS[3] = {0.2505f, 0.1459f, 0.1050f};   /* modes 4-6 above resonance 106 (dB a step; lad_set) */
+#if LAD_S1                              /* (1.27.32; the switches: sy_int.h) the loop with one limit after stage 1 */
+#define LS1_IN 1.089f                   /* stage 1's value into the limiter, re gin (MEASURED: fitted to the static
+                                         * ceiling and the harmonics' table, work/meas/f1ceil-2026-12/model) */
+#define LS1_GOUT 0.931f                 /* the output re 1.27.31's lad_gout (MEASURED: the static ceiling, model) */
+#define LS1_G4 (-3.0f)                  /* mode 4 (the limiter's own output) re the later taps, dB (MEASURED: a
+                                         * constant 3.0 dB at every level, the ceiling run) */
+#define LS1_FCF 1.030f                  /* the stages' corner at resonance 0, faded out by resonance 30 (MEASURED: the
+                                         * corners at cutoff 64, model) */
+#define LS1_KCAP 0.80f                  /* the feedback held under the loop's Nyquist limit: k (a / (2 - a))^4 <= this
+                                         * (MEASURED: cutoff 127 reads the same from resonance ~106 on; without it the
+                                         * flat limit locks into a cycle at fs / 4) */
+#endif
+/* filter 1 in an analog mode (4-7): filter 2's own damping and the ladder's coefficients (voice_block; per block
  * while the mode is on: in the flash, VB_FLASH) */
 VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, float c1, float r1, float r2)
 {
@@ -4025,7 +4234,7 @@ VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, floa
     {
         /* the analog modes are one transistor-ladder-like loop (read with a multitone at -50 dBFS, a
          * sine over the level and the free oscillation): four one-poles y += a (u - y), u = S(gin x - k y4)
-         * with the last sample's y4; mode 5 takes stage 2, mode 7 stage 4. Per cutoff step (50-127, every 10):
+         * with the last sample's y4; modes 4 / 5 / 6 / 7 take stages 1 / 2 / 3 / 4 (1.27.19). Per cutoff step (50-127, every 10):
          * the stages' corner, k = k0 + k1 x resonance, the gain (dB); below 50 the corner falls by 1.685 per
          * 10 steps */
         const float (*LC)[4] = LAD_LC;
@@ -4052,11 +4261,18 @@ VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, floa
             if (q >= 16) f = FC_C[16];
             else f = FC_C[q] + (x - (float)q) * (FC_C[q + 1] - FC_C[q]);
             f += rr <= 100.f ? -8.f : rr <= 112.f ? -8.f + 8.f / 12.f * (rr - 100.f) : 2.f * (rr - 112.f);   /* (by the resonance) */
+#if LAD_S1 && LAD_S2
+            if (rr > 112.f) f -= 2.f * (rr - 112.f);   /* (LAD_S2: no extra fall above 112: the limit lowers the line
+                                     * itself; MEASURED: cutoff 64, resonance 96-127, 796 -> 790 Hz, model2) */
+#endif
             fc *= FEXP2(-f * sy_minf(rr * (1.f / LAD_FCOR_R), 1.f) * (1.f / 1200.f));
         }
 #endif
 #ifdef HYB_TUNE
         if (b->m1 == 5 && getenv("L5F")) fc *= (float)atof(getenv("L5F"));
+#endif
+#if LAD_S1
+        fc *= 1.f + (LS1_FCF - 1.f) * sy_maxf(0.f, 1.f - rr * (1.f / 30.f));   /* (the corner at resonance 0) */
 #endif
         b->lad_a = 1.f - FEXP2(-6.2831853f * 1.44269504f * sy_minf(fc * s->ifs, 0.45f));
         {   /* mode 7's own noise falls with the cutoff (read without input, osc volume 0, the output's rms:
@@ -4075,13 +4291,89 @@ VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, floa
          * resonance 40-70 read best at the base value, and mode 5's bass too; the change goes from 80 to 108) */
         b->lad_ss = LAD_STS_B;
         if (b->m1 == 7) b->lad_ss += (LAD_STS_H - LAD_STS_B) * sy_clampf((rr - LAD_STS_R0) / (LAD_STS_R1 - LAD_STS_R0), 0.f, 1.f);
-        if (rr > 96.f)              /* above ~100 the feedback grows fast (the passband: -20 dB at 112, -30 at 127) */
+        if (!(LAD_S1 && LAD_S2) && rr > 96.f)   /* above ~100 the feedback grows fast (the passband: -20 dB at 112, -30 at 127) */
             b->lad_k += 2.5f * (fmemo_exp2(vc[vi].mm[MM_LKX], (rr - 112.f) * (1.44269504f / 7.05f)) - 0.1034f);
+#if LAD_S1
+#if LAD_S2
+        {   /* (LAD_S2, 1.27.32) the feedback over the resonance: k = min(klin m(res) g'(cutoff, res), kmax(cutoff)),
+             * klin = k0 + k1 res (1.27.31's line, its exp term above 96 dropped). MEASURED (work/meas/f1ceil-2026-12/
+             * model2: the offline loop with one limit after stage 1 inverted on the reference's self-oscillation line,
+             * its 3rd and its 5th harmonic, cutoffs 30-110, resonance 80-127; the three inversions agree within ~5 %):
+             * m(res) from 1 at 64 (the small-signal peaks untouched) to 4.4 at 127; g the cutoff's factor on the part
+             * above resonance 64 (cutoff 110: the line's start at ~108); kmax: the reference reads the same line from
+             * resonance 124 / 120 / 116 / 112 on at cutoff 80 / 90 / 100 / 110 and none at 127. ASSUMPTION: kmax at
+             * 127 (the Nyquist hold's value) and between 110 and 127 interpolated (cutoffs 115-124 not measured); 40
+             * up to 64 (above any reading). The interpolations by reciprocal tables (no division; within float
+             * rounding of the quotient) */
+            static const float MR[13] = {64.f, 80.f, 88.f, 92.f, 96.f, 100.f, 104.f, 108.f, 112.f, 116.f, 120.f, 124.f, 127.f};
+            static const float MV[13] = {1.f, 0.955f, 0.926f, 0.937f, 0.947f, 1.f, 1.045f, 1.165f, 1.29f, 1.85f, 2.39f, 3.53f, 4.4f};
+            static const float MI[12] = {1.f / 16.f, 1.f / 8.f, 1.f / 4.f, 1.f / 4.f, 1.f / 4.f, 1.f / 4.f, 1.f / 4.f,
+                                         1.f / 4.f, 1.f / 4.f, 1.f / 4.f, 1.f / 4.f, 1.f / 3.f};   /* 1 / (MR[q + 1] - MR[q]) */
+            static const float GC[7] = {30.f, 52.f, 64.f, 80.f, 90.f, 100.f, 110.f};
+            static const float GV[7] = {0.985f, 1.f, 1.f, 1.01f, 1.03f, 1.03f, 1.19f};
+            static const float GI[6] = {1.f / 22.f, 1.f / 12.f, 1.f / 16.f, 1.f / 10.f, 1.f / 10.f, 1.f / 10.f};
+            static const float XC[6] = {64.f, 80.f, 90.f, 100.f, 110.f, 127.f};
+            static const float XV[6] = {40.f, 22.7f, 16.2f, 13.2f, 11.78f, 5.3f};
+            static const float XI[5] = {1.f / 16.f, 1.f / 10.f, 1.f / 10.f, 1.f / 10.f, 1.f / 17.f};
+            float m = 1.f, g, x;
+            int q = 0;
+            if (rr > 64.f) {
+                while (q < 11 && rr > MR[q + 1]) q++;
+                m = MV[q] + (rr - MR[q]) * MI[q] * (MV[q + 1] - MV[q]);
+            }
+            if (cc <= 30.f) g = GV[0];
+            else if (cc >= 110.f) g = GV[6];
+            else {
+                q = 0;
+                while (q < 5 && cc > GC[q + 1]) q++;
+                g = GV[q] + (cc - GC[q]) * GI[q] * (GV[q + 1] - GV[q]);
+            }
+            g = 1.f + (g - 1.f) * sy_clampf((rr - 64.f) * (1.f / 32.f), 0.f, 1.f);
+            if (cc <= 64.f) x = XV[0];
+            else {
+                q = 0;
+                while (q < 4 && cc > XC[q + 1]) q++;
+                x = XV[q] + (cc - XC[q]) * XI[q] * (XV[q + 1] - XV[q]);
+            }
+            b->lad_k = sy_minf(b->lad_k * m * g, x);
+        }
+#else
+        {   /* (LAD_S1 without LAD_S2: the first model's hold) the line stops growing at k ~ 5 (MEASURED: resonance 96 at
+             * cutoffs 20-80, 96-112 at cutoff 64, through the offline loop: work/meas/f1ceil-2026-12/model); none
+             * from cutoff 90 (not read there) */
+            static const float KHC[7] = {0.f, 40.f, 52.f, 64.f, 80.f, 90.f, 127.f};
+            static const float KHV[7] = {4.79f, 4.79f, 4.90f, 4.765f, 5.28f, 99.f, 99.f};
+            int q = 0;
+            float kh;
+            while (q < 5 && cc > KHC[q + 1]) q++;
+            kh = KHV[q] + (cc - KHC[q]) / (KHC[q + 1] - KHC[q]) * (KHV[q + 1] - KHV[q]);
+            if (b->lad_k > kh) b->lad_k = kh;
+        }
+#endif
+        {   /* the feedback held under the loop's Nyquist limit: k h^4 <= LS1_KCAP, h = a / (2 - a) the stages' gain at
+             * fs / 2; compared as k a^4 against LS1_KCAP (2 - a)^4 (a division only when it holds) */
+            float a = b->lad_a, d = 2.f - a;
+            a *= a; a *= a; d *= d; d *= d;
+            if (b->lad_k * a > LS1_KCAP * d) b->lad_k = LS1_KCAP * d / a;
+        }
+#endif
         {   /* the osc volume above 64 drives the loop, the output falling by a third of it (a sine's
              * harmonics and level over the volume) */
             float dd = LAD_DRV / 63.f * sy_clampf(E(OSC_VOL) - 64.f, 0.f, 63.f);
             b->lad_gin = LAD_GIN * fmemo_db2lin(vc[vi].mm[MM_LGIN], dd);
             gd -= LAD_DDF * dd;
+#if LAD_S1
+            if (b->m1 == 4) gd += LS1_G4;   /* (LAD_S1: the trims of modes 4 / 5 / 6 / 7 below are not used) */
+#else
+            if (b->m1 == 4)     /* the 1-pole tap (mode 4): its level re the loop's (MEASURED 1.27.19, a held saw,
+                                 * key 48, cutoff 40-127, resonance 0-80, osc volume 32-127 against the reference:
+                                 * tools/measure/f1m46.py voice; the resonance's term held from 100: 100-106
+                                 * ASSUMPTION, above 106 measured: M46_HS) */
+                gd += M4_G0 + M4_GV / LAD_DRV * dd + M4_GR * sy_minf(rr, 100.f);
+            if (b->m1 == 6)     /* the 3-pole tap read 0.26 dB loud at osc volume 64, 1.14 at 127 (resonance 0-80,
+                                 * fading out by 112; MEASURED 1.27.21, f1m46.py trim) */
+                gd -= (M6_G0 + M6_GV / LAD_DRV * dd) * sy_clampf((112.f - rr) * (1.f / 16.f), 0.f, 1.f);
+#endif
         }
         {   /* a correction of the output by cutoff and osc volume (read: a held saw, key 45, resonance 0
              * and 50 averaged, against the reference; the drive left it up to 1.3 dB loud at cutoff 90-110 and
@@ -4101,6 +4393,27 @@ VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, floa
             gd += LAD_GCOR * (g0 + tc * (g1 - g0));
         }
         b->lad_gout = LAD_GOUT * FDB2LIN(gd + 1.70f);
+#if LAD_S1
+        b->lad_gout *= LS1_GOUT;
+#if LAD_S2
+        {   /* (1.27.32) the self-oscillating loop's level: -LS2_T dB, by mode at cutoffs <= 64 and at 90 (linear
+             * between, to 0 at 127), faded in by the resonance from 96 to 104 and out by the osc volume from 64 to
+             * 110. MEASURED: tools/measure/f1m46.py voice / trim against the reference, a held saw, key 48: at osc
+             * volume 64 and resonance 100-127 the loop read +0.8 .. +1.7 dB (cutoffs 20-90; mode 7 +0.2 at 90),
+             * at volume 84 +0.1 .. +0.6, at 110 and at cutoff 127 within +-0.5; resonance 0-80 within +-0.5
+             * (not trimmed) */
+            static const float T64[4] = {1.0f, 0.95f, 0.85f, 0.85f}, T90[4] = {1.5f, 1.1f, 0.7f, 0.3f};
+            float fr = sy_clampf((rr - 96.f) * (1.f / 8.f), 0.f, 1.f),
+                  fv = sy_clampf((110.f - E(OSC_VOL)) * (1.f / 46.f), 0.f, 1.f);
+            if (fr * fv > 0.f) {
+                const int j = b->m1 - 4;
+                float t = cc <= 64.f ? T64[j] : cc <= 90.f ? T64[j] + (cc - 64.f) * (1.f / 26.f) * (T90[j] - T64[j])
+                                                           : T90[j] * (127.f - cc) * (1.f / 37.f);
+                b->lad_gout *= FDB2LIN(-t * fr * fv);
+            }
+        }
+#endif
+#else
 #ifdef SY_TI_F1
         /* (stage 1 and 3 against the bigger model's analog 1 and 3 pole, a saw at key 36, cutoff 50 and 80, the
          * fundamental against the low pass's: stage 1 read 5.6 / 6.2 dB high, stage 3 0.6 / 1.1 dB: ti-ref f1) */
@@ -4110,18 +4423,24 @@ VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, floa
         if (b->m1 == 5)             /* the 2-pole tap reads 0.85 dB lower at resonance 0, less up to ~100
                                      * (saws at osc volume 40 and 64, cutoff 20-127, resonance 0 / 30 / 80) */
             b->lad_gout *= fmemo_db2lin(vc[vi].mm[MM_LG5], sy_minf(0.f, -0.85f + 0.0085f * rr));
+#endif
 #ifdef HYB_TUNE
         if (b->m1 == 5 && getenv("L5G")) b->lad_gout *= FDB2LIN((float)atof(getenv("L5G")));
         if (b->m1 == 5 && getenv("L5K")) b->lad_k *= (float)atof(getenv("L5K"));
 #endif
         {
             float tc = sy_clampf((rr - LAD_CR0) / (LAD_CR1 - LAD_CR0), 0.f, 1.f);
+#if LAD_S1
+            (void)tc;
+            b->lad_c = 1.f / LS1_IN;    /* (LAD_S1: the limiter's scale; vr_filt reads 1 / lad_c as LS1_IN) */
+#else
             b->lad_c = 1.f + (LAD_C - 1.f) * tc;
             b->lad_gout *= FDB2LIN(-LAD_CD * tc * LAD_DRV / 63.f * sy_clampf(E(OSC_VOL) - 64.f, 0.f, 63.f));
+#endif
         }
         b->lad_ss1 = b->lad_ss;
 #if LAD_Q_ON
-        if (b->m1 == 7) {           /* the quench: see LAD_Q_ON */
+        if (!LAD_S1 && b->m1 == 7) {   /* the quench: see LAD_Q_ON (not with LAD_S1) */
             const float q0 = LAD_Q_R0, q1 = LAD_Q_R1, qm = LAD_Q_LCM, qs = LAD_Q_SS1;
             float tq = sy_clampf((rr - q0) / (q1 - q0), 0.f, 1.f);
             if (tq > 0.f) {         /* (below LAD_Q_R0 the loop as before, bit for bit) */
@@ -4132,11 +4451,17 @@ VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, floa
             }
         }
 #endif
-        if (LAD_HIR && b->m1 == 7 && rr > 112.f) {   /* above resonance 112 the passband read 1-2 dB loud
-                                     * without drive (saw, cutoff 60: +1.9 dB at 116, +1.5 at 120, +0.8 at 127),
-                                     * half of it at osc volume 84 and none from 110 */
-            float c = rr < 116.f ? 1.9f * (rr - 112.f) / 4.f : rr < 120.f ? 1.9f - 0.1f * (rr - 116.f) : 1.5f - 0.1f * (rr - 120.f);
-            b->lad_gout *= FDB2LIN(-c * sy_clampf(1.f - (E(OSC_VOL) - 64.f) / 46.f, 0.f, 1.f));
+        {   /* the passband at a high resonance, faded out by the osc volume (none from 110): mode 7 above 112
+             * read 1-2 dB loud without drive (saw, cutoff 60: +1.9 dB at 116, +1.5 at 120, +0.8 at 127, half of it at
+             * osc volume 84); modes 4-6 rise above 106 by a slope per tap (dB a step: M46_HS), faded out from cutoff
+             * 90 to 120 (the engine reads low at 127 already; MEASURED 1.27.21, f1m46.py trim: resonance 100-127,
+             * osc volume 64 / 84 / 110, cutoff 40 / 64 / 90) */
+            float c;
+            if (b->m1 == 7) c = !LAD_HIR || rr <= 112.f ? 0.f : rr < 116.f ? 1.9f * (rr - 112.f) / 4.f
+                                : rr < 120.f ? 1.9f - 0.1f * (rr - 116.f) : 1.5f - 0.1f * (rr - 120.f);
+            else c = M46_HS[b->m1 - 4] * sy_maxf(rr - 106.f, 0.f) * sy_clampf((120.f - cc) * (1.f / 30.f), 0.f, 1.f);
+            if (LAD_S1) c = 0.f;    /* (not with LAD_S1: the limit gives it) */
+            if (c != 0.f) b->lad_gout *= FDB2LIN(-c * sy_clampf(1.f - (E(OSC_VOL) - 64.f) / 46.f, 0.f, 1.f));
         }
     }
 }
@@ -4266,6 +4591,22 @@ VB_FN void sat_set(const sy_synth *s, sy_vblk_t *b, int vi, int t, float drv, fl
     (void)drv;
 }
 
+/* (1.27.15) the LFOs' depth on the cutoffs (LFO 2, A 88 / 89) and the resonances (LFO 1, A 77): steps by the amount's
+ * distance d from 64, a / 4 up to 16, then straight between d * d / 64 at 16, 32, 48, 64 (4, 16, 36, 64). MEASURED
+ * (tools/measure/lfo_filt2.py, black box): the cutoff peak's swing at 2-24 (0.52 / 1.04 / 1.79 / 2.80 / 3.74 / 6.44 /
+ * 8.19 semitones at 2 / 4 / 8 / 12 / 16 / 20 / 24, about 0.93 semitone a step) and a tone's level at either filter's
+ * peak against its resonance at 2-56 (1.9 / 3.9 / 6.9 / 9.9 / 15.9 steps at 8 / 16 / 20 / 24 / 32; the lower half to
+ * 56), both filters alike. Until 1.27.14: the cutoffs d |d| / 63 (half the swing at 8), the resonance d / 2 and
+ * filter 1's alone. The cutoffs measured to 32 (9.41 / 10.06 / 12.03 / 14.86 semitones at 24 / 25 / 28 / 32, cutoff
+ * 48); ASSUMED: above 32 on the resonances' line (the peak leaves the range there) */
+SY_CTLI static float lfo_dep(float d)
+{   /* (between the nodes: d |d| / 64 + r (16 - r) / 64, r = |d| mod 16; beyond 64 the same pieces on) */
+    float a = sy_absf(d), r = a - 16.f * (float)(int)(a * 0.0625f), t = r * (16.f - r);
+    return (d * a + (d < 0.f ? -t : t)) * (1.f / 64.f);
+}
+/* (1.27.18) the amount byte e on the LFO's output l: at 64 nothing (the same sum as adding the signed zero before) */
+#define LFO_DEP(e, l) ((e) != 64.f ? lfo_dep((e) - 64.f) * (l) : 0.f)
+
 SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *m, int newest)
 {
     uint8_t touched[24];
@@ -4275,6 +4616,8 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
     float dt = s->bdt, key, p1, p2, semi1, hz1, hz2, det2c, fe, ae, lfo1, lfo2, lfo1p, lfo3p, d, x, cents1 = 0.f, cents2 = 0.f;
     float shape1, shape2, pw1, pw2, fmamt, c1, c2, vol, pan, plfo, uspr, velf, amp, gain_db = 0.f, fgain = 1.f;
     float pl = 0.f, pr = 0.f;           /* the pan's left and right gains (the split's: split_pan) */
+    float l3pw;                         /* LFO 3 on the pulse widths, pw steps (l3d its destination) */
+    int l3d;
     float hp1, hp2, hg1, hg2;           /* the oscillators' pitch (hi_pitch) and read level (hi_gain) */
     float dww = 0.f;                    /* the detune's wander (DET_WANDER), of the nominal amount */
     float dk;                           /* the tuning step's factor on osc 2's and osc 3's detune (DET2_K) */
@@ -4313,8 +4656,8 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
     /* LFOs: per voice (poly) or the part's (mono) */
     {
         static const int RATE[3] = {L1_RATE, L2_RATE, B_L3_RATE}, SHAPE[3] = {L1_SHAPE, L2_SHAPE, B_L3_SHAPE};
-        static const int MODE[3] = {L1_MODE, L2_MODE, B_L3_MODE}, KF[3] = {L1_KF, L2_KF, B_L3_KF};
-        static const int CLK[3] = {B_CLK_L1, B_CLK_L2, B_CLK_L3}, ENV[3] = {L1_ENV, L2_ENV, -1};
+        static const int KF[3] = {L1_KF, L2_KF, B_L3_KF};
+        static const int CLK[3] = {B_CLK_L1, B_CLK_L2, B_CLK_L3};
         static const int SYM[3] = {L1_SYM, L2_SYM, -1};
         float out[3], outp[3];
         int pass;
@@ -4325,19 +4668,26 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
 #define LUF(i) LFO_UF_V(v, i)
 #endif
         for (i = 0; i < 3; i++) {
-            int envm = ENV[i] >= 0 && s->patch[ENV[i]];
-            float sym = SYM[i] >= 0 ? sy_clampf(0.5f + (E(SYM[i]) - 64.f) / 126.f, 0.f, 1.f) : 0.5f;
-            /* (envelope mode: the one cycle runs at twice the rate: mod.json lfo1_envmode) */
-            int trg = i < 2 ? s->patch[i ? L2_TRIG : L1_TRIG] : 0, ck = s->patch[CLK[i]];
+            const int fl = bc.lf[i];   /* (1.27.18: the LFO's mode bits, blk_cache: the same logic once a block) */
+            int envm = fl & LF_ENV;
+            float sym = SYM[i] >= 0 ? 0.5f + (E(SYM[i]) - 64.f) / 126.f : 0.5f;   /* (-0.008 .. 1: lfo_shape) */
+            /* (envelope mode: the one cycle at env_g times the rate) */
+            int trg = fl & LF_TRG, ck = s->patch[CLK[i]];
             /* a key-triggered LFO is the voice's in either mode: MEASURED 2026-12 (docs/user-patches-2026-12.md,
              * "step2it"; the reference, LFO 1 a saw, clocked 4 beats and free at rate 30, trigger 1 / 64, two and three
              * overlapping notes, the cycle's edges per note): mode 1 with a trigger gives the same edges as mode 0,
              * each note's LFO from its own note-on; until 1.19.47 mode 1 took the part's free-running LFO and the
              * trigger was lost */
-            sy_lfo_t *l = s->patch[MODE[i]] && !trg ? &s->glfo[i] : &v->lfo[i];
-            int clkd = ck >= 1 && ck <= 19 && !trg && !envm;
-            float lh = l == &v->lfo[i] || clkd ? SY_FAR(lfo_hz)(s, E(RATE[i]), ck, s->patch[KF[i]], key, LUF(i)) : 0.f;   /* (once) */
-            float lhz = l == &v->lfo[i] ? lh * (envm ? 2.f : 1.f) : 0.f;
+            sy_lfo_t *l = fl & LF_MONO ? &s->glfo[i] : &v->lfo[i];
+            int clkd = fl & LF_CLKD;    /* (1.27.16: in envelope mode too, see below) */
+            /* (1.27.17) a key-triggered LFO runs at the part's law (table / 1.0293), not the note's step: MEASURED
+             * (tools/measure/assign_gaps.py trate, black box: LFO 1 a sine on the pitch at rate 70, four notes one
+             * after another, each note's rate fitted): triggered 1.43613 / 1.43598 / 1.43618 / 1.43611 Hz (the
+             * part's law; the engine now 1.43602-1.43625, before 1.4228-1.4777 by the step), free 1.4445 / 1.4777 /
+             * 1.4219 / 1.4497 (the step's law, the engine within 0.06 %); 1.27.15 at the first note alike */
+            int em1 = fl & LF_EM1;      /* (the one-shot cycle from the note) */
+            float lh = l == &v->lfo[i] || clkd ? SY_FAR(lfo_hz)(s, E(RATE[i]), ck, s->patch[KF[i]], key, trg ? 1.f : LUF(i)) : 0.f;   /* (once) */
+            float lhz = l == &v->lfo[i] ? lh * (em1 ? env_g(E(RATE[i]), ck) : 1.f) : 0.f;
             for (pass = 0; pass < 2; pass++) {
                 /* two readings, at the block's start (the oscillators' pitch) and after the advance (all
                  * else): with key trigger the pitch follows one block behind the cutoff and the pan */
@@ -4347,16 +4697,30 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                     ph = ph + 0.445f - LFO_CLK_LAG * s->bdt * lh;
                     ph -= (float)sy_floori(ph);   /* (0.445: re-read on the voice, clocks 5-17; LFO_CLK_LAG
                                          * blocks: re-read on the gate's edges, clocks 4-17) */
+                    /* (1.27.16) clocked in envelope mode: the clocked LFO's own cycles on the tempo's grid, repeated
+                     * (not one cycle from the note), unipolar; from the note to the grid's next cycle start the end
+                     * value (the phase not yet wrapped since the note: ph >= the cycles run since it). MEASURED
+                     * (tools/measure/lfo_gaps.py envc, black box: a saw, clock 17 at tempo byte 90, notes at 0 and
+                     * 0.5 s: the cycles start where the free clocked LFO's do, before the first one the end value);
+                     * until 1.27.15 one cycle from the note at twice the clock. Under the arp no end value: the cycles from
+                     * the arp's start, unipolar (MEASURED the same way, the arp of B083's bytes) */
+                    if (envm && ph >= v->t_on * lh) ph = 1.f;
                     if (s->patch[B_ARP] && s->arp_on) {     /* under the arp the phase counts from its start */
                         float q = ARP_LFO_P0 + s->arp_lt * lh;
                         ph = q - (float)sy_floori(q);
                     }
                 }
                 x = lfo_shape(l, ph, s->patch[SHAPE[i]], sym);   /* (one call site: one inlined copy) */
-                if (envm) x = l->done ? 0.f : x + 1.f;  /* envelope mode: one unipolar cycle */
+                if (envm) x += 1.f;     /* envelope mode: one unipolar cycle, then the wave's end held (the phase
+                                         * stays at 1: lfo_advance). MEASURED (1.27.16, tools/measure/lfo_gaps.py env,
+                                         * black box): the reference holds the end value (wave 12: +0.83, its first
+                                         * point; S&H and glide their last value; sine, saw, square, triangle -1); until
+                                         * 1.27.15 the engine fell to -1 */
                 if (pass == 0) {
                     outp[i] = x;
-                    if (l == &v->lfo[i]) lfo_advance(l, lhz, dt, envm);
+                    if (l == &v->lfo[i]) lfo_advance(l, lhz, dt, em1);
+                    else break;         /* (1.27.18: the part's LFO is not advanced here: the second reading would be
+                                         * the same value) */
                 }
             }
             v->lfo[i].out = x;
@@ -4376,31 +4740,30 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
 
     /* LFO 3: unipolar amount (cents), fade-in, destination: 0 = osc 1 pitch, 1 = osc 1 and osc 2 pitch, 2 = osc 2
      * pitch (measured, black box: tools/measure/l3_osc2.py, each oscillator alone; 1.19.20: 1 moved osc 1 alone),
-     * 3-6 neither pitch */
-    {
-        float amt = sy_tab(s, T_L3_CENTS, E(B_L3_AMT)), fd = bc.fd, fr = bc.fr, w = 1.f;
-        int dst = s->patch[B_L3_DEST];
-        if (s->patch[B_L3_FADE]) w = sy_clampf((v->t_on - fd) / sy_maxf(fr, 1e-3f), 0.f, 1.f);
-        x = amt * w * lfo3p;
-        if (dst <= 1) cents1 += x;
-        if (dst == 1 || dst == 2) cents2 += x;
+     * 3-12 neither pitch. (1.27.16) 3-12 the pulse widths, below (l3pw, l3d) */
+    {   /* (1.27.18: amount 0 adds nothing, as before a signed zero; the pitch's table read only for 0-2, the pulse
+         * widths' share only for 3-12: the same values, fewer instructions) */
+        const float ea = E(B_L3_AMT);
+        const int dst = s->patch[B_L3_DEST];
+        l3d = ea != 0.f ? dst : 0;
+        l3pw = 0.f;
+        if (ea != 0.f) {
+            float w = 1.f;
+            if (s->patch[B_L3_FADE]) w = sy_clampf((v->t_on - bc.fd) / sy_maxf(bc.fr, 1e-3f), 0.f, 1.f);
+            if (dst <= 2) {
+                x = sy_tab(s, T_L3_CENTS, ea) * w * lfo3p;
+                if (dst <= 1) cents1 += x;
+                if (dst >= 1) cents2 += x;
+            } else l3pw = L3_PW * ea * w * lfo3p;
+        }
     }
 
     /* pitch (semitones): keyfollow around 60, semitone + its modulations clamped at +-48, then the bend */
-    d = E(L1_O1) - 64.f;
-    cents1 += (d < 0.f ? -1.f : 1.f) * sy_tab(s, T_LFO_CENTS, sy_absf(d)) * lfo1p;
-    d = E(L1_O2) - 64.f;
-    cents2 += (d < 0.f ? -1.f : 1.f) * sy_tab(s, T_LFO_CENTS, sy_absf(d)) * lfo1p;
+    if (E(L1_O1) != 64.f) cents1 += sy_tab(s, T_LFO_CENTS, E(L1_O1)) * lfo1p;   /* (signed by the byte, 1.27.15: 127 as
+                                         * -64 in size; 64 adds nothing, skipped: 1.27.18) */
+    if (E(L1_O2) != 64.f) cents2 += sy_tab(s, T_LFO_CENTS, E(L1_O2)) * lfo1p;
     {
-        /* the direct bend is a curve in four straight pieces (measured, range 2: 0.127 / 0.311 /
-         * 0.627 of the range at a quarter / half / three quarters, alike both ways); ASSUMPTION: the same shape for
-         * every range */
-        static const float BC[5] = {0.f, 0.1266f, 0.3112f, 0.6267f, 1.f};
-        float ab = sy_absf(s->bend) * 4.f, bcv, bend;
-        int ib = (int)ab;
-        if (ib > 3) ib = 3;
-        bcv = BC[ib] + (ab - (float)ib) * (BC[ib + 1] - BC[ib]);
-        bend = s->bend >= 0.f ? bcv * (float)(s->patch[B_BEND_UP] - 64) : bcv * (float)(s->patch[B_BEND_DN] - 64);
+        const float bend = bc.bend;     /* (the part's bend in semitones: blk_cache, once a block) */
         float uni = 0.f;
         if (uni_n > 1)                      /* wider with more voices (mod.json unison: 4 voices at 48 reach -6.4) */
         {                                   /* (more than two: -2.45 .. +0.5 x the two-voice detune, mod.json) */
@@ -4490,6 +4853,14 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
 #ifdef SY_TI_WTL
     if (v->fresh) vc[vi].o[0].wpos = vc[vi].o[1].wpos = -1.f;   /* (a note's start: the table's place is the index) */
 #endif
+    /* (1.27.16) LFO 3 on the pulse widths: destination 3 osc 1's, 4 osc 1's and osc 2's against it, 5 and 7-12 osc 2's
+     * against the LFO; 6 neither (no pulse width, no pitch: not identified). L3_PW pw steps per amount step, straight
+     * from 2 to 127 (the amount's own byte, not the pitch's cent curve). MEASURED (tools/measure/lfo_gaps.py pw, black
+     * box: a pulse on one oscillator alone, its duty in LFO 3's low and high half read through the static duty curve,
+     * amounts 2-60 on pw 64 and 16-127 on pw 0: osc 1 0.987 / 0.980, osc 2 0.968 / 0.968 a step; the fade as on the
+     * pitch: ASSUMPTION) */
+    if (l3d == 3 || l3d == 4) pw1 += l3pw;
+    if (l3d >= 4 && l3d <= 12 && l3d != 6) pw2 -= l3pw;
     osc_setup(s, &b->o1, &vc[vi].o[0], shape1, pw1, wave_of((int)(E(O1_WAVE) + 0.5f), 1), 0, hz1);
     osc_setup(s, &b->o2, &vc[vi].o[1], shape2, pw2, wave_of((int)(E(O2_WAVE) + 0.5f), 2), 1, hz2);
 #ifdef SY_TI_HS
@@ -4651,8 +5022,16 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
             b->n_mode = nc->n_mode;
             b->n_gain = nc->n_gain;
             b->nf_gain = nc->nf_gain;
+#if HYB_NCOL2
+            b->n_lpa = nc->n_lpa; b->n_lpb = nc->n_lpb; b->n_hpa = nc->n_hpa;
+            b->noise_g *= NC_G;
+            /* (the colour moved through 64, the sign of c: the other side's state would leave a thump or a click) */
+            if (nc->n_hpa * v->n_x <= 0.f) v->n_lp = v->nf_lp = 0.f;
+            v->n_x = nc->n_hpa;
+#else
             if (nc->n_mode == 1) { b->n_lpa = nc->n_lpa; b->n_lpb = nc->n_lpb; }
             else if (nc->n_mode == 2) b->n_hpa = nc->n_hpa;
+#endif
         }
         b->olp_a = bc.olp_a;
         b->olp_b = bc.olp_b;
@@ -4678,16 +5057,17 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
     }
     c1 = E(CUT1) + (s->patch[B_FPOL1] ? 1.f : -1.f) * sy_tab(s, T_FENV_G, sy_clampf(E(FENV1), 0.f, 127.f)) * fe * velf
        + (E(FKF1) - 64.f) / 64.f * (key - (float)s->patch[B_FBASE]) * (12.9f / 12.f);
-    d = E(L2_CUT1) - 64.f;
-    c1 += d * sy_absf(d) / 63.f * lfo2;
+    c1 += LFO_DEP(E(L2_CUT1), lfo2);
     {
-        float vd = (E(B_V_FE2) - 64.f) / 63.f, sv = ((float)vel - 1.f) / 126.f;
+        /* MEASURED 1.27.17 (tools/measure/assign_gaps.py vel, fe2; black box): filter 2's amount takes the same
+         * share as filter 1's (|d|^1.43, vd1_of): the static byte at velocity 40 / 10 / 64 / 110, two set-ups,
+         * within 1.0 dB (most 0.2) where the straight share d was off by up to 5.9 dB */
+        float vd = m[B_V_FE2] != 0.f ? SY_FAR(vd1_of)(E(B_V_FE2)) : bc.vd2, sv = ((float)vel - 1.f) / 126.f;
         float vf2 = vd >= 0.f ? (1.f - vd) + vd * sv : 1.f + vd * sv;
         c2 = (s->patch[B_LINK] ? s->pv[CUT1] + link_off(E(CUT2) - 64.f) + m[CUT1] : E(CUT2))
            + (s->patch[B_FPOL2] ? 1.f : -1.f) * sy_tab(s, T_FENV_G, sy_clampf(E(FENV2), 0.f, 127.f)) * fe * vf2
            + (E(FKF2) - 64.f) / 64.f * (key - (float)s->patch[B_FBASE]) * (12.9f / 12.f);
-        d = E(L2_CUT2) - 64.f;
-        c2 += d * sy_absf(d) / 63.f * lfo2;
+        c2 += LFO_DEP(E(L2_CUT2), lfo2);
     }
     b->m1 = F1M(s->patch);
     b->m4_g = 0.f;
@@ -4705,8 +5085,9 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
 #endif
     b->m2 = s->patch[F2_MODE] > 3 ? 3 : s->patch[F2_MODE];
     {
-        float r1 = E(RESO1) + (E(L1_RESO) - 64.f) * 0.5f * lfo1 + 2.f * vel_bip(E(B_V_RES1), vel);
-        float r2 = E(RESO2) + 2.f * vel_bip(E(B_V_RES2), vel);   /* (velocity: 2 steps, open.json) */
+        const float rl = LFO_DEP(E(L1_RESO), lfo1);   /* (1.27.15: both resonances) */
+        float r1 = E(RESO1) + rl + 2.f * vel_bip(E(B_V_RES1), vel);
+        float r2 = E(RESO2) + rl + 2.f * vel_bip(E(B_V_RES2), vel);   /* (velocity: 2 steps, open.json) */
         int ser6 = s->patch[ROUTE] == 1, ana = SY_ANA(b->m1);
         float cdist = 2.f * sy_absf(c2 - c1);   /* (the cutoffs' distance in half steps: one value of the linked offset) */
         int ser2 = s->patch[ROUTE] <= 1 && !ana && cdist < 5.f;   /* (filter 2's k and h set again below, W) */
@@ -5141,17 +5522,17 @@ static SY_LATE void fx_tail(sy_synth *s)   /* (in the flash: once a block, after
         sy_lfo_t *l = &s->fx_lfo[k];
         const int envm = ENV[k] && s->patch[ENV[k]], ck = s->patch[CLK[k]],
                   mono = s->patch[MODE[k]] != 0 && !(TRG[k] && s->patch[TRG[k]]);   /* (a trigger: the voice's, voice_block) */
-        const int clkd = ck >= 1 && ck <= 19 && !(TRG[k] && s->patch[TRG[k]]) && !envm;
+        const int clkd = ck >= 1 && ck <= 19 && !(TRG[k] && s->patch[TRG[k]]);   /* (envelope mode too: voice_block) */
         float ph, lh, x;
         if (!(lfo >> k & 1)) continue;
         lh = !mono || clkd ? SY_FAR(lfo_hz)(s, s->pv[RATE[k]], ck, s->patch[KF[k]], (float)s->fx_key, LFO_UF_FX(s, k)) : 0.f;
         if (mono) { const sy_lfo_t *g = &s->glfo[k]; l->ph = g->ph; l->sh_from = g->sh_from; l->sh_to = g->sh_to; l->done = g->done; }
-        else lfo_advance(l, envm ? 2.f * lh : lh, s->bdt, envm);
+        else lfo_advance(l, envm && !clkd ? lh * env_g(s->pv[RATE[k]], ck) : lh, s->bdt, envm && !clkd);
         ph = l->ph;
         if (clkd) { ph = ph + 0.445f - LFO_CLK_LAG * s->bdt * lh; ph -= (float)sy_floori(ph); }
         x = SY_FAR(lfo_shape)(l, ph, s->patch[SHAPE[k]],
-                              SYM[k] ? sy_clampf(0.5f + (s->pv[SYM[k]] - 64.f) / 126.f, 0.f, 1.f) : 0.5f);
-        l->out = envm ? (l->done ? 0.f : x + 1.f) : x;
+                              SYM[k] ? 0.5f + (s->pv[SYM[k]] - 64.f) / 126.f : 0.5f);
+        l->out = envm ? x + 1.f : x;   /* (the end held, as voice_block's) */
     }
     NO_UNROLL for (i = 0; i < 11; i++) {
         const int c = src[i];

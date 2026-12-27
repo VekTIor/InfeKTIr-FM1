@@ -1,0 +1,884 @@
+diff -ruN a/device/main_fm1.c b/device/main_fm1.c
+--- a/device/main_fm1.c	2026-12-27 14:12:41.161841170 +0100
++++ b/device/main_fm1.c	2026-12-27 14:12:41.170289983 +0100
+@@ -367,11 +367,25 @@
+         if (fm1b_dbg.in_audio)
+             uac_service();
+ #endif
++#if FM1B_TRS && FM1B_TRS_POLL_ALWAYS
++#ifdef FM1B_TEST_TRS_STALL                          /* (1.31.5, a test build only: the poll held the first
++                                                     * FM1B_TEST_TRS_STALL ms of every second from 5 s on, a ring
++                                                     * overrun made on purpose for the emulator) */
++        if (fm1_ms < 5000u || fm1_ms % 1000u >= (uint32_t)(FM1B_TEST_TRS_STALL))
++#endif
++        uart_midi_poll();                           /* (1.31.5) the TRS jack every 0.5 ms, inside the render too: its
++                                                     * ring has no flow control (a lap after 41 ms of a dense stream
++                                                     * unread) and must not wait for the render. Safe nested: it
++                                                     * touches only its own state, the UART and midi_in_q's producer
++                                                     * side; every producer of midi_in_q runs here or with the IRQs
++                                                     * off, its one consumer (plat_midi_in, from the app's render) is
++                                                     * lower in priority (InfeKt-FM1 1.31.5) */
++#endif
+     }
+     if (usb_due && !fm1b_dbg.in_audio) {
+         usb_due = 0;
+         usb_poll();
+-#if FM1B_TRS
++#if FM1B_TRS && !FM1B_TRS_POLL_ALWAYS
+         uart_midi_poll();                           /* the TRS jack: same context, same queue */
+ #endif
+     }
+diff -ruN a/device/midi_uart.c b/device/midi_uart.c
+--- a/device/midi_uart.c	2026-12-27 14:12:41.162088827 +0100
++++ b/device/midi_uart.c	2026-12-27 14:12:41.170425246 +0100
+@@ -2,25 +2,52 @@
+  * Copyright (C) 2026 Charles Vestal
+  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
+ /* MIDI IN on the TRS jack (ported from Felucca 1.0's midi_uart.c): PH8 -> input channel 1 -> UART1
+- * RX, 31250 baud, RX DMA into a 128-byte ring, polled from the TIMER5 ISR outside the render, the
+- * same context as usb_poll. Channel messages and Clock / Start / Continue / Stop go into midi_in_q
+- * beside USB's, as USB-MIDI packets (CIN = status >> 4) on cable 1, which tells them apart from USB's
++ * RX, 31250 baud, RX DMA into a ring (128 bytes; 1.31.5: FM1B_TRS_RING, 256), polled from the TIMER5 ISR
++ * (1.31.5, FM1B_TRS_POLL_ALWAYS: every 0.5 ms, inside the render too; before: outside the render, the same context
++ * as usb_poll). Channel messages and Clock / Start / Continue / Stop go into midi_in_q beside USB's, as USB-MIDI packets (CIN = status >> 4) on cable 1, which tells them apart from USB's
+  * (plat_midi_in's port); other system messages and SysEx are ignored (no SysEx -> UBOOT from the jack).
+  * The ring is read by its content (1.19.13): a slot the parser has taken is set to UM_EMPTY, and a poll takes every
+  * byte up to the first slot still empty, whatever the UART's count says. The count (HRXCNT, latched on the UART's
+  * events as below) is only compared with it (c[3] of plat_trs_stats). Reading the count can miss a byte that is
+  * already in the ring (seen on FM-1s: a note's last byte held until the next message); a reader that follows the
+  * count then gives the byte a message late, and a clock tick one tick late now and then (two in one poll). The
+- * content cannot drift. (Reading by content after Felucca [Salt] 0.9-salt14's fix, found by keremimo.) */
++ * content cannot drift. (Reading by content after Felucca [Salt] 0.9-salt14's fix, found by keremimo.)
++ * (1.31.5, FM1B_TRS_LAP) A ring overrun ("a lap": the DMA came round to bytes not read yet, the poll held longer
++ * than the ring lasts) is detected and recovered from: without that the reader stays out of step with the DMA for
++ * seconds (it waits on a slot ahead of the DMA, or reads the old lap's slots a lap late) and the garbage it read
++ * leaves the parser on a wrong running status (notes read as CCs or pitch bends). See uart_midi_take. */
+ #include "fm1_uart.h"           /* registers (felucca-bsp chip/; the host test adds it to its include path) */
+ 
+-#define UM_RING 128u
++#ifndef FM1B_TRS_LAP
++#define FM1B_TRS_LAP 1          /* (1.31.5) the lap's detection and recovery; 0: 1.31.4's reader */
++#endif
++#ifndef FM1B_TRS_LAP_ST
++#define FM1B_TRS_LAP_ST 0       /* (1.31.5) running status after a lap: 0 cleared, data bytes dropped until a status
++                                 * byte (the shipped rule: nothing is read under a status the sender may have left in
++                                 * the lost bytes); 1 kept (for the host test's comparison only, tests/trs_lap_test.c: a
++                                 * type changed in the lap gives ~90 wrong notes kept; one type throughout is not heard
++                                 * until another status cleared) */
++#endif
++#ifndef FM1B_TRS_LAP_ANO
++#define FM1B_TRS_LAP_ANO 1      /* (1.31.5, needs FM1B_TRS_LAP) on a lap, All Notes Off (CC 123) on the channel of the
++                                 * last status read, into the queue as if received: a note whose off was lost in the lap
++                                 * does not hang (the app ends that part's notes, as any CC 123 from the jack does) */
++#endif
++#ifndef FM1B_TRS_RING
++#define FM1B_TRS_RING 256       /* (1.31.5) the ring's bytes, a power of two: 256 holds 82 ms of a full line (128 to
++                                 * 1.31.4: 41 ms); 128 gives its 128 B of .bss back */
++#endif
++#define UM_RING ((uint32_t)FM1B_TRS_RING)
+ static volatile uint8_t um_ring[UM_RING] __attribute__((aligned(16)));
+ #define UM_EMPTY 0xFDu                             /* an undefined real-time byte, never sent: a slot already taken */
+ static struct {
+     uint32_t rd, hw;                               /* the next slot to read; the UART's count, summed (compared only) */
+-    uint32_t bytes, drops, msgs, ck;               /* ck: events at which the count and the content disagreed */
++    uint32_t bytes, drops, msgs, ck;               /* ck: events at which the count and the content disagreed (a lap
++                                                    * shows here: its bytes were counted, never read) */
+     uint8_t st, need, got, d0, sysex, idle;
++#if FM1B_TRS_LAP
++    uint8_t lap;                                   /* 1: the ring emptied after a lap, the DMA's place not found yet */
++#endif
+ } um;
+ 
+ static int um_put(uint32_t pkt)                    /* into midi_in_q (usb.c): 0 = full */
+@@ -78,11 +105,63 @@
+     }
+ }
+ 
++/* (1.31.5, FM1B_TRS_LAP) The lap. Every slot the reader takes it sets to UM_EMPTY, so the slot behind the read
++ * position is empty until the DMA writes it again, which it does only after it has written every slot from the read
++ * position on: UM_RING bytes or more not read. Filled, the ring holds the newest UM_RING bytes in the DMA's order
++ * from a position the content cannot tell (every slot is filled), and what the reader would take from its own
++ * position is two laps mixed. So: every slot emptied, the message under way cut, (FM1B_TRS_LAP_ANO) All Notes Off
++ * queued for the channel of the last status, running status cleared. The next poll finds where the DMA writes now:
++ * the bytes landed since are one run of filled slots, and its start is the filled slot whose slot before is empty
++ * (none: nothing landed yet; filled all round: lapped again, emptied again). Running status is cleared (FM1B_TRS_LAP_ST 0): the lost bytes may have changed it (a
++ * dense stream changes type every few messages), and where a message starts in the new bytes is not known either;
++ * data bytes are dropped until the sender's next status byte. So nothing after a lap is read under a wrong status or
++ * out of step (a bend's bytes read as notes); the cost: a sender that keeps to one type by running status (a knob
++ * box) is not heard until it sends another status. The lap shows in ck (GLO's C) through the count: at the next
++ * event its bytes were counted and never read. 1.31.4 (FM1B_TRS_LAP 0) read on from its own position: up to
++ * UM_RING - 1 bytes waited for that were already lost, or the old lap's slots read a lap late, for seconds, under
++ * whatever status the garbage left. */
+ static void uart_midi_take(void)                  /* every byte the DMA has written since the last call */
+ {
+     uint32_t n;
++#if FM1B_TRS_LAP
++    if (um.lap) {
++        for (n = 0; n < UM_RING; n++) {            /* the run's start: filled, the slot before it empty */
++            if (um_ring[um.rd] != UM_EMPTY && um_ring[(um.rd - 1u) & (UM_RING - 1u)] == UM_EMPTY)
++                break;
++            um.rd = (um.rd + 1u) & (UM_RING - 1u);
++        }
++        if (n == UM_RING) {                        /* (the read position back where it was) */
++            if (um_ring[um.rd] == UM_EMPTY)
++                return;                            /* nothing landed yet */
++            goto lapped;                           /* filled all round: lapped again */
++        }
++        um.lap = 0;
++    } else if (um_ring[(um.rd - 1u) & (UM_RING - 1u)] != UM_EMPTY) {
++    lapped:
++        for (n = 0; n < UM_RING; n++)
++            um_ring[n] = UM_EMPTY;
++        um.got = 0;
++#if FM1B_TRS_LAP_ANO
++        if (um.st)
++            (void)um_put(0x0Bu | (0xB0u | (um.st & 0x0Fu)) << 8 | 123u << 16);   /* (CC 123 = 0) */
++#endif
++#if FM1B_TRS_LAP_ST == 0
++        um.st = 0;
++#endif
++        um.lap = 1;
++        return;
++    }
++#endif
+     for (n = 0; n < UM_RING; n++) {
+-        uint32_t b = um_ring[um.rd];
++        uint32_t b;
++#if FM1B_TRS_LAP
++        if (mi_w - mi_r >= MQ)                     /* (1.31.5) the queue full: the rest waits in the ring for the
++                                                    * next poll, the render drains the queue every block (a long
++                                                    * outage's bytes, up to UM_RING, are more messages than its 64
++                                                    * slots: they were dropped) */
++            break;
++#endif
++        b = um_ring[um.rd];
+         if (b == UM_EMPTY) {                       /* not written yet, or a 0xFD received (noise): that one is taken
+                                                     * once the byte after it is there (the DMA writes in order), read
+                                                     * again then (it may have landed between the two reads) */
+@@ -113,16 +192,27 @@
+     um.idle = 0;
+     return 1;
+ }
+-static void uart_midi_poll(void)                   /* TIMER5, outside the render */
++static void uart_midi_poll(void)                   /* TIMER5 */
+ {
+     const uint32_t ev = fm1_uart1_rx_event();
+-    if (um_latch(ev))
++    const int lat = um_latch(ev);
++    if (lat)
+         um.hw += fm1_uart1_rx_take();
+-    uart_midi_take();
+-    if (ev && um.hw != um.bytes) {                 /* the count off the content at an event: counted, set level */
++#if FM1B_TRS_LAP
++    if (!um.lap || lat)                            /* (after a lap, the search for new bytes only when the UART has
++                                                    * had an event, or at the fallback latch: an idle line does not
++                                                    * scan the whole ring at every poll) */
++#endif
++        uart_midi_take();
++    if (ev && um.hw != um.bytes                    /* the count off the content at an event: counted, set level */
++#if FM1B_TRS_LAP
++        && mi_w - mi_r < MQ                        /* (not while the queue is full: bytes left in the ring on
++                                                    * purpose, compared at a later event) */
++#endif
++        ) {
+         um.ck++;
+         um.hw = um.bytes;
+     }
+ }
+-/* GLO > ABOUT: the jack's bytes, messages, drops (the queue full) and count mismatches since boot */
++/* GLO > ABOUT: the jack's bytes, messages, drops (the queue full) and count mismatches (a lap among them) since boot */
+ void plat_trs_stats(uint32_t c[4]) { c[0] = um.bytes; c[1] = um.msgs; c[2] = um.drops; c[3] = um.ck; }
+diff -ruN a/device/unity.c b/device/unity.c
+--- a/device/unity.c	2026-12-27 14:12:41.161810202 +0100
++++ b/device/unity.c	2026-12-27 14:12:41.170264156 +0100
+@@ -26,6 +26,8 @@
+  *                           pattern, never 43 or 46: the sizes a ~44.1 kHz clock gives)
+  *   FM1B_UAC_OUT 1          USB audio output: the computer plays through the FM-1, mixed after the app, at MASTER
+  *   FM1B_TRS 1              MIDI in on the TRS jack
++ *   FM1B_TRS_POLL_ALWAYS 1  (1.31.5) its poll inside the render too; FM1B_TRS_LAP 1, FM1B_TRS_LAP_ANO 1,
++ *                           FM1B_TRS_RING 256: midi_uart.c (a ring overrun's recovery, All Notes Off at one, the ring)
+  *   APP_TOUCH               velocity and pressure from the keys (lib/touch.h)
+  *   FM1B_BLE 0              Bluetooth MIDI (fm1.toml ble = true; tools/build.py --no-ble leaves it out)
+  *   FM1B_MIRROR 0           the screen and panel mirrored over USB (fm1.toml mirror = true: mirror.c)
+@@ -155,6 +157,10 @@
+ #ifndef FM1B_TRS
+ #define FM1B_TRS 1
+ #endif
++#ifndef FM1B_TRS_POLL_ALWAYS
++#define FM1B_TRS_POLL_ALWAYS 1    /* (1.31.5) the TRS jack's poll every 0.5 ms, inside the render too (main_fm1.c
++                                   * fm1_timer5_irq); 0: only outside the render, with usb_poll (to 1.31.4) */
++#endif
+ #if FM1B_TRS
+ #include "midi_uart.c"
+ #endif
+diff -ruN a/tests/trs_lap_test.c b/tests/trs_lap_test.c
+--- a/tests/trs_lap_test.c	1970-01-01 01:00:00.000000000 +0100
++++ b/tests/trs_lap_test.c	2026-12-27 14:12:41.170825673 +0100
+@@ -0,0 +1,667 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 Charles Vestal */
++/* The TRS MIDI IN reader (midi_uart.c) under a model of the UART's RX DMA and of the poll's timing (1.31.5, InfeKt-FM1:
++ * a ring overrun, "a lap", and its recovery, FM1B_TRS_LAP). The DMA writes each byte at its time on the wire into
++ * um_ring[w % UM_RING], in order; uart_midi_take runs at the poll times given; the queue (midi_in_q) is drained after
++ * each poll (an app that drains every block keeps up). Streams as a keyboard sends them (running status), at most one
++ * byte every 320 us (31,250 baud).
++ *
++ *   trs_lap_test            every table, then the checks (FM1B_TRS_LAP 1 builds; exit 1 on a failed check)
++ *   trs_lap_test drops      the one-lost-byte table alone (a clean stream: no lap; equal for FM1B_TRS_LAP 0 and 1)
++ *   trs_lap_test tables     the tables alone, no checks (for a FM1B_TRS_LAP 0 or FM1B_TRS_LAP_ST 0 / 1 build)
++ *
++ * The tables:
++ *   lapthen   a controller burst at full rate with the poll held S ms in it (the ring laps), then single notes every
++ *             500 ms (running status) with active sensing: notes never heard as notes, the longest delay, notes left
++ *             hanging
++ *   stalls    one poll outage of S ms at 1.0 s in 12 s of a stream: bytes overwritten, notes hanging (as sent; and
++ *             with CC 120 / 123 ending a channel's notes as the app does), note-ons heard that were not sent, sent ones
++ *             not heard, and the mute (the outage's end to the first note-on heard within 5 ms of its time)
++ *   drops     every single byte lost before the ring, one at a time (a framing error): what it does by its kind
++ *   exact     a clean dense stream at the line's rate, polled every 0.5 ms: every byte and message through, in order */
++#include <stdio.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#define RING_PUBLISH() __asm__ volatile("" ::: "memory")
++static void fm1_delay_ms(uint32_t ms) { (void)ms; }
++#include "usb.c"
++#include "midi_uart.c"
++
++#define BYTE_US 320u
++#define NMAX 200000
++typedef struct { uint32_t t; uint8_t b; } tb;
++static tb st[NMAX];                               /* the stream: (time a byte is complete on the wire, byte) */
++static uint32_t nst;
++static uint32_t po[NMAX];                         /* poll times */
++static uint32_t npo;
++static uint32_t pk_t[NMAX], pk[NMAX];             /* the packets out, with the poll's time */
++static uint32_t npk;
++static uint32_t ovw;                              /* bytes the DMA wrote over a slot not read yet */
++static int fails;
++
++static void reset(void)
++{
++    uint32_t i;
++    memset((void *)&um, 0, sizeof um);
++    for (i = 0; i < UM_RING; i++)
++        um_ring[i] = UM_EMPTY;
++    mi_w = mi_r = 0;
++    npk = 0;
++    ovw = 0;
++}
++
++/* the DMA and the polls; drop: a byte's index that never lands (-1: none) */
++static void run(long drop)
++{
++    uint32_t s = 0, p = 0, w = 0;
++    reset();
++    while (s < nst || p < npo) {
++        if (s < nst && (p >= npo || st[s].t <= po[p])) {
++            if ((long)s != drop) {
++                uint32_t slot = w & (UM_RING - 1u);
++                ovw += um_ring[slot] != UM_EMPTY;
++                um_ring[slot] = st[s].b;
++                w++;
++            }
++            s++;
++        } else {
++            uart_midi_take();
++            for (; mi_r != mi_w; mi_r++)
++                if (npk < NMAX) {
++                    pk_t[npk] = po[p];
++                    pk[npk++] = midi_in_q[mi_r % MQ];
++                }
++            p++;
++        }
++    }
++}
++
++static void polls_every(uint32_t end, uint32_t a, uint32_t b)   /* every 0.5 ms, none in [a, b) */
++{
++    uint32_t t;
++    npo = 0;
++    for (t = 0; t < end; t += 500u)
++        if (!(t >= a && t < b))
++            po[npo++] = t;
++}
++
++/* ---- streams (the study's, to the byte) ---- */
++typedef struct { uint32_t t; int pri, kind; uint32_t x; uint32_t seq; } ev_t;
++enum { K_ON, K_OFF, K_PB, K_CC, K_AT, K_FE };
++static ev_t ev[NMAX];
++static uint32_t nev;
++static int ev_cmp(const void *a, const void *b)
++{
++    const ev_t *x = a, *y = b;
++    if (x->t != y->t) return x->t < y->t ? -1 : 1;
++    if (x->pri != y->pri) return x->pri - y->pri;
++    return x->seq < y->seq ? -1 : 1;                 /* (stable, as Python's sort) */
++}
++static void ev_add(uint32_t t, int pri, int kind, uint32_t x) { ev[nev] = (ev_t){t, pri, kind, x, nev}; nev++; }
++static const uint8_t BASE[16] = {48, 52, 55, 59, 60, 64, 67, 71, 72, 76, 79, 83, 84, 88, 91, 95};
++
++/* kind 0 notes (chords of `chord` every `period` ms held `hold`, FE every 300 ms), 1 keytar (+ pitch bend and CC 1
++ * every 8 ms, pressure every 16 ms while held), 2 dense (the same every 2 / 4 ms: the line full) */
++static void stream(int kind, uint32_t dur_ms, int chord)
++{
++    const uint32_t period = 300, hold = 200;
++    uint32_t t, step = 0, k, i, tw = 0, rs = 0;
++    nev = 0;
++    for (t = 0; t < dur_ms; t += period, step++) {
++        ev_add(t * 1000u, 0, K_ON, step);
++        ev_add((t + hold) * 1000u, 0, K_OFF, step);
++    }
++    if (kind) {
++        const uint32_t cc_us = kind == 2 ? 2000u : 8000u, at_us = kind == 2 ? 4000u : 16000u;
++        for (k = 0; k < (dur_ms + 300u) * 1000u; k += cc_us) {
++            ev_add(k, 1, K_PB, k / cc_us);
++            ev_add(k + cc_us / 2u, 1, K_CC, k / cc_us);
++            if ((k / 1000u) % period < hold)
++                ev_add(k + 300u, 1, K_AT, k / at_us);
++        }
++    }
++    for (k = 0; k < (dur_ms + 300u) * 1000u; k += 300000u)
++        ev_add(k + 100u, 2, K_FE, 0);
++    qsort(ev, nev, sizeof ev[0], ev_cmp);
++    nst = 0;
++    for (i = 0; i < nev; i++) {
++        uint8_t b[64];
++        uint32_t n = 0, j;
++        const ev_t *e = &ev[i];
++        if (e->kind == K_ON || e->kind == K_OFF) {
++            for (j = 0; j < (uint32_t)chord; j++) {
++                if (rs != 0x90u) b[n++] = 0x90, rs = 0x90;
++                b[n++] = (uint8_t)(BASE[(j + e->x) % 16u] + e->x % 3u);
++                b[n++] = e->kind == K_ON ? 100 : 0;
++            }
++        } else if (e->kind == K_PB) {
++            const uint32_t v = (uint32_t)(8192 + ((int)(e->x % 64u) - 32) * 90);
++            if (rs != 0xE0u) b[n++] = 0xE0, rs = 0xE0;
++            b[n++] = (uint8_t)(v & 127u);
++            b[n++] = (uint8_t)(v >> 7 & 127u);
++        } else if (e->kind == K_CC) {
++            if (rs != 0xB0u) b[n++] = 0xB0, rs = 0xB0;
++            b[n++] = 1;
++            b[n++] = (uint8_t)(e->x % 128u);
++        } else if (e->kind == K_AT) {
++            if (rs != 0xD0u) b[n++] = 0xD0, rs = 0xD0;
++            b[n++] = (uint8_t)(e->x % 128u);
++        } else
++            b[n++] = 0xFE;
++        for (j = 0; j < n; j++) {
++            tw = tw + BYTE_US > e->t + BYTE_US ? tw + BYTE_US : e->t + BYTE_US;
++            st[nst].t = tw;
++            st[nst++].b = b[j];
++        }
++    }
++}
++
++/* the study's lapthen stream: 1 s of CC 1 / pitch bend at full rate (each with its status), then 30 single notes every
++ * 500 ms from 1.1 s (90 once, then running status; on 200 ms), active sensing every 300 ms */
++static void stream_lapthen(void)
++{
++    uint32_t t = 0, k = 0, i;
++    nst = 0;
++    while (t < 1000000u) {
++        const uint8_t b[3] = {k % 2u ? 0xB0 : 0xE0, k % 2u ? 1 : (uint8_t)(k % 128u), k % 2u ? (uint8_t)(k % 128u) : 64};
++        for (i = 0; i < 3; i++) {
++            t += BYTE_US;
++            st[nst].t = t;
++            st[nst++].b = b[i];
++        }
++        k++;
++    }
++    nev = 0;
++    for (i = 0; i < 30; i++) {
++        ev_add(1100000u + i * 500000u, 0, K_ON, i);
++        ev_add(1100000u + i * 500000u + 200000u, 0, K_OFF, i);
++    }
++    for (i = 0; i < 60; i++)
++        ev_add(1000000u + i * 300000u + 150000u, 0, K_FE, 0);
++    qsort(ev, nev, sizeof ev[0], ev_cmp);
++    for (i = 0; i < nev; i++) {
++        uint8_t b[3];
++        uint32_t n = 0, j;
++        const uint8_t note = (uint8_t)(60u + ev[i].x % 12u);
++        if (ev[i].kind == K_ON) {
++            if (!ev[i].x) b[n++] = 0x90;
++            b[n++] = note;
++            b[n++] = 100;
++        } else if (ev[i].kind == K_OFF) {
++            b[n++] = note;
++            b[n++] = 0;
++        } else
++            b[n++] = 0xFE;
++        for (j = 0; j < n; j++) {
++            t = t + BYTE_US > ev[i].t ? t + BYTE_US : ev[i].t;
++            st[nst].t = t;
++            st[nst++].b = b[j];
++        }
++    }
++}
++
++/* ---- what was sent, what was heard ---- */
++typedef struct { uint32_t t; uint8_t n, on; } nev_t;
++static nev_t sent[NMAX / 4], hd[NMAX / 4];
++static uint32_t nsent, nhd;
++static void sent_notes(void)                      /* the note events as sent */
++{
++    uint32_t i, s = 0, nd = 0;
++    uint8_t d[2];
++    nsent = 0;
++    for (i = 0; i < nst; i++) {
++        const uint32_t b = st[i].b;
++        if (b >= 0xF8u) continue;
++        if (b & 0x80u) { s = b; nd = 0; continue; }
++        d[nd++] = (uint8_t)b;
++        if (!s) { nd = 0; continue; }
++        if (nd == ((s & 0xE0u) == 0xC0u ? 1u : 2u)) {
++            if ((s & 0xF0u) == 0x90u)
++                sent[nsent++] = (nev_t){st[i].t, d[0], d[1] > 0};
++            nd = 0;
++        }
++    }
++}
++/* the engine's view: note events; held: as sent (the study's count) and with CC 120 / 123 ending them (the app's) */
++static uint32_t heard(uint32_t *held_ano)
++{
++    static int held[16][128], held2[16][128];
++    uint32_t i, h = 0, h2 = 0, c, n;
++    memset(held, 0, sizeof held);
++    memset(held2, 0, sizeof held2);
++    nhd = 0;
++    for (i = 0; i < npk; i++) {
++        const uint32_t s = pk[i] >> 8 & 0xFFu, a = pk[i] >> 16 & 0x7Fu, v = pk[i] >> 24 & 0x7Fu, ch = s & 15u;
++        if ((s & 0xF0u) == 0x90u && v) {
++            held[0][a]++;                         /* (the study counts notes over all channels) */
++            held2[ch][a]++;
++            hd[nhd++] = (nev_t){pk_t[i], (uint8_t)a, 1};
++        } else if ((s & 0xF0u) == 0x80u || ((s & 0xF0u) == 0x90u && !v)) {
++            if (held[0][a]) held[0][a]--;
++            if (held2[ch][a]) held2[ch][a]--;
++            hd[nhd++] = (nev_t){pk_t[i], (uint8_t)a, 0};
++        } else if ((s & 0xF0u) == 0xB0u && (a == 120u || a == 123u))
++            memset(held2[ch], 0, sizeof held2[ch]);
++    }
++    for (n = 0; n < 128; n++) {
++        h += held[0][n] > 0;
++        for (c = 0; c < 16; c++)
++            h2 += held2[c][n] > 0;
++    }
++    if (held_ano) *held_ano = h2;
++    return h;
++}
++static void on_counts(uint32_t *wrong, uint32_t *miss)   /* note-ons heard and not sent / sent and not heard */
++{
++    static int cs[128], ch[128];
++    uint32_t i;
++    memset(cs, 0, sizeof cs);
++    memset(ch, 0, sizeof ch);
++    for (i = 0; i < nsent; i++) if (sent[i].on) cs[sent[i].n]++;
++    for (i = 0; i < nhd; i++) if (hd[i].on) ch[hd[i].n]++;
++    *wrong = *miss = 0;
++    for (i = 0; i < 128; i++) {
++        if (ch[i] > cs[i]) *wrong += (uint32_t)(ch[i] - cs[i]);
++        if (cs[i] > ch[i]) *miss += (uint32_t)(cs[i] - ch[i]);
++    }
++}
++
++/* ---- the tables ---- */
++static const uint32_t LT_S[] = {30, 45, 60, 140, 500};
++static uint32_t lt_never[5], lt_hang[5], lt_hang2[5], lt_late[5];
++static void lapthen(void)
++{
++    uint32_t k;
++    printf("== lapthen: a controller burst, the poll held S ms in it, then notes every 500 ms (running status) ==\n");
++    printf("%6s %8s %8s %10s %8s %9s\n", "S ms", "overwr", "never", "late max", "hanging", "hang+123");
++    for (k = 0; k < 5; k++) {
++        static uint8_t used[NMAX / 4];
++        uint32_t i, j, never = 0, late = 0, h2, h;
++        stream_lapthen();
++        polls_every(st[nst - 1].t + 2000000u, 500000u, 500000u + LT_S[k] * 1000u);
++        run(-1);
++        sent_notes();
++        h = heard(&h2);
++        memset(used, 0, sizeof used);
++        for (i = 0; i < nsent; i++) {
++            if (sent[i].t < 1000000u) continue;
++            for (j = 0; j < nhd; j++)
++                if (!used[j] && hd[j].n == sent[i].n && hd[j].on == sent[i].on && hd[j].t >= sent[i].t)
++                    break;
++            if (j == nhd)
++                never++;
++            else {
++                used[j] = 1;
++                if (hd[j].t - sent[i].t > late) late = hd[j].t - sent[i].t;
++            }
++        }
++        lt_never[k] = never; lt_hang[k] = h; lt_hang2[k] = h2; lt_late[k] = late;
++        printf("%6u %8u %8u %8.1fms %8u %9u\n", LT_S[k], ovw, never, late / 1000., h, h2);
++    }
++}
++
++static const uint32_t SS[] = {10, 30, 38, 41, 45, 60, 100, 200, 500};
++static uint32_t ss_hang2[3][9], ss_mute[3][9], ss_wrong[3][9];
++static void stalls(void)
++{
++    static const char *nm[3] = {"notes", "keytar", "dense"};
++    int kind;
++    uint32_t k;
++    for (kind = 0; kind < 3; kind++) {
++        stream(kind, 12000, 3);
++        sent_notes();
++        printf("== poll held S ms at t = 1.0 s, stream '%s' (%.0f bytes/s, a %u-byte ring = %.0f ms of it) ==\n",
++               nm[kind], nst / (st[nst - 1].t / 1e6), UM_RING, UM_RING / (nst / (st[nst - 1].t / 1e6)) * 1000.);
++        printf("%6s %8s %8s %9s %8s %8s %10s\n", "S ms", "overwr", "hanging", "hang+123", "wrong", "on lost", "mute ms");
++        for (k = 0; k < 9; k++) {
++            const uint32_t a = 1000000u, b = a + SS[k] * 1000u;
++            uint32_t h, h2, wrong, miss, i, j, mute = 0xFFFFFFFFu;
++            polls_every(st[nst - 1].t + 5000u, a, b);
++            run(-1);
++            h = heard(&h2);
++            on_counts(&wrong, &miss);
++            for (i = 0; i < nsent && mute == 0xFFFFFFFFu; i++) {
++                if (!sent[i].on || sent[i].t <= b) continue;
++                for (j = 0; j < nhd; j++)
++                    if (hd[j].on && hd[j].n == sent[i].n && hd[j].t >= sent[i].t && hd[j].t - sent[i].t < 5000u) {
++                        mute = (sent[i].t - b + 500u) / 1000u;   /* (rounded, as the study's table) */
++                        break;
++                    }
++            }
++            ss_hang2[kind][k] = h2; ss_mute[kind][k] = mute; ss_wrong[kind][k] = wrong;
++            if (mute == 0xFFFFFFFFu)
++                printf("%6u %8u %8u %9u %8u %8u %10s\n", SS[k], ovw, h, h2, wrong, miss, "never");
++            else
++                printf("%6u %8u %8u %9u %8u %8u %10u\n", SS[k], ovw, h, h2, wrong, miss, mute);
++        }
++    }
++}
++
++static const char *cls(uint32_t k, char *buf)    /* what the k-th byte is */
++{
++    const uint32_t b = st[k].b;
++    uint32_t j, s, n, cnt = 0, i;
++    if (b >= 0xF8u) return "realtime FE";
++    if (b & 0x80u) { sprintf(buf, "status %02X", b & 0xF0u); return buf; }
++    j = k - 1;
++    while (st[j].b >= 0xF8u || !(st[j].b & 0x80u)) j--;
++    s = st[j].b & 0xF0u;
++    n = s == 0xC0u || s == 0xD0u ? 1u : 2u;
++    for (i = j + 1; i < k; i++) cnt += st[i].b < 0x80u;
++    if (s == 0x90u) {
++        uint32_t v;
++        if (cnt % n == 0) {
++            uint32_t kk = k + 1;
++            while (st[kk].b >= 0xF8u) kk++;
++            v = st[kk].b;
++        } else
++            v = b;
++        sprintf(buf, "%s of a note-%s", cnt % n == 0 ? "note number" : "velocity", v ? "on" : "off(v0)");
++        return buf;
++    }
++    return s == 0xE0u ? "pitch bend data" : s == 0xB0u ? "CC data" : s == 0xD0u ? "pressure data" : "data";
++}
++static void drops(void)
++{
++    static const char *nm[2] = {"notes", "keytar"};
++    int kind;
++    for (kind = 0; kind < 2; kind++) {
++        char names[16][40];
++        uint32_t res[16][4], nres = 0, k, i;
++        memset(res, 0, sizeof res);
++        stream(kind, 3000, 3);
++        sent_notes();
++        polls_every(st[nst - 1].t + 5000u, 0, 0);
++        for (k = 0; k < nst; k++) {
++            char buf[40];
++            const char *c;
++            uint32_t wrong, miss, h;
++            run((long)k);
++            h = heard(0);
++            on_counts(&wrong, &miss);
++            c = cls(k, buf);
++            for (i = 0; i < nres && strcmp(names[i], c); i++) ;
++            if (i == nres) strcpy(names[nres++], c);
++            res[i][0]++; res[i][1] += h > 0; res[i][2] += wrong > 0; res[i][3] += miss > 0;
++        }
++        for (k = 0; k + 1 < nres; k++)                /* (sorted by name, as the study's table) */
++            for (i = k + 1; i < nres; i++)
++                if (strcmp(names[i], names[k]) < 0) {
++                    char t[40]; uint32_t r[4];
++                    strcpy(t, names[k]); strcpy(names[k], names[i]); strcpy(names[i], t);
++                    memcpy(r, res[k], sizeof r); memcpy(res[k], res[i], sizeof r); memcpy(res[i], r, sizeof r);
++                }
++        printf("== one byte lost, stream '%s' (%u bytes, %u note events) ==\n", nm[kind], nst, nsent);
++        printf("%-30s %6s %8s %8s %8s\n", "lost byte", "cases", "hanging", "wrong", "on lost");
++        for (i = 0; i < nres; i++)
++            printf("%-30s %6u %8u %8u %8u\n", names[i], res[i][0], res[i][1], res[i][2], res[i][3]);
++    }
++}
++
++/* running status after a lap (FM1B_TRS_LAP_ST): the poll held 100 ms from 0.5 s; what the sender sends after the
++ * outage, read under the status the reader kept or cleared. A: the type changes in the lap (notes by running status,
++ * then in the outage pitch bend, E0 once, running on at full rate, then a bend every 10 ms to 1.5 s, then a note, 90
++ * again). B: one type throughout (a knob box: B0 once, CC 74 by running status at full rate to 0.6 s, then every
++ * 10 ms to 2 s). Counted from the outage's end: messages of the sent type heard / sent, messages heard of another
++ * type or value (wrong), note-ons among them, notes left hanging */
++static void put(uint32_t *t, uint32_t at, uint8_t b)
++{
++    *t = *t + BYTE_US > at ? *t + BYTE_US : at;
++    st[nst].t = *t;
++    st[nst++].b = b;
++}
++static uint32_t rs_ok[2], rs_wrong[2], rs_sent[2], rs_on[2], rs_hang[2], rs_note[2];
++static void status_cases(void)
++{
++    int c;
++    printf("== running status after a lap (poll held 0.5 .. 0.6 s): A the type changes in the lap, B one type ==\n");
++    printf("%4s %10s %8s %10s %8s %8s\n", "case", "heard/sent", "wrong", "wrong ons", "hanging", "last note");
++    for (c = 0; c < 2; c++) {
++        static uint32_t want[NMAX];
++        uint32_t t = 0, i, j, nw = 0, k = 0, h2;
++        nst = 0;
++        if (!c) {
++            put(&t, 0, 0x90);
++            for (i = 0; t < 500000u; i++) {       /* notes by running status, on and off pairs, the line full */
++                put(&t, 0, (uint8_t)(48u + i % 24u)); put(&t, 0, 100);
++                put(&t, 0, (uint8_t)(48u + i % 24u)); put(&t, 0, 0);
++            }
++            put(&t, 0, 0xE0);
++            for (i = 0; t < 600000u; i++) { put(&t, 0, (uint8_t)(i % 128u)); put(&t, 0, 64); }
++            for (i = 0; t < 1500000u; i++) {
++                put(&t, 600000u + i * 10000u, (uint8_t)(i * 5u % 128u));
++                put(&t, 0, (uint8_t)(40u + i % 48u));
++                if (t >= 600000u) { want[nw++] = 0x1Eu | 0xE0u << 8 | (uint32_t)(i * 5u % 128u) << 16 | (uint32_t)(40u + i % 48u) << 24; }
++            }
++            put(&t, 1600000u, 0x90); put(&t, 0, 60); put(&t, 0, 100);
++            put(&t, 1800000u, 60); put(&t, 0, 0);
++            want[nw++] = 0x19u | 0x90u << 8 | 60u << 16 | 100u << 24;
++            want[nw++] = 0x19u | 0x90u << 8 | 60u << 16;
++        } else {
++            put(&t, 0, 0xB0);
++            for (i = 0; t < 600000u; i++) { put(&t, 0, 74); put(&t, 0, (uint8_t)(i % 128u)); }
++            for (i = 0; t < 2000000u; i++) {
++                put(&t, 600000u + i * 10000u, 74);
++                put(&t, 0, (uint8_t)(i * 3u % 128u));
++                if (t >= 600000u) want[nw++] = 0x1Bu | 0xB0u << 8 | 74u << 16 | (uint32_t)(i * 3u % 128u) << 24;
++            }
++        }
++        polls_every(t + 5000u, 500000u, 600000u);
++        run(-1);
++        (void)heard(&h2);
++        rs_ok[c] = rs_wrong[c] = rs_on[c] = rs_note[c] = 0;
++        for (i = 0; i < npk; i++) {               /* after the outage: in the wanted list (in order) or wrong */
++            const uint32_t s = pk[i] >> 8 & 0xF0u;
++            if (pk_t[i] < 600000u) continue;
++            for (j = k; j < nw && want[j] != pk[i]; j++) ;
++            if (j < nw) { rs_ok[c]++; k = j + 1; if (s == 0x90u) rs_note[c]++; }
++            else if (!(s == 0xB0u && (pk[i] >> 16 & 0x7Fu) == 123u)) {   /* (the lap's own CC 123: not wrong) */
++                rs_wrong[c]++;
++                rs_on[c] += s == 0x90u && (pk[i] >> 24 & 0x7Fu);
++            }
++        }
++        rs_sent[c] = nw; rs_hang[c] = h2;
++        printf("%4s %5u/%-4u %8u %10u %8u %8s\n", c ? "B" : "A", rs_ok[c], nw, rs_wrong[c], rs_on[c], h2,
++               c ? "-" : rs_note[c] == 2u ? "heard" : "LOST");
++    }
++}
++
++static int exact(void)                            /* a clean dense stream: bytes and messages in = out, in order */
++{
++    static uint32_t want[NMAX];
++    uint32_t nw = 0, i, s = 0, nd = 0, ok;
++    uint8_t d[2];
++    stream(2, 12000, 3);
++    for (i = 0; i < nst; i++) {                   /* the reference parse of what was sent */
++        const uint32_t b = st[i].b;
++        if (b >= 0xF8u) {
++            if (b == 0xF8u || b == 0xFAu || b == 0xFBu || b == 0xFCu) want[nw++] = 0x1Fu | b << 8;
++            continue;
++        }
++        if (b & 0x80u) { s = b < 0xF0u ? b : 0; nd = 0; continue; }
++        if (!s) continue;
++        d[nd++] = (uint8_t)b;
++        if (nd == ((s & 0xE0u) == 0xC0u ? 1u : 2u)) {
++            want[nw++] = 0x10u | s >> 4 | s << 8 | (uint32_t)d[0] << 16 | (nd == 2u ? (uint32_t)d[1] << 24 : 0u);
++            nd = 0;
++        }
++    }
++    polls_every(st[nst - 1].t + 5000u, 0, 0);
++    run(-1);
++    ok = npk == nw && um.bytes == nst && !ovw && !um.drops && um.msgs == nw && !um.ck;
++    for (i = 0; ok && i < nw; i++) ok = pk[i] == want[i];
++    printf("== exact: a dense stream (%u bytes, %u messages), polled every 0.5 ms: %u bytes read, %u packets, "
++           "%s ==\n", nst, nw, um.bytes, npk, ok ? "every one, in order" : "DIFFERENT");
++    return (int)ok;
++}
++
++/* ---- the lap's own cases (the reader alone, bytes landed by hand) ---- */
++static uint32_t dw;                               /* the DMA's write position */
++static void land(const uint8_t *b, uint32_t n)
++{
++    uint32_t i;
++    for (i = 0; i < n; i++) um_ring[(dw + i) & (UM_RING - 1u)] = b[i];
++    dw += n;
++}
++static uint32_t take(void)                        /* a poll; the packets it queued */
++{
++    uint32_t n0 = mi_w;
++    uart_midi_take();
++    return mi_w - n0;
++}
++static void check(int ok, const char *what)
++{
++    printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
++    fails += !ok;
++}
++#define PK(s, a, b) (0x10u | (uint32_t)((s) >> 4) | (uint32_t)(s) << 8 | (uint32_t)(a) << 16 | (uint32_t)(b) << 24)
++#if FM1B_TRS_LAP
++static void lap_cases(void)
++{
++    static uint8_t junk[3u * UM_RING];
++    uint32_t i, n;
++    for (i = 0; i < sizeof junk; i++) junk[i] = (uint8_t)(i % 2u ? 0x40 : 0x10);   /* data bytes */
++    printf("== the lap's own cases ==\n");
++    {   /* exactly UM_RING bytes unread: a lap; All Notes Off on the last note channel, the count, the ring emptied */
++        static const uint8_t on[] = {0x93, 60, 100};
++        uint32_t bad = 0;
++        reset(); dw = 0;
++        land(on, 3);
++        n = take();
++        mi_r = mi_w;
++        land(junk, UM_RING);
++        n = take();
++        for (i = 0; i < UM_RING; i++) bad += um_ring[i] != UM_EMPTY;
++        check(n == 1u && midi_in_q[(mi_w - 1u) % MQ] == PK(0xB3, 123, 0) && um.lap && !bad,
++              "UM_RING bytes unread: a lap, CC 123 on channel 4 (the last status's), the ring emptied");
++        mi_r = mi_w;
++        n = take();
++        check(n == 0u && um.lap && um.rd == 3u, "nothing landed since: still finding, the read position kept");
++        {
++            static const uint8_t nx[] = {62, 90, 62, 0, 0x93, 64, 80};
++            land(nx, sizeof nx);
++            n = take();
++#if FM1B_TRS_LAP_ST == 0
++            check(n == 1u && midi_in_q[mi_r % MQ] == PK(0x93, 64, 80) && !um.lap,
++                  "after the lap: running status cleared, data dropped until the next status byte");
++#else
++            check(n == 3u && midi_in_q[mi_r % MQ] == PK(0x93, 62, 90) && midi_in_q[(mi_r + 1u) % MQ] == PK(0x93, 62, 0),
++                  "after the quiet poll: running status kept, the pairs whole");
++#endif
++            mi_r = mi_w;
++        }
++    }
++    {   /* UM_RING - 1 bytes unread: no lap, every byte read */
++        uint8_t t[UM_RING];
++        reset(); dw = 0;
++        for (i = 0; i < UM_RING - 1u; i++) t[i] = 0xF8;
++        land(t, UM_RING - 1u);
++        n = take();
++        check(um.bytes == MQ && n == MQ && !um.lap && !um.drops, "UM_RING - 1 bytes unread: no lap; the queue full "
++              "after 64, the rest left in the ring");
++        mi_r = mi_w;
++        for (i = 0; i < 8u && um.bytes < UM_RING - 1u; i++) {
++            (void)take();
++            mi_r = mi_w;
++        }
++        check(um.bytes == UM_RING - 1u && mi_w == UM_RING - 1u && !um.lap && !um.drops,
++              "the queue drained at each poll: the rest read in the next polls, nothing dropped");
++    }
++    {   /* bytes landing right after the lap: data dropped until a status byte (where a message starts is unknown) */
++        static const uint8_t mid[] = {100, 64, 100, 0xB0, 7, 99};
++        reset(); dw = 5;
++        land(junk, UM_RING + 40u);
++        (void)take();                             /* (the lap) */
++        mi_r = mi_w;
++        land(mid, sizeof mid);
++        n = take();
++        check((n == 1u && midi_in_q[mi_r % MQ] == PK(0xB0, 7, 99)) || FM1B_TRS_LAP_ST == 1, "landed at once after "
++              "the lap: data dropped until a status byte");
++        mi_r = mi_w;
++    }
++    {   /* the new bytes run past the old read position: the run's start found behind it */
++        uint8_t b[UM_RING];
++        reset(); dw = 0;
++        land(junk, 10);
++        (void)take();                             /* rd 10 */
++        land(junk, 2u * UM_RING - 30u);           /* lapped; the DMA at slot UM_RING - 20 */
++        (void)take();
++        mi_r = mi_w;
++        b[0] = 0xFA;                              /* START, then clocks: 60 bytes from slot UM_RING - 20 on, past
++                                                   * rd 10 */
++        for (i = 1; i < 60u; i++) b[i] = 0xF8;
++        land(b, 60);
++        n = take();
++        check(n == 60u && midi_in_q[mi_r % MQ] == (0x1Fu | 0xFAu << 8) && um.rd == 40u && !um.lap,
++              "the new bytes past the old position: read from their start, all 60, in order");
++        mi_r = mi_w;
++    }
++    {   /* lapped again before the next poll: the run's tail read, the rest seen as a lap again */
++        uint32_t bad = 0;
++        reset(); dw = 0;
++        land(junk, UM_RING + 3u);
++        (void)take();
++        land(junk, UM_RING + 9u);
++        (void)take();
++        (void)take();
++        for (i = 0; i < UM_RING; i++) bad += um_ring[i] != UM_EMPTY;
++        check(um.lap && !bad && mi_w == mi_r, "lapped again while finding: emptied again, nothing queued");
++        mi_r = mi_w;
++    }
++    {   /* no status read before the lap: no CC 123 */
++        reset(); dw = 0;
++        land(junk, UM_RING);
++        n = take();
++        check(n == 0u, "a lap before any status: no CC 123");
++        mi_r = mi_w;
++    }
++}
++#endif
++
++int main(int argc, char **argv)
++{
++    const char *m = argc > 1 ? argv[1] : "all";
++    if (!strcmp(m, "drops")) {
++        drops();
++        return 0;
++    }
++    printf("trs_lap_test: FM1B_TRS_LAP %d, FM1B_TRS_LAP_ST %d, FM1B_TRS_LAP_ANO %d, ring %u\n", FM1B_TRS_LAP,
++           FM1B_TRS_LAP_ST, FM1B_TRS_LAP_ANO, UM_RING);
++    lapthen();
++    stalls();
++    status_cases();
++    {
++        const int ex = exact();
++        if (!strcmp(m, "tables")) {
++            drops();
++            return 0;
++        }
++        drops();
++        printf("== checks ==\n");
++        check(ex, "a clean dense stream: bytes and messages in = out, in order");
++    }
++#if FM1B_TRS_LAP
++    {
++        uint32_t k, worst = 0, h = 0, w = 0, mute = 0;
++        for (k = 1; k < 5; k++) worst = lt_never[k] > worst ? lt_never[k] : worst;
++        check(!worst && !lt_hang2[1] && !lt_hang2[2] && !lt_hang2[3] && !lt_hang2[4],
++              "lapthen 45 / 60 / 140 / 500 ms: no note lost, none hanging");
++        for (k = 0; k < 9; k++) {
++            h += ss_hang2[1][k] + ss_hang2[2][k];
++            w += ss_wrong[1][k] + ss_wrong[2][k];
++            if (ss_mute[2][k] > mute) mute = ss_mute[2][k];
++            if (ss_mute[1][k] > mute) mute = ss_mute[1][k];
++        }
++        check(!h, "stalls up to 500 ms, keytar and full rate: no note hanging (CC 123 at the lap counted)");
++        check(!w, "stalls up to 500 ms, keytar and full rate: no note-on heard that was not sent");
++        check(mute < 400u, "stalls up to 500 ms: the first chord after the outage heard within 400 ms (the next chord "
++              "is due within 300 ms)");
++        check(!rs_wrong[0] && !rs_wrong[1] && !rs_hang[0] && rs_note[0] == 2u,
++              "running status after a lap: nothing read under a wrong status (A, B), none hanging, A's note heard");
++    }
++    lap_cases();
++#endif
++    printf(fails ? "trs_lap: %d FAILED\n" : "trs_lap: ok\n", fails);
++    return fails != 0;
++}

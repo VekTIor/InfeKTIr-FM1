@@ -178,8 +178,18 @@ int main(int argc, char **argv)
             uint8_t p[256] = {0};
             FILE *pf = fopen(argv[++i], "rb");
             if (!pf || fread(p, 1, 256, pf) != 256) { fprintf(stderr, "preset %s: unreadable\n", argv[i]); return 1; }
+#ifdef SY_TI_X
+            {   /* (a file of 284 bytes: the patch, then its page C bytes 80 .. 107, as the page sends them: tix) */
+                uint8_t c[128] = {0};
+                const int tix = fread(c + 80, 1, 28, pf) == 28;
+                fclose(pf);
+                sy_load_patch(&S, p);
+                if (tix) sy_ti_page_c(&S, c);
+            }
+#else
             fclose(pf);
             sy_load_patch(&S, p);
+#endif
         } else if (!strcmp(c, "on") && i + 2 < argc) {
             MIDI(0x90, (uint8_t)atoi(argv[i + 1]), (uint8_t)atoi(argv[i + 2])); i += 2;
         } else if (!strcmp(c, "off") && i + 1 < argc) {

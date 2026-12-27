@@ -82,7 +82,9 @@ typedef struct {
     float ring_g, noise_g, n_lpa, n_lpb, n_hpa, n_gain, nf_gain;
     float ring_s, sub_gb;               /* the sub's part in the ring's first factor and its balance gain with the ring
                                          * on (RING_SUB, synth.c); ring_s 0: none */
-    int n_mode;                         /* 0 white, 1 low pass, 2 high pass */
+    int n_mode;                         /* 0 white, 1 low pass, 2 high pass (HYB_NCOL2: 0 white, 1 coloured:
+                                         * y = b0 n + z, z = c n + p z; b0, c, p = n_lpa, n_hpa, n_lpb for the mix,
+                                         * n_gain, nf_gain, n_lpb for osc 2's noise FM, white too) */
     float olp_a, olp_b;                 /* the oscillators' top roll-off: a bilinear one-pole */
     float fm_i;                         /* modulation index */
     int fm_mode, sync, fm_saw;
@@ -295,6 +297,18 @@ void sy_waves_job_forget(void);
 #endif
 void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const float *mr);
 void sy_fx_reset(sy_synth *s);
+#ifndef HYB_NCOL2
+#define HYB_NCOL2 1                     /* (InfeKt-FM1 1.31.8) the noise colour as one pole and one zero from a measured table: a
+                                         * low pass with a floor below 64, a low shelf above it (synth.c ncol, PROVENANCE.md);
+                                         * 0: the low pass / high pass of 1.0.21 to the bit */
+#endif
+#ifndef LAD_S1
+#define LAD_S1 1                        /* (InfeKt-FM1 1.27.32) filter 1's analog modes (4-7): the loop with one limit after stage 1
+                                         * (sy_voice.c vr_filt, synth.c lad_set); 0: the loop of 1.0.22 */
+#endif
+#ifndef LAD_S2
+#define LAD_S2 1                        /* (1.27.32, with LAD_S1) its feedback law over the resonance (synth.c lad_set) */
+#endif
 #ifndef SY_FX_REST
 #define SY_FX_REST 1                    /* the effects at rest skipped, exactly (sy_fx.c); 0: they always run */
 #endif

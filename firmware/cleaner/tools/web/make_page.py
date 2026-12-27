@@ -181,6 +181,7 @@ def brand(html, logo):
                         ('  if (v.family) return NAME + " " + (v.version || t("d_dev"));',
                          '  if (v.family) return id.text.startsWith(FW.ID_PREFIX) ? NAME + " " + (v.version || t("d_dev")) : v.version ? "InfeKt-FM1 " + v.version : NAME + " (before 1.0.10)";', 1),
                         ('<h1 class="sr">InfeKt-FM1</h1>', '<h1 class="sr">InfeKTIr-FM1</h1>', 1),
+                        ('w_doneh: "Done, device infected 😈"', 'w_doneh: "Done, device Infekted"', 1),
                         ('kofiwhy: "Want to support this project? Want more synths?"', 'kofiwhy: "Want to support InfeKTIr-FM1?"', 1),
                         ('kofiwhy: "Du m\u00f6chtest dieses Projekt unterst\u00fctzen? Mehr Synths?"', 'kofiwhy: "Du m\u00f6chtest diese Projekte unterst\u00fctzen?"', 1),
                         ('"InfeKt_', '"InfeKTIr_', 0)):                         # (the files it saves)

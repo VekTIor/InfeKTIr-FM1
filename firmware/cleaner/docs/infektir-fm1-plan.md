@@ -345,3 +345,58 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
   `tools/guide` (shots.py the screens, make_guide.py the page, make_pdf.mjs the PDF).
 - The original released the source of 1.32.2 (our base is 1.26.0). The user: **do NOT merge**. We go over its changes point
   by point and he decides which are useful; anything taken is brought over by itself and tested.
+- The comparison set (`tools/titest`: make_set.py, convert.mjs, render.py, compare.py): 245 states in one MIDI file, through
+  the reference plug-in on the Mac (ti-ref/wav/titest.wav, reports/titest_2026-12-27.txt), our engine and the original's
+  1.32.2. Mean distance from the reference, ours 1.0.20 / his: LFO symmetry 109 / 8 cents, envelope mode 66 / 2, waves 6-67
+  23 / 14, LFO 3 on the pulse widths 13 / 2 dB, noise 2.6 / 0.8, noise FM 3.6 / 1.8, analog filter 5.4 / 3.3, velocity to
+  filter 2 7.1 / 7.0, delay alike, envelopes and velocity to volume the same. Open in both: the delay, velocity to filter 2.
+- Agreed order, a test version each: (1) 1.0.21 the LFOs, TRS MIDI, RANDOMIZE; (2) noise, velocity to filter 2; (3) the
+  analog filter. After each: the set again, the demo sounds, then the user's FM-1.
+
+### 1.0.21 (built 27 Dec; not yet on a device)
+
+- LFOs from 1.32.2 (engine/synth.c, sy_tables.c, sy_hyb_lfow.c): the set's LFO tests equal his, all others as 1.0.20. Of the
+  user's 128 singles 90 change, one audibly (123: 4 dB closer to the reference's recording); the demo sounds do not.
+- RANDOMIZE varies the patch the list opened on or rested on (his test rnd_base_c1322 passes; it fails on 1.0.20).
+- The platform's TRS reader: `fm1/fm1-base-trs.patch`, put on fm1-base by build_infektir.sh; its model test passes. +128
+  bytes of ring; to be tested with a keyboard on the TRS jack.
+- Host scripts: the same outdated ones fail as on 1.0.20 (old tabs), S3 52 pass. .ram_text + .data 94,040 of 94,208 bytes.
+- On the device (the user, 27 Dec): 123 sounds fine, 008 does not crackle but is loud; TRS MIDI and RANDOMIZE NOT tested.
+- The installer's last line: "Done, device Infekted" (no emoji), by the user's wish.
+
+### 1.0.22 (never given out) and 1.0.23 (built 27 Dec; not yet on a device)
+
+- 1.0.22: the noise colour, the noise FM, velocity to filter 2's envelope (HYB_NCOL2, vd2). 1.0.23: the analog filter's loop
+  (LAD_S1, LAD_S2). The set, 1.0.21 / 1.0.23: noise 2.6 / 0.8 dB, noise FM 3.6 / 1.8, analog filter 5.4 / 3.3: his results.
+  Of the user's 128 singles the filter changes 24: tone error 5.06 to 4.96 dB, movement 1.39 to 1.23 in the mean (112 -1.9 dB).
+- .ram_text + .data 93,712 of 94,208 bytes.
+- OPEN, the levels: 008 (CX Nexus) is loud against the reference's recording: 3.0 dB (a note), 5.9 dB (a chord) over the set's
+  usual; it was so in 1.0.20. The filter is not the cause. The excess goes with the unison's voices: median 0 dB to 4 voices,
+  1.7 at 5, 4.3 at 8 (5 singles). Next: a unison series against the reference on the Mac; also 34, 106, 90, 76, 6.
+
+### 1.0.24 (the levels; built 27 Dec, .ram_text + .data 93,856 of 94,208 bytes; not yet on a device)
+
+- FOUND (the reference on the Mac, titest: lvl_tests.py): the saturation types 1 to 4 left a mean in the signal, the same sign in
+  every voice; the reference has none. The user's 90 (type 3): a chord stood at 0.84 of full scale, clipped and 8.3 dB loud.
+  Now (SY_TI_SDC) one pole at 19.7 Hz per voice after the curve, and the ring's and the sync's mean goes INTO the curve and out
+  after it (SDC_KEEP). Type 3 driven hard 7.0 dB over to 1.4; the 90's chord 8.3 to 2.3, the 40's 3.4 to 1.8.
+- NOT the cause, each within 0.3 dB of the reference: the unison (1-8 voices, one note), the boost (but tune 127: +0.5 to 1.4 dB), the
+  EQ, the patch volume, the other saturation types; the distortion types within about 1 dB (18 at 127, 20-24 more).
+- 008 (CX Nexus) stays loud on chords (6 dB over the recording): there the reference's chord is softer than its note; most likely it
+  runs out of voices (34, ATW BA: it cuts the first note of the chord from 4 unison voices on: seen). Not copied.
+- 102 clicks on the reference too (release 0, full distortion). 96, 32, 70, 103: 1 to 4 dB over, the cause open.
+- The renders before 1.0.24 lacked page C (tix; now in convert.mjs / lab_engine.c) and still lack the table oscillator's tables:
+  no level readings for the singles with models 2-7 (6, 34, 43, 50, 106, 128 ..).
+- The reference's voices: the owner heard 8, 17, 96, 102 loud on 1.0.23, 112 and 89 good; no crackle on 8.
+- Next, by the owner's word: the key LEDs as a progress bar in the update loader (ldr_progress), a test version of its own.
+- The site's header display: light like the firmware box, a dark bezel, dark text (the owner's wish, #d-lcd in infektir_theme.css).
+
+## 1.0.25, in progress (27 Dec 2026)
+- Patch 34 (CX ATW BA) crackling at a note start: overload, confirmed by the user on the device (CPU 101 % on a tap). GOV_MEM (app.c): the voice limit the budget came to is kept for the patch (last 16 patches, until power-off) instead of rising to the cap in every pause. The first long note after power-on can still crackle. Test build infektir-build/infektir-fm1-1.0.25-test1.fwsc; not yet tried on the device. Change set: infektir-build/change-1.0.25a.tar.gz.
+- Still to do for 1.0.25: loader screen A with the 16 white keys as progress; menu buttons cycling back to home.
+- test1 on the device: 34 still crackles, 008 and 102 ok. The overload guard (rvq_tick) sheds before the budget learns and goes under GOV_FLOOR. test2 (change-1.0.25c.tar.gz): gm_uni / sy_uni_lim, the unison voices the guard left of a note held alone are kept for the patch; the table pair is built at the patch load at the index (the first note no longer pays for it). Not yet tried on the device.
+- test2 on the device: 34 better, a brief crackle at the start left. Its release lasts ~2.9 s, so a tap doubled the voices. test3 (change-1.0.25d.tar.gz): with sy_uni_lim set, a new note ends the released tails within two blocks. Not yet tried on the device.
+- test3 on the device: 34 better again, minor crackling; the user: leave it at that for now.
+- test4 (change-1.0.25f.tar.gz): the menu buttons go round to HOME (app.c menu_end; FX, SEL, ENV, LFO, EDIT, ARP, GLO); the update screen A (fm1/fm1-base-loader.patch: ldr_picture.h from tools/splash/mk_update.py, ldr_keys.c the 16 white keys as progress, FL_WAIT_HOOK in fm1_flash_wait.h). ota.bin 14022 B of 19968. Checked on the host: the update 1.0.24 -> 1.0.25, 20 power cuts each finished by the next run, the key lights on a model of the 595 chain. Not yet run on the device. Still to do: the guide PDF, live.html and the site for 1.0.25.
+- test4 on the device: all works (menus, update screen, key lights). test5 (change-1.0.25g.tar.gz): the user asked for the keys to fade in to the next %: ldr_keys.c lk_picture. Not yet run on the device.
+- test5 on the device: all works. 1.0.25 is the version for GitHub (1.0.24 skipped; everything in it is in 1.0.25). Open for later: the minor crackle left on patch 34 at a note start; the first note after power-on still learns the limit.

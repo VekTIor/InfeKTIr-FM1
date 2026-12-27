@@ -1,0 +1,31 @@
+# requires: nofactory banks4
+# SPDX-License-Identifier: GPL-3.0-only
+# InfeKTIr 1.0.25: a patch dearer than the block keeps the limit it came to: it no longer starts over it after a pause
+# (app.c GOV_MEM). The load is faked (hgov: 10 % the control, 22 % a pair of voices, 10 % the rest; hpk the blocks' time)
+wait 1500
+hpk 10
+hgov 10 40 0 10
+echo == the notes, dearer than the block: the limit comes down
+midi USB 90 3C 7F
+midi USB 90 40 7F
+midi USB 90 43 7F
+midi USB 90 47 7F
+midi USB 90 4A 7F
+midi USB 90 4D 7F
+wait 1500
+limis 4 4
+midi USB 80 3C 00
+midi USB 80 40 00
+midi USB 80 43 00
+midi USB 80 47 00
+midi USB 80 4A 00
+midi USB 80 4D 00
+echo == a long pause: it stays (until 1.0.24 it rose to the cap)
+wait 9000
+limis 4 4
+echo == the patch made cheap: a note with room by the model lets it rise
+hgov 5 8 0 5
+midi USB 90 3C 7F
+midi USB 90 40 7F
+wait 6000
+limis 7 32

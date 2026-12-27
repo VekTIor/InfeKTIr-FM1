@@ -5048,6 +5048,62 @@ static uint8_t bud_on;                   /* the budget acts */
 static uint32_t bud_run, bud_blk;        /* blocks in a row at BUD_ON; the last early fade's */
 static uint16_t bud_n;                   /* the voices faded early since power-on (GLO > ABOUT > DIAGNOSIS's T) */
 #endif
+#if defined(INFEKTIR) && !defined(GOV_MEM)
+#define GOV_MEM 1                        /* (InfeKTIr 1.0.25) what the budget learned of a heavy patch is kept: until then
+                                          * the limit rose to the cap again in every pause, so each new note of a patch
+                                          * dearer than the block started over it and crackled until the budget had
+                                          * acted (~90 ms; a unison-5 comb patch, 101 % on the device). Now the calm
+                                          * stops at the limit it came to; the last GM_N such patches are remembered
+                                          * until power-off, by their bytes. It rises again while the voices sounding
+                                          * have room by the model for two more, a voice a second (an edit made the
+                                          * patch cheaper) */
+#endif
+#ifndef GOV_MEM
+#define GOV_MEM 0
+#endif
+#if GOV_MEM
+#define GM_N 16u
+static uint16_t gm_key[GM_N];
+static uint8_t gm_val[GM_N], gm_at, gm_lim;  /* (gm_lim: the patch's limit, 0 none; gm_val: it, 4 bits, and gm_uni) */
+static uint8_t gm_uni;                   /* a note's voices of the patch, 0 none: what the overload guard left of a note
+                                          * held alone. The guard acts before the budget and goes under GOV_FLOOR
+                                          * (a unison-5 patch whose 4 voices are still over the block) */
+static uint16_t gm_cur, gm_up;           /* the patch's key; the blocks in a row with room */
+__attribute__((noinline)) static void gm_store(void)
+{
+    uint32_t k;
+    for (k = 0; k < GM_N; k++) if (gm_key[k] == gm_cur) { gm_val[k] = (uint8_t)(gm_lim | gm_uni << 4); return; }
+    gm_key[gm_at] = gm_cur; gm_val[gm_at] = (uint8_t)(gm_lim | gm_uni << 4);
+    gm_at = (uint8_t)((gm_at + 1u) % GM_N);
+}
+__attribute__((noinline)) static int gm_load(const uint8_t *b, uint32_t n)   /* a patch loaded: its limit, 0 none known */
+{
+    uint32_t h = 2166136261u, k;
+    while (n--) h = (h ^ *b++) * 16777619u;
+    gm_cur = (uint16_t)((h ^ h >> 16) | 1u);
+    gm_lim = gm_uni = 0; gm_up = 0;
+    for (k = 0; k < GM_N; k++) if (gm_key[k] == gm_cur) { gm_lim = gm_val[k] & 15u; gm_uni = gm_val[k] >> 4; }
+    return gm_lim;
+}
+/* a block's look: n the voices that fit by the model (0 none known), act the budget acts, lim the limit */
+__attribute__((noinline)) static void gm_tick(int n, int act, int lim, int voices, int cap)
+{
+    if (act) {
+        gm_up = 0;
+        if (lim < cap && lim < 16 && (!gm_lim || lim < gm_lim)) { gm_lim = (uint8_t)lim; gm_store(); }
+    } else if (gm_lim || gm_uni) {
+        const int at = gm_uni ? gm_uni : gm_lim;
+        if (voices && n >= at + 2) {
+            if (++gm_up >= 345u) {
+                gm_up = 0;
+                if (gm_uni) gm_uni = gm_uni >= 8u ? 0 : (uint8_t)(gm_uni + 1u);
+                else gm_lim = gm_lim + 1 >= cap || gm_lim >= 15 ? 0 : (uint8_t)(gm_lim + 1);
+                gm_store();
+            }
+        } else if (voices) gm_up = 0;
+    }
+}
+#endif
 #ifdef PLAT_HOST
 static int host_gov[4] = {-1, 0, 0, 0};  /* (the host simulator, hostcmd.c "hgov": the governor's figures faked, % of a
                                           * block: the control blocks, a voice slot on the first core, the wait for the
@@ -5130,6 +5186,24 @@ static void rvq_apply(void)              /* the reverb's path as REVERB and AUTO
 
 /* the load and the voices, for the screen */
 static volatile uint32_t stat_voices, blocks;
+#if GOV_MEM
+__attribute__((noinline)) static void gm_shed(void)                /* the guard has shed: one key held, its voices left are the patch's a note */
+{
+    static uint32_t blk;
+    int k, key = -1, c = 0;
+    if (blocks - blk < 100u) return;     /* (the load is an average: the sheds just after one go further than they need) */
+#ifdef HYB_MULTI
+    if (M.mode_now != SY_M_SINGLE) return;
+#endif
+    for (k = 0; k < SY_MAX_VOICES; k++) {
+        const sy_voice_t *v = &S.v[k];
+        if (!v->on || !v->gate) continue;
+        if (key >= 0 && v->key != key) return;
+        key = v->key; c += !v->ufade;
+    }
+    if (c > 0 && c < 16 && (!gm_uni || c < gm_uni)) { gm_uni = (uint8_t)c; gm_up = 0; blk = blocks; gm_store(); }
+}
+#endif
 static int gov_floor(void)               /* the limit's floor: GOV_FLOOR, with GOV_FLOOR2 two notes' worth (or the cap) */
 {
     int f = GOV_FLOOR;
@@ -5353,6 +5427,9 @@ static void rvq_tick(uint32_t p, uint32_t pct, int xr)
 #endif
                 if (grd_n < 0xFFFFu) grd_n = (uint16_t)(grd_n + (uint32_t)k);
                 if (GOV_MAX > left) GOV_MAX = left > fl ? left : fl;
+#if GOV_MEM
+                gm_shed();
+#endif
             }
         }
     }
@@ -5396,6 +5473,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         patch_req = -1;
 #if GOV_BUD && GOV_FIX
         bud_on = 0;                      /* (a patch loaded: its own cost decides again) */
+#endif
+#if GOV_MEM
+        {   const int k = gm_load(pbuf, sizeof pbuf);   /* (or what it came to before) */
+            if (k && GOV_MAX > k) GOV_MAX = k;
+        }
 #endif
     } else if (uw_seq != uw_seen)
         uw_render();                     /* (a user wave changed: a table holding it built again, as a patch load does) */
@@ -5733,7 +5815,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #if GOV_BUD && GOV_FIX
             bud_on = 0;
 #endif
+#if GOV_MEM
+            if (GOV_MAX < (gm_lim ? gm_lim : voice_cap()) && (blocks & 63u) == 0u) GOV_MAX++;
+#else
             if (GOV_MAX < voice_cap() && (blocks & 63u) == 0u) GOV_MAX++;
+#endif
         } else {
 #if GOV_FIX
             if (gov_c > 0.25f) {
@@ -5756,8 +5842,23 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             }
 #endif
             if (want < GOV_MAX) GOV_MAX = want;
+#if GOV_MEM
+            else if (want > GOV_MAX && (!gm_lim || GOV_MAX < gm_lim) && (blocks & 63u) == 0u) GOV_MAX++;
+#else
             else if (want > GOV_MAX && (blocks & 63u) == 0u) GOV_MAX++;
+#endif
         }
+#if GOV_MEM
+        {   int n = 0;
+            if (gov_c > 0.25f) { const float room = BUD_PCT - gov_f; n = (int)((plat_cpu2_on() ? 2.f * room - gov_x : room) / gov_c); }
+            gm_tick(n, bud_on, GOV_MAX, (int)stat_voices, voice_cap());
+#ifdef HYB_MULTI
+            sy_uni_lim = M.mode_now == SY_M_SINGLE ? gm_uni : 0;
+#else
+            sy_uni_lim = gm_uni;
+#endif
+        }
+#endif
 #if GOV_BUD && GOV_FIX
         if (bud_on && blocks - bud_blk >= BUD_GAP) {   /* the voices over the limit (those fading not counted) */
             int k, live = 0;
@@ -6476,6 +6577,11 @@ static void put_num(char *p, uint32_t v, int w)   /* right-aligned decimal, w pl
                                           * Bluetooth two-part build (~0.9 KB of flash; the Bluetooth single build,
                                           * kept at 1.12, has not that much left); HYB_NO_RAND: none */
 #define RZ1 1u                           /* (the patch list's places: RANDOMIZE first) */
+#ifndef HYB_RNDBASE                      /* (1.32.2, a player's report) RANDOMIZE's original: the patch up when the list
+                                          * opened or the last one the turning rested on (rz_rest), not the one next to
+                                          * INIT it passed on the way. 0: as before (1.19.28 .. 1.32.1) */
+#define HYB_RNDBASE 1
+#endif
 #else
 #define RZ1 0u
 #endif
@@ -7673,7 +7779,11 @@ static void glist_go(uint32_t cur)
 }
 static UI_SMALL void menu_go(uint32_t m)          /* a menu's blocks, at the place last left (no blocks: its groups) */
 {
+#ifdef INFEKTIR
+    ui.mpos[m] = 0;                      /* (1.0.25: its button opens it at the first: it goes round from there) */
+#else
     if (ui.view == V_MENU && ui.menu == m) ui.mpos[m] = 0;   /* (its button again: the first block) */
+#endif
     ui.menu = (uint8_t)m;
     if (!U_MENU[m].nb) { glist_go(0); return; }
     ui.view = V_MENU;
@@ -7709,6 +7819,22 @@ static uint32_t menu_button(uint32_t b)  /* the menu a button opens (SEL: its pa
         if (U_MENU[m].btn == b) return m;
     return U_NMENU;
 }
+#ifdef INFEKTIR
+/* InfeKTIr 1.0.25 (the owner's request): a menu's button goes round: its pages in turn, then the HOME screen. FX: FX 1,
+ * FX 2, HOME; SEL: filters, oscillators, HOME; ENV, LFO: their tabs, HOME; EDIT, ARP (one page): HOME. 1: button b is
+ * at its last page now. (With OCT- held: as before) */
+static int menu_end(uint32_t b, int shift)
+{
+    const uint32_t m = ui.menu;
+    if (shift || play_on() || (ui.view != V_MENU && ui.view != V_GLIST && ui.view != V_GROUP) || U_MENU[m].btn != b) return 0;
+#ifdef UI_TIP
+    if (m == M_FX) return 0;
+#endif
+    if (m == M_SEL1) return 0;
+    if ((m == M_ENV || m == M_LFO) && ui.view == V_MENU) return ui.pos + 1u >= rl_n();
+    return 1;
+}
+#endif
 
 /* GLO: the global settings, a list of pages: TRANSPOSE, MIDI, BLUETOOTH, AUDIO, KEY LIGHTS, DRUM
  * KIT (a page of its own: V_KIT, kit_*), ABOUT, BACK; MIDI has
@@ -12353,7 +12479,22 @@ static UI_LATE void rz_go(void);
 #endif
 #ifdef HYB_RAND
 static uint16_t rz_from HYB_SPARE;       /* (after 0.98) the patch INIT was reached from in this browse (+ 1; 0 none):
-                                          * RANDOMIZE below INIT varies it (rz_go) */
+                                          * RANDOMIZE below INIT varies it (rz_go). HYB_RNDBASE: the browse's patch: the
+                                          * one up as the list opened (with RZ_OWN: its edits in UNDO's step), or the
+                                          * last one rested on since */
+#if HYB_RNDBASE
+#define RZ_OWN 0x8000u
+#define RZ_REST_MS 1000u                 /* (longer than taking the knob anew takes, shorter than a patch tried out) */
+static UI_LATE void rz_rest(void)        /* (1.32.2) the list up, PRESET or OCT- / OCT+ about to leave the patch: one it
+                                          * stood on for RZ_REST_MS (the list's time since its last move) is chosen, not
+                                          * passed: RANDOMIZE's base. Not INIT, always passed on the way (the list opened
+                                          * on it: ps_turn), nor while the list still stands as it opened (RZ_OWN) */
+{
+    if (!ui.plist_new && !ui.ps_cur && !rp_on() && set.patch < PATCH_INIT
+        && (int32_t)(plat_ms() + PLIST_MS - ui.plist_until) >= (int32_t)RZ_REST_MS)
+        rz_from = (uint16_t)(set.patch + 1u);
+}
+#endif
 #endif
 static UI_LATE void fv_to(int32_t i);
 static UI_LATE void fv_valid(void);
@@ -12364,7 +12505,7 @@ static UI_LATE void ps_go(uint32_t q)   /* PRESET: patch q loaded, the patch lis
 {
     fv.sec = fv.ask = 0;                 /* (1.18C33: out of the favorites' section; fv_to puts it back) */
     ui.ps_cur = ui.ls_fly = 0;           /* (1.18C35: a fast turn's place: this one) */
-#ifdef HYB_RAND
+#if defined(HYB_RAND) && !HYB_RNDBASE
     rz_from = (uint16_t)(q >= PATCH_INIT && set.patch < PATCH_INIT ? set.patch + 1u : 0u);
 #endif
     if (q >= PATCH_INIT && set.patch < PATCH_INIT) ui.ps_b = (uint8_t)(set.patch / PA_N);   /* (INIT: the bank left) */
@@ -12406,6 +12547,9 @@ static UI_LATE void ps_bank(int32_t d)   /* OCT- / OCT+ tapped with the patch li
 {
     uint32_t q;
     if (fv.ed) { fe_bank(d); return; }   /* (1.18C33: the favorites editor's banks) */
+#if defined(HYB_RAND) && HYB_RNDBASE
+    rz_rest();
+#endif
     if (ps_nb(d, &q) > 0) ps_go(q);
     else if (d < 0 && !fv.sec && set.patch < PATCH_INIT) rp_go();   /* (A's OCT-: INIT; the patch edited, asked first) */
     else if (d < 0 && !fv.sec) fv_to((int32_t)PL_RZ - 1);   /* (1.18C33: INIT's OCT-: favorite 1, none: EDIT FAVORITES) */
@@ -12433,7 +12577,11 @@ static UI_LATE void ps_turn(int32_t e)   /* PRESET turned on HOME by e detents: 
         ui.plist_new = 1;
         ui.rp_ask = 0;                   /* (a question left by the list's close: gone) */
 #ifdef HYB_RAND
+#if HYB_RNDBASE
+        rz_from = (uint16_t)(RZ_OWN | (set.patch + 1u));   /* (a new browse: its patch, INIT too) */
+#else
         rz_from = 0;                     /* (a new browse) */
+#endif
 #endif
         fv_valid();                      /* (1.18C33: a favorite whose slot was emptied: gone) */
         fv_check();
@@ -12444,6 +12592,9 @@ static UI_LATE void ps_turn(int32_t e)   /* PRESET turned on HOME by e detents: 
         return;                          /* (1.19.48, the owner's: the first read only shows the list, however many
                                           * detents it holds; until 1.19.47 the rest of it browsed on) */
     }
+#if defined(HYB_RAND) && HYB_RNDBASE
+    rz_rest();
+#endif
     fv_check();
     if (fv.sec) { fv_to((int32_t)fv.sec - 1 + e); return; }   /* (1.18C33: in the favorites' section) */
     np = (int32_t)pb_n();
@@ -12548,8 +12699,9 @@ static UI_LATE void rp_go(void)
 #ifdef HYB_RAND
 /* (after 0.98) RANDOMIZE, the patch list's place below INIT (PRESET turned below INIT): a place REC acts on (ui.rp_ask:
  * HOME, PRESET up, a button that closes the list, the time out take it back), edited or not; the edit buffer as it is
- * then its original (rz_org: the patch with its edits, or a single; INIT passed on the way down in this browse: the
- * patch before it again, rz_from, with the edits it had, from UNDO's step, 1.19.28). REC rolls a variation of the
+ * then its original (rz_org: the patch with its edits, or a single; patches and INIT passed on the way down in this
+ * browse: the one it began on, or rested on since, again (1.32.2; before: the one before INIT), rz_from, with the
+ * edits it had, from UNDO's step, 1.19.28). REC rolls a variation of the
  * original (each roll from the original, not from the roll before; the place stays up for the next one, its time
  * again), an undo step each (UNDO_RAND: the roll before, the original; 1.19.28: one step). The roll is the edit buffer as a SysEx single is (sx_edit 2: its edits in shadow alone, SAVE stores
  * it, another patch chosen drops it), its name marked "~". Per byte of the panel's parameters (param_of): a number
@@ -12611,12 +12763,25 @@ static UI_LATE void rz_go(void)          /* RANDOMIZE reached, the edit buffer i
                                           * SysEx) */
 {
     if (rp_on()) return;                 /* (there already) */
+#if HYB_RNDBASE
+    if (!ui.plist_new && (rz_from & RZ_OWN || rz_from != set.patch + 1u)) {   /* (patches passed on the way down: the
+                                          * browse's patch back up, with its edits when UNDO's step holds them) */
+        const uint32_t q = (rz_from & ~RZ_OWN) - 1u;
+        all_notes_off();
+        set.patch = (uint16_t)q;
+        load_patch(q);
+        if (rz_from & RZ_OWN && undo_n && undo[0].byte == UNDO_PATCH && undo[0].patch == q) undo_sh_put();
+        if (rz_from & RZ_OWN) ui.plist_new = 1;   /* (the browse stands as it began: gone past and back, nothing is
+                                          * loaded again, a roll stays; the next patch takes a new undo step) */
+    }
+#else
     if (set.patch >= PATCH_INIT && rz_from) {   /* (INIT passed on the way down: the patch before it, back up, with its
                                           * edits when UNDO's step holds them) */
         set.patch = (uint16_t)(rz_from - 1u);
         load_patch(set.patch);
         if (undo_n && undo[0].byte == UNDO_PATCH && undo[0].patch == set.patch) undo_sh_put();
     }
+#endif
     rz_new = 1;
     ui.rp_ask = 1;
     ui.plist_until = ui.msg_until = plat_ms() + RP_MS;
@@ -16315,6 +16480,9 @@ static UI_LATE void pc_poll(void)        /* (1.19.28) app_frame: a Program Chang
         if (q == ed_part) {
             const uint32_t pl = ui.plist_until;
             ps_go(i);
+#if defined(HYB_RAND) && HYB_RNDBASE
+            rz_from = (uint16_t)(i + 1u);   /* (chosen: RANDOMIZE's base with the list up) */
+#endif
             if (ui.view != V_QUICK || ui.qpos) ui.plist_until = pl;   /* (no list over a page: it stays) */
         } else ls_patch(q, i);
     }
@@ -16816,6 +16984,11 @@ static void input(void)
                                           * 1.19.7: PLAY mode on, EDIT in MATRIX: the editor again, EDIT toggles) */
             overlay_off();
             played_go();
+#ifdef INFEKTIR
+        } else if (menu_end(k, (int)(btn >> B_OCTDN & 1u))) {   /* (InfeKTIr 1.0.25: after its last page, HOME) */
+            overlay_off();
+            qa_go(0);
+#endif
         } else if ((m = menu_button(k)) < U_NMENU) {   /* a menu's button: its blocks (SEL again: its other page) */
             overlay_off();
             if ((
@@ -16872,6 +17045,10 @@ static void input(void)
             pm_rel = 1;
         } else if (k == B_GLO) {         /* the global settings */
             overlay_off();
+#ifdef INFEKTIR
+            if (ui.view == V_GLO) { if (ui.gch == G_SEARCH) gd_close(); qa_go(0); }   /* (1.0.25: again: HOME) */
+            else
+#endif
             glo_open();
         } else if (k == B_SEQ) {         /* the step sequencer (sq_*) */
             sq_button((int)shift);

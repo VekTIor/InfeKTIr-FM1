@@ -99,6 +99,17 @@ static inline __attribute__((always_inline)) float sat_curve(float x)
 #ifndef SY_TI_RDC_HZ
 #define SY_TI_RDC_HZ 20.f
 #endif
+#ifndef SY_TI_SDC_HZ
+#define SY_TI_SDC_HZ 19.7f              /* (type 7's own high pass) */
+#endif
+#ifndef SY_TI_SDC
+#undef SDC_KEEP
+#define SDC_KEEP 0
+#endif
+#ifndef SDC_KEEP
+#define SDC_KEEP 1                      /* the ring's and the sync's mean stays in up to these curves and goes out after them, as
+                                         * the reference does (lvl, "sub and ring": type 3 +2.1 dB without, -0.1 with) */
+#endif
 #if LAD_STS_ON
 #include "sy_hyb_ladst.h"
 #ifdef SY_TI_F1
@@ -133,11 +144,27 @@ static inline __attribute__((always_inline)) float lad_st(float v, float sk, flo
                                          * (read with the noise alone: the resonance's peak and the level within ~1 dB;
                                          * through the input stage the peak read 8-12 dB low, the level 2.5 dB) */
 #endif
+#if LAD_S1                              /* (1.27.32; the switch: sy_int.h) */
+#define LS1_B 0.385f                    /* the limiter's quadratic share (MEASURED: fitted to the harmonics' table and
+                                         * the static ceiling, work/meas/f1ceil-2026-12/model) */
+#define LS1_C ((1.f - 2.f * LS1_B) / 3.f)   /* its cubic share: flat at |v| = 1 */
+#define LS1_IN 1.089f                   /* stage 1's value into the limiter (synth.c lad_set's; lad_c = 1 / LS1_IN) */
+#define LS1_NPF 1.0908f                 /* the post-input noise re 1.27.31's (MEASURED: the hiss's level and peak, model) */
+#define LS1_NZF 2.0329f                 /* mode 7's own hiss re 1.27.31's (MEASURED: as LS1_NPF) */
+#ifndef LS1_SPLIT
+#define LS1_SPLIT 1                     /* (1.27.33) vr_filt: the loop once per mode (bit-identical; 0: one loop) */
+#endif
+#endif
 #ifndef LAD_NZ_G
 #define LAD_NZ_G 0.97f                  /* (read with the stage saturation: within ~1 dB from cutoff 40 to 127) */
 #endif
 #ifndef SYNC_HOLD
 #define SYNC_HOLD 0.78f
+#endif
+#if HYB_NCOL2
+#define NFM_G(b) 1.f                    /* (its level is in its coefficients) */
+#else
+#define NFM_G(b) (b)->nf_gain
 #endif
 #ifndef NFM_K
 #define NFM_K 0.47f
@@ -312,6 +339,14 @@ static const float sy_zero_blk[SY_BLOCK];   /* a block of +0: what a source that
 #define P3_SYF 1                        /* (vr_osc's sync pass after osc_ph2: the saws alone or a sine and the saws on
                                          * loops of their own, blep through the block's constants as osc_sync_span:
                                          * osc_at_sync's terms, bit-identical) */
+#endif
+/* (1.31.8 / 1.31.9, InfeKt-FM1) the noise by one pole and one zero (synth.c ncol) */
+#ifndef VR_NZ
+#define VR_NZ HYB_NCOL2                 /* the noise stage: made and added in one pass (needs HYB_NCOL2) */
+#endif
+#ifndef VR_NFM
+#define VR_NFM HYB_NCOL2                /* osc 2's phase under the noise FM (FM mode 3) without sync: a loop of its own, white
+                                         * without the colour's filter (needs HYB_NCOL2) */
 #endif
 #ifndef P3_LPN
 #define P3_LPN 1                        /* (wave 3) the plain path's mix with osc 3 or the ring: the low pass and the
@@ -976,11 +1011,67 @@ static SY_HOT __attribute__((noinline)) void ph2_tri(ph2_st_t *st, const uint32_
     st->ph2 = ph2; st->p1w = p1w; st->slag = slag; st->shold = shold;
 }
 #endif
+#if HYB_NCOL2
+/* (1.31.9) sy_randf in the noise loops, the same bits for less:
+ * - RND_G is 2^-31: scaling by it is exact, so b0 (r RND_G) is (b0 RND_G) r, and each loop has the scale in its coefficients
+ *   once a block instead of a multiply a sample (RND_I: the generator's integer r as a float);
+ * - the generator's constants stay in registers: hidden from the compiler (an empty asm), which else sets them up again
+ *   for each of a function's loops, or loads them anew every sample */
+#define RND_G 4.65661287e-10f
+typedef struct { uint32_t a, c; } rnd_k_t;
+static inline __attribute__((always_inline)) rnd_k_t rnd_k(void)
+{
+    rnd_k_t k = {1664525u, 1013904223u};
+    __asm__("" : "+r"(k.a), "+r"(k.c));
+    return k;
+}
+#define RND_I(rs, k) ((float)(int32_t)((rs) = (rs) * (k).a + (k).c))
+#endif
+#if VR_NFM
+#define PH2_ARGS sy_voice_t *v, const sy_vblk_t *b, const float *in, uint32_t ph1, uint32_t *ph2p, float *sholdp, \
+                 uint32_t *slagp, float *restrict pf, float *restrict pfl
+static SY_HOT void osc_ph2(PH2_ARGS);
+/* (VR_NFM) osc 2's phase for a block under the noise FM (FM mode 3): linear FM by the noise in the noise oscillator's colour
+ * (synth.c ncol: its own b0 and c, the mix's pole), read as a band of noise around osc 2's pitch. ph2 the phase before the
+ * block; each sample's into pf, the last one back. With osc 2 synced: each sample's phase step alone into pf, osc_ph2's loop
+ * adds it (the phases are sums modulo 2^32: the differences are exact). At colour 64 c = p = 0 and the state is +0
+ * (voice_block sets it so each block): b0 n alone is the same value. In the flash, as the per-block set-ups: RAM code has
+ * no room, and only patches with this mode run it */
+static inline __attribute__((always_inline)) uint32_t nfm_k(sy_voice_t *v, const sy_vblk_t *b, float *restrict pf,
+                                                           uint32_t ph2, uint32_t inc2, const int NM)
+{
+    const float fk = (float)b->o2.inc * U2F * b->fm_i * NFM_K, b0 = b->n_gain * RND_G, c = b->nf_gain * RND_G,
+                p = b->n_lpb;
+    const rnd_k_t k = rnd_k();
+    float z = v->nf_lp;
+    uint32_t rs = v->rng;
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float n = RND_I(rs, k);
+        float y = b0 * n;
+        if (NM) { y += z; z = c * n + p * z; }
+        ph2 += inc2 + cyc2ph(fk * y);
+        put_ph(pf, i, ph2);
+    }
+    v->rng = rs;
+    if (NM) v->nf_lp = z;
+    return ph2;
+}
+static __attribute__((noinline)) void nfm_ph(PH2_ARGS)     /* (in osc_ph2's place) */
+{
+    const int sy = b->sync;
+    const uint32_t p2 = nfm_k(v, b, pf, sy ? 0u : *ph2p, sy ? 0u : b->o2.inc, b->n_mode);
+    int i;
+    if (!sy) { *ph2p = p2; return; }
+    for (i = SY_BLOCK - 1; i > 0; i--) put_ph(pf, i, get_ph(pf, i) - get_ph(pf, i - 1));
+    SY_FAR(osc_ph2)(v, b, in, ph1, ph2p, sholdp, slagp, pf, pfl);
+}
+#endif
 static SY_HOT __attribute__((noinline)) void osc_ph2(sy_voice_t *v, const sy_vblk_t *b, const float *in, uint32_t ph1,
                                                     uint32_t *ph2p, float *sholdp, uint32_t *slagp, float *restrict pf,
                                                     float *restrict pfl)
 {
-    const float fmk = (float)b->o2.inc * U2F * b->fm_i, fmk5 = fmk * 0.5f, fmkn = fmk * NFM_K * b->nf_gain;
+    const float fmk = (float)b->o2.inc * U2F * b->fm_i, fmk5 = fmk * 0.5f, fmkn = fmk * NFM_K * NFM_G(b);
     const uint32_t ph1_0 = ph1 - b->o1.inc * (uint32_t)SY_BLOCK;
     const uint32_t inc2 = b->o2.inc, inc1 = b->o1.inc, sp0 = b->sync_p0;
     const int sy = b->sync, fmm = b->fm_mode, fm = b->fm_i != 0.f;
@@ -1043,20 +1134,35 @@ static SY_HOT __attribute__((noinline)) void osc_ph2(sy_voice_t *v, const sy_vbl
                 ph2 -= cyc2ph(fmk * m);
                 p = ph2;
                 break;
+#if VR_NFM
+            case 3:             /* the noise: nfm_ph's phase steps */
+                ph2 += get_ph(pf, i);
+                p = ph2;
+                break;
+#else
             case 3:             /* linear FM of osc 2 by the noise, coloured by the noise
                                  * oscillator's low pass (B 39 below 64; synth.c: its level per colour): read as a band of noise around osc 2's pitch, -21 dB
                                  * re the carrier in the third octave next to it at amount 16, the carrier
                                  * itself falling from 64 on */
                 {
                     float n = sy_randf(&v->rng);
+#if HYB_NCOL2
+                    {                   /* (synth.c ncol: its own b0 and c, the mix's pole; white: c = p = 0) */
+                        const float z = v->nf_lp;
+                        v->nf_lp = b->nf_gain * n + b->n_lpb * z;
+                        n = b->n_gain * n + z;
+                    }
+#else
                     if (b->n_mode == 1) {
                         float yv = b->n_lpa * (n + v->nf_x) - b->n_lpb * v->nf_lp;
                         v->nf_x = n; v->nf_lp = yv; n = yv;
                     }
+#endif
                     ph2 += cyc2ph(fmkn * n);
                     p = ph2;
                 }
                 break;
+#endif
             case 4:             /* the audio input */
                 p += rad2ph(b->fm_i * (in ? in[i] : 0.f));
                 break;
@@ -1165,6 +1271,31 @@ static SY_HOT __attribute__((noinline)) void mix_sum(float *restrict xo, const f
 #if P3_LPN
 /* (P3_LPN) the mix's low pass on xo in place and the noise added (vr_osc's two passes in one: lp, then + g n with
  * the noise's colour as vr_osc's noise stage; the same expressions); the states back into v */
+#if HYB_NCOL2
+static inline __attribute__((always_inline)) void lpn_k(sy_voice_t *v, const sy_vblk_t *b, float *restrict xo, float lp,
+                                                       float xp, const rnd_k_t k, const int NM)
+{
+    const float oa = b->olp_a, ob = b->olp_b, ng = b->noise_g * RND_G, b0 = ng * b->n_lpa, c = ng * b->n_hpa, p = b->n_lpb;
+    float z = v->n_lp;
+    uint32_t rs = v->rng;
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float x = xo[i], y = oa * (x + xp) - ob * lp, n = RND_I(rs, k);
+        xp = x;
+        lp = y;
+        if (NM) { xo[i] = lp + (b0 * n + z); z = c * n + p * z; }
+        else xo[i] = lp + ng * n;
+    }
+    v->lp_osc = lp; v->lp_x = xp;
+    v->rng = rs; v->n_lp = z;
+}
+static SY_HOT __attribute__((noinline)) void lpn(sy_voice_t *v, const sy_vblk_t *b, float *restrict xo, float lp, float xp)
+{
+    const rnd_k_t k = rnd_k();
+    if (b->n_mode) lpn_k(v, b, xo, lp, xp, k, 1);
+    else lpn_k(v, b, xo, lp, xp, k, 0);
+}
+#else
 static inline __attribute__((always_inline)) void lpn_k(sy_voice_t *v, const sy_vblk_t *b, float *restrict xo, float lp,
                                                        float xp, const int NM)
 {
@@ -1189,6 +1320,35 @@ static SY_HOT __attribute__((noinline)) void lpn(sy_voice_t *v, const sy_vblk_t 
     if (b->n_mode == 1) lpn_k(v, b, xo, lp, xp, 1);
     else if (b->n_mode == 2) lpn_k(v, b, xo, lp, xp, 2);
     else lpn_k(v, b, xo, lp, xp, 0);
+}
+#endif
+#endif
+#if VR_NZ
+/* (VR_NZ) the noise stage: one pole, one zero, synth.c ncol: y = b0 n + z, z = c n + p z, the level in b0 and c; ADD: onto d,
+ * else into it (nzpost: the analog loop takes xn past its input stage) */
+static inline __attribute__((always_inline)) void nz_k(sy_voice_t *v, const sy_vblk_t *b, float *restrict d, const rnd_k_t k,
+                                                      const int NM, const int ADD)
+{
+    const float ng = b->noise_g * RND_G, b0 = ng * b->n_lpa, c = ng * b->n_hpa, p = b->n_lpb;
+    float z = v->n_lp;
+    uint32_t rs = v->rng;
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float n = RND_I(rs, k);
+        float y;
+        if (NM) { y = b0 * n + z; z = c * n + p * z; }
+        else y = ng * n;
+        d[i] = ADD ? d[i] + y : y;
+    }
+    v->rng = rs;
+    if (NM) v->n_lp = z;
+}
+static SY_HOT __attribute__((noinline)) void nz_st(sy_voice_t *v, const sy_vblk_t *b, float *restrict d, int add)
+{
+    const rnd_k_t k = rnd_k();
+    if (b->n_mode) { if (add) nz_k(v, b, d, k, 1, 1); else nz_k(v, b, d, k, 1, 0); }
+    else if (add) nz_k(v, b, d, k, 0, 1);
+    else nz_k(v, b, d, k, 0, 0);
 }
 #endif
 /* the voice in three stages, each its own function: the compiler gives each loop its registers (one function
@@ -1606,7 +1766,7 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
             ph2 += b->o2.inc * (uint32_t)SY_BLOCK;
         } else if (on2) {
             /* (the FM's block constants, as the expressions' first factors: the same products, once) */
-            const float fmk = (float)b->o2.inc * U2F * b->fm_i, fmk5 = fmk * 0.5f, fmkn = fmk * NFM_K * b->nf_gain;
+            const float fmk = (float)b->o2.inc * U2F * b->fm_i, fmk5 = fmk * 0.5f, fmkn = fmk * NFM_K * NFM_G(b);
             const uint32_t ph1_0 = ph1 - b->o1.inc * (uint32_t)SY_BLOCK;
             /* (the block's constants in locals and osc 2 in a copy: the stores to o2b[] could alias b and v, so
              * through the pointers every field would be loaded again per sample) */
@@ -1626,7 +1786,12 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
 #if P3_O2P
             {
                 float *pf = w->xt, *pfl = o3b;  /* (free here: xt is the tick path's, o3b osc 3's, rendered below) */
-                osc_ph2(v, b, in, ph1, &ph2, &shold, &slag, pf, pfl);
+#if VR_NFM
+                (fm && fmm == 3 ? SY_FAR(nfm_ph) : osc_ph2)
+#else
+                osc_ph2
+#endif
+                    (v, b, in, ph1, &ph2, &shold, &slag, pf, pfl);
 #if P3_SYF && P3_SPAN
                 if (sy && q2.bspan != 0u && q2.wsaw != 0.f && (q2.ws == 0.f || q2.wave == 0)) {   /* (P3_SYF) */
 #if P3_SYP
@@ -1717,10 +1882,18 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
                                          * itself falling from 64 on */
                         {
                             float n = sy_randf(&v->rng);
+#if HYB_NCOL2
+                            {                   /* (synth.c ncol: its own b0 and c, the mix's pole; white: c = p = 0) */
+                                const float z = v->nf_lp;
+                                v->nf_lp = b->nf_gain * n + b->n_lpb * z;
+                                n = b->n_gain * n + z;
+                            }
+#else
                             if (b->n_mode == 1) {
                                 float yv = b->n_lpa * (n + v->nf_x) - b->n_lpb * v->nf_lp;
                                 v->nf_x = n; v->nf_lp = yv; n = yv;
                             }
+#endif
                             ph2 += cyc2ph(fmkn * n);
                             p = ph2;
                         }
@@ -1823,7 +1996,7 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
 #endif
                 mix_sum(xo, xs, o1b, o2b, o3b, k, rg != 0.f ? 2 : 0);   /* (osc 3 after the low pass, O3_POST) */
 #if P3_LPN
-                if (b->noise_g != 0.f && !nzpost && b->f1x == 0.f && !b->dip
+                if (b->noise_g != 0.f && !nzpost && !b->dip
                     && !(v->click < (float)(CLKTAB_N - 1) && b->clk_g != 0.f)) {   /* (the noise straight into the mix) */
                     lpn(v, b, xo, lp, xp);
                     lp = v->lp_osc; xp = v->lp_x;
@@ -1875,7 +2048,7 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
          * 127, osc 2 synced, a closed and an open filter): no DC at all (0.000 of the plain saw's level; here -0.325
          * a voice). Taken out of the oscillators' mix before the filters: its mean followed by one pole at SY_TI_RDC_HZ,
          * the voice's first block starting at that block's own mean (no step at the note's start) */
-        if (b->ring_g != 0.f || b->sync) {   /* (a synced osc 2 alone leaves a little too: 0.025) */
+        if ((b->ring_g != 0.f || b->sync) && !(SDC_KEEP && (unsigned)(b->sat - 1) < 4u && !SY_ANA(b->m1))) {   /* (a synced osc 2 alone leaves a little too: 0.025) */
             float z = v->rdc;
             const float k = 6.2831853f * SY_TI_RDC_HZ / 44100.f;
             if (!v->rdc_on) { float m = 0.f; for (i = 0; i < SY_BLOCK; i++) m += xo[i]; z = m * (1.f / SY_BLOCK); v->rdc_on = 1; }
@@ -1917,6 +2090,25 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
         if (nzpost && b->noise_g == 0.f) for (i = 0; i < SY_BLOCK; i++) xn[i] = 0.f;   /* (with the noise on, every xn[i]
                                          * is written below) */
         if (b->noise_g != 0.f && !lpn_done) {   /* noise: white, or coloured by one pole */
+#if VR_NZ
+            nz_st(v, b, nzpost ? xn : split ? xo2 : xo, !nzpost);
+#elif HYB_NCOL2
+            /* (one pole, one zero, synth.c ncol: y = b0 n + z, z = c n + p z, the level in b0 and c; into xn, then added
+             * where it goes, as P3_NZ) */
+            const float ng = b->noise_g, b0 = ng * b->n_lpa, c = ng * b->n_hpa, p = b->n_lpb;
+            float z = v->n_lp;
+            uint32_t rs = v->rng;
+            float *restrict nd = split ? xo2 : xo;
+            if (b->n_mode) for (i = 0; i < SY_BLOCK; i++) {
+                const float n = sy_randf(&rs);
+                xn[i] = b0 * n + z;
+                z = c * n + p * z;
+            } else for (i = 0; i < SY_BLOCK; i++) xn[i] = ng * sy_randf(&rs);
+            if (!nzpost) for (i = 0; i < SY_BLOCK; i++) nd[i] += xn[i];   /* (nzpost: the analog loop takes xn past its
+                                         * input stage) */
+            v->rng = rs;
+            v->n_lp = z;
+#else
             float nl = v->n_lp, nh = v->n_hp, nx = v->n_x;
             const float ng = b->noise_g * b->n_gain;   /* (the expression's first factors, once: the same value) */
             /* (CLEANER, 1.18C25: the generator's state, the mode, the coefficients and the target in locals: the same
@@ -1924,12 +2116,11 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
             const float lpa = b->n_lpa, lpb = b->n_lpb, hpa = b->n_hpa;
             const int nm = b->n_mode;
             uint32_t rs = v->rng;
-            const int f1x = b->f1x != 0.f, st = nzpost || f1x;   /* (F1_STALE: the noise into xn, added to xo
-                                         * after the loop: filter 1's mode 4 / 6 reads it there) */
+            const int st = nzpost;      /* (the noise into xn: the analog loop takes it past its input stage) */
             float *restrict nd = st ? xn : split ? xo2 : xo;
 #if P3_NZ
             if (nm == 1) for (i = 0; i < SY_BLOCK; i++) {   /* (P3_NZ: g n into xn, one loop per colour; xn is free
-                                         * without nzpost and f1x: vr_filt reads it only then) */
+                                         * without nzpost: vr_filt reads it only then) */
                 const float n = sy_randf(&rs), yv = lpa * (n + nx) - lpb * nl;   /* bilinear: a zero at Nyquist
                                          * (osc.json noise, the top band) */
                 nx = n; nl = yv;
@@ -1939,10 +2130,7 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
                 nh += hpa * (n - nh); n -= nh;
                 xn[i] = ng * n;
             } else for (i = 0; i < SY_BLOCK; i++) xn[i] = ng * sy_randf(&rs);
-            if (!st || f1x) {
-                if (f1x) nd = xo;
-                for (i = 0; i < SY_BLOCK; i++) nd[i] += xn[i];
-            }
+            if (!st) for (i = 0; i < SY_BLOCK; i++) nd[i] += xn[i];
 #else
             for (i = 0; i < SY_BLOCK; i++) {
                 float n = sy_randf(&rs);
@@ -1953,12 +2141,12 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
                 else if (nm == 2) { nh += hpa * (n - nh); n -= nh; }
                 if (st) nd[i] = ng * n; else nd[i] += ng * n;
             }
-            if (f1x) for (i = 0; i < SY_BLOCK; i++) xo[i] += xn[i];
 #endif
             v->rng = rs;
             v->n_lp = nl;
             v->n_x = nx;
             v->n_hp = nh;
+#endif
         }
     }
     v->ph1 = ph1; v->ph2 = ph2; v->ph3 = ph3; v->phs = phs;
@@ -2096,13 +2284,69 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
                                          * over the block */
             float z0 = v->lad[0], z1 = v->lad[1], z2 = v->lad[2], z3 = v->lad[3];
             float a = v->lad_a > 0.f ? v->lad_a : b->lad_a, da = (b->lad_a - a) * inv;
+#if LAD_S1
+            float k = b->lad_k, gin = b->lad_gin, go = b->lad_gout, lc = b->lad_c;
+#else
             float k = b->lad_k, gin = b->lad_gin, go = b->lad_gout, lc = b->lad_c, ic = 1.f / b->lad_c;
+#endif
 #if LAD_STS_ON
             float ss = b->lad_ss, sk = LADST_K / ss;
             const float ss1 = b->lad_ss1, sk1 = LADST_K / ss1;   /* (stage 2's input: the limiter at high resonance) */
 #endif
             uint32_t nrs = v->lad_rng;
             const float gnz = gin * LAD_NZ_G;   /* (the product's first factors, once: the same value) */
+#if LAD_S1
+            /* (LAD_S1, 1.27.32) the loop with ONE limit, after stage 1 (MEASURED: work/meas/f1ceil-2026-12/model and
+             * model2; one limiter at the input or one per stage fit far worse): the input and all four stages linear;
+             * stage 1's value v = LS1_IN z0 through S(v) = v - B v|v| - C v^3 for |v| < 1, flat beyond, and back by
+             * lc = 1 / LS1_IN (unity slope); that value feeds stage 2 and is mode 4's output, modes 5-7 read stages
+             * 2-4. No division, no table */
+            {
+                const float c2 = LS1_B * lc, c3 = LS1_C * lc,
+                            gnp = gnz * LS1_NPF, gzz = (LAD_NZ_A / 2147483648.f) * b->lad_nz * LS1_NZF;
+#if LS1_SPLIT
+                /* (1.27.33) one loop per mode: the tap and mode 7's noise fixed in each, the mode out of the loop (the
+                 * same operations in the same order on the same values a frame: the same bits; fewer live values
+                 * for the registers) */
+#define LS1_LOOP(M) \
+                for (i = 0; i < SY_BLOCK; i++) { \
+                    float u = gin * xo[i] - k * z3, y, w; \
+                    a += da; \
+                    if (nzpost) u += gnp * xn[i]; \
+                    z0 += a * (u - z0); \
+                    y = z0 * LS1_IN; \
+                    y = y > 1.f ? 1.f : y < -1.f ? -1.f : y; \
+                    w = sy_absf(y); \
+                    y *= lc - w * (c2 + c3 * w); \
+                    z1 += a * (y - z1); \
+                    z2 += a * (z1 - z2); \
+                    z3 += a * (z2 - z3); \
+                    if ((M) == 7) { nrs = nrs * 1664525u + 1013904223u; z3 += (float)(int32_t)nrs * gzz; } \
+                    ys[i] = go * ((M) == 7 ? z3 : (M) == 6 ? z2 : (M) == 5 ? z1 : y); \
+                }
+                if (m1 == 4) LS1_LOOP(4)
+                else if (m1 == 5) LS1_LOOP(5)
+                else LS1_LOOP(m1)       /* (6 and 7: one loop, the RAM code's room) */
+#undef LS1_LOOP
+#else
+                for (i = 0; i < SY_BLOCK; i++) {
+                    float u = gin * xo[i] - k * z3, y, w;
+                    a += da;
+                    if (nzpost) u += gnp * xn[i];
+                    z0 += a * (u - z0);
+                    y = z0 * LS1_IN;
+                    y = y > 1.f ? 1.f : y < -1.f ? -1.f : y;
+                    w = sy_absf(y);
+                    y *= lc - w * (c2 + c3 * w);
+                    z1 += a * (y - z1);
+                    z2 += a * (z1 - z2);
+                    z3 += a * (z2 - z3);
+                    if (m1 == 7) { nrs = nrs * 1664525u + 1013904223u; z3 += (float)(int32_t)nrs * gzz; }
+                    ys[i] = go * (m1 & 2 ? (m1 & 1 ? z3 : z2) : (m1 & 1 ? z1 : y));
+                }
+#endif
+            }
+#else
             for (i = 0; i < SY_BLOCK; i++) {
                 float u = (gin * xo[i] - k * z3) * ic, w = sy_absf(u), x;
                 int q;
@@ -2154,6 +2398,7 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
                 ys[i] = go * (m1 == 5 ? z1 : z3);
 #endif
             }
+#endif
             v->lad_a = b->lad_a;
             v->lad_rng = nrs;
             v->lad[0] = z0; v->lad[1] = z1; v->lad[2] = z2; v->lad[3] = z3;
@@ -2296,6 +2541,18 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
         }
 #else
             for (i = 0; i < SY_BLOCK; i++) ys[i] = sat_curve(ys[i]);
+#endif
+#ifdef SY_TI_SDC
+            /* (1.0.24) the curves of types 1 to 4 are not symmetric: their output had a mean, the same sign in every voice (the
+             * user's 90, type 3: a chord stood at 0.84 of full scale, clipped and loud). MEASURED on the reference (titest, the
+             * series lvl): none, at every drive. Followed by one pole as type 7's, from the voice's first block's own mean */
+            {
+                float z = v->sat_dc;
+                const float k = 6.2831853f * SY_TI_SDC_HZ / 44100.f;
+                if (v->sat_cnt < 0.f) { float m = 0.f; for (i = 0; i < SY_BLOCK; i++) m += ys[i]; z = m * (1.f / SY_BLOCK); v->sat_cnt = 0.f; }
+                for (i = 0; i < SY_BLOCK; i++) { const float x = ys[i]; z += k * (x - z); ys[i] = x - z; }
+                v->sat_dc = z;
+            }
 #endif
             break;
         case 5: {                       /* a hard clip, slope 1.66 at drive 64 (sat.json static_curve 5),

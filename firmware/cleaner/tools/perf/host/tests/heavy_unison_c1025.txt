@@ -1,0 +1,50 @@
+# requires: nofactory banks4
+# SPDX-License-Identifier: GPL-3.0-only
+# InfeKTIr 1.0.25: the overload guard leaves a unison note fewer voices than the governor's floor: the next note starts
+# with those (app.c gm_uni, synth.c sy_uni_lim), not over the block again. hload: the load faked
+wait 1500
+pset 97 4
+wait 100
+hload 10
+hgov 5 10 0 5
+echo == light: four voices a note
+midi USB 90 3C 7F
+wait 300
+gcnt 60 4
+echo == over the block: the guard leaves fewer
+hload 101
+wait 60
+hload 60
+wait 300
+midi USB 80 3C 00
+wait 3000
+echo == the next note after a pause: with those from its start
+midi USB 90 40 7F
+wait 20
+gcnt 64 2
+midi USB 80 40 00
+wait 1000
+echo == a long release: the tail ends as the next note starts
+pset 63 100
+hload 60
+midi USB 90 40 7F
+wait 200
+midi USB 80 40 00
+wait 200
+vstat
+midi USB 90 43 7F
+wait 40
+vstat
+midi USB 80 43 00
+wait 200
+pset 63 20
+wait 3000
+echo == the patch made light: they come back
+hgov 5 2 0 5
+midi USB 90 43 7F
+wait 9000
+midi USB 80 43 00
+wait 1000
+midi USB 90 45 7F
+wait 100
+gcnt 69 4

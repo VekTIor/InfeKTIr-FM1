@@ -13,10 +13,15 @@ FM1_BASE=${FM1_BASE:-$(cd "$HERE/../.." && pwd)/fm1-base}
 JIELI_TOOLCHAIN=${JIELI_TOOLCHAIN:-$HOME/.jieli/toolchain}
 AC79_SDK=${AC79_SDK:-/root/fw-AC79_AIoT_SDK}
 export JIELI_TOOLCHAIN AC79_SDK
-TI_DEFS="-DHYB_MULTI -DHYB_RV_BITS=16 -DSY_OSC_CLEAN=0 -DSY_TI_HS -DSY_TI_DS -DSY_TI_CHR -DSY_TI_X -DSY_TI_CH2 -DSY_TI_KNEE -DSY_TI_DMIX -DSY_TI_UNI -DUI_TI_LOOK -DINFEKTIR -DSY_TI_WTL -DSY_TI_F1 -DSY_CH_N=1024 -DSY_TI_FB -DFBK_N=1024 -DSY_TI_RV -DSY_TI_TD -DSY_TI_TD16 -DSY_TI_RDC -DVC6_GAIN=0 -DSY_TI_TDR"
+TI_DEFS="-DHYB_MULTI -DHYB_RV_BITS=16 -DSY_OSC_CLEAN=0 -DSY_TI_HS -DSY_TI_DS -DSY_TI_CHR -DSY_TI_X -DSY_TI_CH2 -DSY_TI_KNEE -DSY_TI_DMIX -DSY_TI_UNI -DUI_TI_LOOK -DINFEKTIR -DSY_TI_WTL -DSY_TI_F1 -DSY_CH_N=1024 -DSY_TI_FB -DFBK_N=1024 -DSY_TI_RV -DSY_TI_TD -DSY_TI_TD16 -DSY_TI_RDC -DSY_TI_SDC -DVC6_GAIN=0 -DSY_TI_TDR"
 CF=
 for d in $TI_DEFS; do CF="$CF --cflag=$d"; done
 python3 "$HERE/make_engine.py" >/dev/null
+# (1.0.21) the platform's TRS MIDI reader from InfeKt-FM1 1.32.2 (a ring overrun's recovery, the poll inside the render
+# too), as a patch on the platform's 1.26.0 source (downloads/): put in once
+grep -q FM1B_TRS_POLL_ALWAYS "$FM1_BASE/device/unity.c" || patch -s -p1 -d "$FM1_BASE" < "$HERE/fm1-base-trs.patch"
+# (1.0.25) the update loader's screen (the logo, a light bar) and the white keys as its progress, put in once
+[ -f "$FM1_BASE/bsp/loader/ldr_keys.c" ] || patch -s -p1 -d "$FM1_BASE" < "$HERE/fm1-base-loader.patch"
 cd "$FM1_BASE"
 # the package's identity: InfeKTIr-FM1's own prefix (the firmware hub's table: no other firmware's begins so) and the
 # version of app.h (HYB_VERSION under INFEKTIR), as a release build: FM-1_2005 + XXYYZZ (1.0.10: FM-1_2005010010)

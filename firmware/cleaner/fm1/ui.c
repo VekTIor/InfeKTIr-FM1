@@ -969,6 +969,10 @@ static UI_LATE void value_text(const u_param_t *p, uint32_t v, char *s)   /* (UI
     }
     if (p->x && p->byte == TV_RVP && v > 92u) { text_cat(s, EN_CLOCK[v - 92u]); return; }
 #endif
+#ifdef SQ_SIMPLE
+    if (p->byte == 130u && !v) { text_cat(s, "USER"); return; }   /* (InfeKTIr 1.0.27: the arpeggiator's pattern 0: the
+                                          * rhythm of the SEQ page's pattern, sq_simple.inc ss_arp) */
+#endif
     switch (p->kind) {
     case V_BI: put_sint(s, (int32_t)v - 64, 1); break;
     case V_SEMI: put_sint(s, (int32_t)v - 64, 1); break;
@@ -2836,6 +2840,7 @@ static UI_LATE void seq_part_body(int32_t hh)   /* a sequencer's page's part sqv
               (w == 9u + e && sqv.clr) || (w == 8u + e && sq_qt[d ? 2u : UN_SQI]));   /* (0.96: a pattern waiting,
                                           * the accent) */
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void seq_draw(int all)            /* a sequencer's page (the drums' on V_DRUM): all of it, or the parts
                                           * that changed, each alone in a canvas of its size, in bands (1.03: one for
                                           * both pages, sq_draw and dr_draw up to 1.02) */
@@ -2868,6 +2873,9 @@ static UI_LATE void seq_draw(int all)            /* a sequencer's page (the drum
         part_bands(x, y, wd, h, seq_part_body);
     }
 }
+#else
+static UI_LATE void seq_draw(int all);                    /* (sq_simple.inc) */
+#endif
 
 /* the drum kit's page (app.c kit_*): three blocks of four knobs in the menus' look (a block's
  * tag up its left side, the knob, its label, its value large), the one K1..K4 act on lit: the instrument's SOUND

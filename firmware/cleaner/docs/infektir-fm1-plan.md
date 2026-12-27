@@ -414,3 +414,57 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
 - 8 and 32 settled (jobs 211-215: pha, rel, rel2, fix, rst). 32: two oscillators at one pitch, the level is their phase, which a voice keeps from note to note and patch to patch on the TI as here; with the init phase fixed ours is 0 to 2 dB over. 8: wave 24 had the wrong one of its two turns (test1, test2): turned; the TI adds nearly nothing from 4 to 8 voices a key on a chord (it seems to run out of voices); at 4 a key ours is ~1.5 dB over on chords, 2 to 3 on notes. Phaser, delay, reverb and filter bank with its settings on a plain sound: within ~1 dB.
 - 1.0.26 test3 (infektir-1.0.26-changes-test3.tar.gz): test2 and wave 24. Not yet run on the device.
 - test3 on the device: all ok (startup bar, 8, 34). 1.0.26 released from test3 as it is; the install button now says "Infekt it".
+
+## 1.0.27, begun (27 Dec 2026): the TI arpeggiator
+- 13 of the 128 patches have B 15 set (2, 24, 46, 55, 75, 82, 86, 91, 93, 98, 114, 120, 123); 4 of them the user pattern (24, 46, 98, 123), the rest presets our arp has in its classic form (sy_arp_tab.c 1-61). BUT in the set recordings OsTIrus plays held notes for the nine preset ones (envelope match 0.5 to 0.99 with our held note, about 0 with our arp on): B 15 alone may not be the switch, or the plug-in needs something more. Not to be turned on by the converter until the job 216_arp.lua (B 1, B 15, both; clocks; patterns; 91, 2, 24, 98) has said it.
+- Asked by the owner: the sequencer. The TI has an arpeggiator with a pattern (up to 32 steps, each on/off, length, velocity), no step sequencer with its own notes. Ours are InfeKt-FM1's: two synth sequencers, a drum one and the launcher.
+
+## The simple sequencer (decided by the owner, 27 Dec 2026; after the arpeggiator, a version of its own)
+- "too complicated": to work like the endless sequencer of the OP-1 Field. A key played adds the next step (a chord = one step). K1 step, K2 length (1..64), K3 semitone, K4 hold. SHIFT (proposed, shown in a mockup, not objected to): K1 speed, K2 rotate, K3 swing, K4 direction. Hold on: runs by itself, a key moves the pattern; off: plays while a key is held.
+- The drum sequencer goes ("the Virus TI doesn't have that either"). The pattern launcher goes. 32 patterns stay "for now".
+- Own screen layout in our palette, not a copy of TE's.
+- Size today (1.0.26, by symbol name, at least): synth seq 22.0 KB code / 1.4 KB RAM, drums 15.4 / 1.0, launcher 13.9 / 0.5, undo and copies 3.6 / 5.9. App slot 581,564 B, used 501,748.
+- Owner, 27 Dec 2026: what is not used is not kept in the application: the drums and the launcher are compiled out (their code stays in the source, switched off, with a comment), no RAM, and their stored objects (OBJ_DRUM, OBJ_DRUMX.., OBJ_LSET) are erased and their flash places freed. So going back to 1.0.26 finds no drum patterns, kit or launcher sets: to be said in the release notes.
+- Order agreed with the owner (27 Dec 2026): 1.0.27 the TI arpeggiator with its user patterns (first the Mac: job 216_arp.lua); 1.0.28 the simple sequencer, drums and launcher out, its step screen also the arp pattern editor; 1.0.29 soft knobs per patch (B 51-55, 60-63 are candidates, NOT verified) and Arp to Matrix if its place in the patch is found. Formant Spread and Local Detune: decided after that (in the 128 set one patch, 86, uses the spread, none the detune; .ram_text has 336 B left).
+
+- MEASURED on the Mac (27 Dec 2026, jobs 216-219): the arpeggiator is switched by B 1 (1 Up .. 6 Chord; 7 = off). B 15 does NOTHING in OsTIrus: the notes above that call it the mode are WRONG; 0 of the 128 patches have the arp on. To be confirmed on the hardware (91 CX Acid, a held chord). Ours = the reference in order, octaves, swing, hold, note length, presets 3 7 12 30 50 61. Presets 62, 63 added from the measurement. User pattern (B 2 = 0): C 127 last step, C 128 + 3 n length, velocity, on; gate = length / 127 of the time to the next step that is on; velocity = key + step - 100. Arp to Matrix ("Arp Input"): no source 1..127 found.
+- Agreed (20:12): ONE version 1.0.27 = the simple sequencer (SQ_SIMPLE: fm1/sq_simple.inc the page, sq_simple_a.inc the playing) + the drums, kit, hat samples and launcher out of the build (source kept under #ifndef SQ_SIMPLE) + arp PATTERN USER = the rhythm of the part's SEQ pattern + presets 62 / 63. ss_boot at the first start erases the stored drums (32 KB), the hat's samples (0x93000, by their mark) and zeroes the launcher sets; PRESET's favorites are in the same object and stay. The S3 build keeps the old sequencer (52 scripts pass). Soft knobs then 1.0.28.
+- 1.0.27 test1 built: .text 353,564 (1.0.26: 407,876), image as stored 411,300 of 581,564 B (1.0.26: 465,612; the 502 KB / 80 KB free said before took .ram_text unpacked: WRONG, 116 KB were free), pool 295,876 of 311,296 (300,804), RAM 66,816 of 69,632, .ram_text + .data 93,872 of 94,208. Update 1.0.26 -> 1.0.27 simulated: ok, 20 of 20 power cuts finished. Host: simple_seq_c1027.txt passes; the scripts of the drums / launcher / old steps fail as they must (to be marked). NOT yet tried on a device.
+- TODO before the release: guide's sequencer page, README, publish README (identity), wrap the unused old functions, the four user patterns of TI singles not imported.
+- Decided (20:47): a patch remembers its pattern, 32 patterns stay for now. SAVE of a patch keeps its part's pattern (none: OFF, or without a note) with its slot (OBJ_DRUM reused, "SSL1" first, 2 bytes a slot: the pattern + 1, a check of the patch's name); loaded with the sequencers stopped, the patch selects it; one without leaves the pattern. remote.c 0C: the page links the demo sounds to their melodies. Host: patch_pattern_c1027.txt. 1.0.27 test2 has it.
+- 64 patterns (asked 20:50, NOT decided): 32 more = 3 store objects = 24 KB of flash, just the drums' OBJ_DRUMX places; 40 KB are free with the links in OBJ_DRUM, so 16 KB (0x93000) would be left. No RAM; the journal's keys (64) need the drums' 16 dropped.
+- DECIDED (20:53): 64 patterns with the new storage. fm1/patstore.inc: a second store of bankstore.c's kind (5 logical sectors + a spare) in the drums' OBJ_DRUMX sectors 0x9F000..0xA4FFF (NOT joined to the banks' area: 1.0.26 would lose patches after a downgrade), 244 B a pattern, the patches' links behind the last four. The 32 old ones are taken over at the first start and compared; OBJ_SEQ / OBJ_SEQX (0x97000, 0x9B000..0x9EFFF, 24 KB) are left as they are for now as a safety net: to be freed in a later version. pt_test.c: 437 cuts while moving, 26,698 while saving, 0 wrong; wear even. The journal's keys: JR_D (0 without the drums). test3 has it; test2's links (OBJ_DRUM "SSL1") are not taken over.
+
+## 1.0.27 test 4: the SONG page (27 Dec 2026)
+
+- Decided by the owner: SEQ page 3 = the chain: rows of part A's and part B's patterns and how many times (1 to 8), tempo,
+  both patches, both volumes, 16 songs, mute. No drums. While a song plays the patterns' HOLD is ignored; the keys play along.
+- `fm1/sq_song.inc` (page, main loop), `sg_line` in `fm1/sq_simple_a.inc` (the patterns change in the audio interrupt, on
+  the row's end), `pt_song` / `pt_song_put` / `sg_pack` in `fm1/patstore.inc` (47 bytes a song, behind the patches' links).
+- A song's sounds load at its first PLAY, or at once when SELECT chooses it; SAVE before that keeps its own.
+- remote.c 0D: the web page writes a song; the demo's Trance Lead is song 1 (8 rows), only on an FM-1 without patterns.
+- Image 419 KB of 581 KB. Tests: song_c1027, simple_seq_c1027, patch_pattern_c1027, pt_test. Not yet tried on the device.
+- Asked about 4 or 8 parts: not with 16 voices and the memory of two parts; more note lanes on the two sounds, or lanes to
+  MIDI, would be possible. No decision.
+- Test 5: white flashes on the keys during an update (reported by the owner, 27 Dec): a sector's CRC, read and compare held
+  one LED column lit. The loader now steps the lights inside them (`fm1-base-lights.patch`: OTA_STEP in ota.c, reads of 128
+  bytes). What is written and checked is unchanged.
+- Test 5 "works perfectly" (the owner, 27 Dec: song page and update lights).
+- Test 6, the owner's knob order on the SEQ pages: STEP, VELOCITY, NOTE, HOLD; with SHIFT LENGTH, SPEED, SWING, DIRECTION.
+  ROTATE is gone. While K2 turns the bars are the steps' velocities; a chord has one velocity.
+- Test 7 (the owner, 27 Dec): a length for every step and SLIDE. Knobs: STEP, VELOCITY, NOTE, LENGTH; with SHIFT HOLD, SPEED,
+  SWING, STEPS (the pattern's length). DIRECTION is gone, its code too. SLIDE is the place below 1/4 on LENGTH (stored as
+  length code 31): the step's pitch glides from the note before in 68 ms (`SY_SLIDE_X`), or in the patch's own portamento
+  time if that is longer (`sl_key` in the engine). The step before is held over it, so mono patches do not start again.
+- Left for later, asked and put off: REPEAT and CHANCE per step.
+- Idea for a later version (the owner, after the M8 tracker's tables): SONG page 2, per row two parameters of part A and two
+  of part B with an offset (CUT +40) while that row plays; the patch itself unchanged. About 2 KB for 16 songs (not beside
+  the songs: 12 bytes left there; 24 KB free elsewhere). A fixed list of parameters; perhaps a glide across the row.
+  Discussed (27 Dec): K1..K4 the amounts (A1, A2, B1, B2), with SHIFT the types, SELECT the row; an empty slot's K picks the type
+  first. The amount is added to the patch's value and stops at the range's ends, 0 when the type changes, shown with its result.
+  Asked too: a type PTH n, the part's patch replaced by patch n of the bank from that row on.
+- Idea for a later version (the owner, 27 Dec): 4 or 8 tracks with limits: a voice pool shared by them, effects on two tracks
+  alone or one master effect. Figures of 1.0.27: a part 31 KB (`S`, `SB`: 0x7A78) and 16 KB of chorus, 14 KB of the pool free,
+  14 voices in all. 4 tracks look possible (two without effects, their struct made smaller, one shared delay / reverb), 8 not.
+  First a build that measures what a track costs at rest; else 4 note lanes on the two parts.
+- 1.0.27 final = test 7. Guide, README, Live page made anew; the scripts of the old sequencer marked "oldseq".

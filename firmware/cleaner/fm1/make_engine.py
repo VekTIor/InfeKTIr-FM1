@@ -67,11 +67,11 @@ sub(ENG / "synth.c", "y = w[i & 63] + fr * (w[(i + 1) & 63] - w[i & 63]);",
 #     tails: each pattern's SY_ARP_N events one after another, SY_ARP_OFF the first's index (5124 -> 2548 B); synth.c
 #     reads only the first SY_ARP_N[p] events of a pattern, the same bytes
 t = (ENG / "sy_arp_tab.c").read_text()
-ns = [int(x) for x in re.search(r"SY_ARP_N\[61\] = \{([^}]*)\}", t).group(1).split(",")]
-i = t.index("const uint8_t SY_ARP_EV[61][SY_ARP_MAX][2] = {")
+ns = [int(x) for x in re.search(r"SY_ARP_N\[SY_ARP_NP\] = \{([^}]*)\}", t).group(1).split(",")]
+i = t.index("const uint8_t SY_ARP_EV[SY_ARP_NP][SY_ARP_MAX][2] = {")
 body = t[t.index("{", i) + 1:t.index("};", i)]
 pats = re.findall(r"\{((?:\s*\{\s*\d+\s*,\s*\d+\s*\}\s*,?)*)\s*\}", body)
-assert len(pats) == 61 and len(ns) == 61
+assert len(pats) == 63 and len(ns) == 63
 ev, off = [], []
 for n, pt in zip(ns, pats):
     pr = re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", pt)
@@ -79,15 +79,15 @@ for n, pt in zip(ns, pats):
     off.append(len(ev))
     ev += pr[:n]
 assert len(ev) < 65536
-t = t.replace("const uint8_t SY_ARP_EV[61][SY_ARP_MAX][2] = {", "#ifndef HYB_ARP_PACK\nconst uint8_t SY_ARP_EV[61][SY_ARP_MAX][2] = {", 1)
-t = t.rstrip() + "\n#else\n/* (HYB_ARP_PACK: make_engine.py 4c) */\nconst uint16_t SY_ARP_OFF[61] = {" + ", ".join(map(str, off)) + \
+t = t.replace("const uint8_t SY_ARP_EV[SY_ARP_NP][SY_ARP_MAX][2] = {", "#ifndef HYB_ARP_PACK\nconst uint8_t SY_ARP_EV[SY_ARP_NP][SY_ARP_MAX][2] = {", 1)
+t = t.rstrip() + "\n#else\n/* (HYB_ARP_PACK: make_engine.py 4c) */\nconst uint16_t SY_ARP_OFF[SY_ARP_NP] = {" + ", ".join(map(str, off)) + \
     "};\nconst uint8_t SY_ARP_EVP[" + str(len(ev)) + "][2] = {" + ", ".join("{%s, %s}" % e for e in ev) + "};\n#endif\n"
 (ENG / "sy_arp_tab.c").write_text(t)
-sub(ENG / "sy_int.h", "extern const uint8_t SY_ARP_EV[61][SY_ARP_MAX][2];",
-    "#ifdef HYB_ARP_PACK\nextern const uint16_t SY_ARP_OFF[61];\nextern const uint8_t SY_ARP_EVP[][2];\n"
-    "#define SY_ARP_PAT(p) (SY_ARP_EVP + SY_ARP_OFF[p])\n#else\nextern const uint8_t SY_ARP_EV[61][SY_ARP_MAX][2];\n"
+sub(ENG / "sy_int.h", "extern const uint8_t SY_ARP_EV[SY_ARP_NP][SY_ARP_MAX][2];",
+    "#ifdef HYB_ARP_PACK\nextern const uint16_t SY_ARP_OFF[SY_ARP_NP];\nextern const uint8_t SY_ARP_EVP[][2];\n"
+    "#define SY_ARP_PAT(p) (SY_ARP_EVP + SY_ARP_OFF[p])\n#else\nextern const uint8_t SY_ARP_EV[SY_ARP_NP][SY_ARP_MAX][2];\n"
     "#define SY_ARP_PAT(p) SY_ARP_EV[p]\n#endif")
-sub(ENG / "synth.c", "const uint8_t (*ev)[2] = SY_ARP_EV[pat - 1];", "const uint8_t (*ev)[2] = SY_ARP_PAT(pat - 1);")
+sub(ENG / "synth.c", "SY_ARP_EV[pat - 1]", "SY_ARP_PAT(pat - 1)")
 
 # 4d. HYB_LFOW_PACK (the Bluetooth two-part build, its flash full, 0.86): the LFO waves (x 1000, |v| <= 1000) in 11
 #     bits a point, one after another (7936 -> 5458 B); synth.c's lfo_shape reads a point through sy_lfow_at: the same

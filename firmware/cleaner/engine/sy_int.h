@@ -346,8 +346,9 @@ extern const float SY_DIST5_G[128], SY_DIST5_L[128];
 
 /* the arpeggiator's patterns 1-61 (sy_arp_tab.c) */
 #define SY_ARP_MAX 42
-extern const uint8_t SY_ARP_N[61];
-extern const uint8_t SY_ARP_EV[61][SY_ARP_MAX][2];
+#define SY_ARP_NP 63
+extern const uint8_t SY_ARP_N[SY_ARP_NP];
+extern const uint8_t SY_ARP_EV[SY_ARP_NP][SY_ARP_MAX][2];
 
 #ifdef SY_CTL_RAM
 __attribute__((always_inline))

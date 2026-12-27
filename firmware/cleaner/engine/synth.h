@@ -118,6 +118,7 @@ typedef struct {
     uint8_t uni_p;                      /* the unison count its note asked for (the level's reference: synth.c uni_level) */
 #endif
     uint32_t age;
+    uint8_t sld;                        /* (InfeKTIr 1.0.27) this note slides (SY_SLIDE_X at least) */
     float glide;                        /* the note now (portamento), semitones */
     float target;                       /* the note it glides to */
     float t_on;                         /* seconds since note on (LFO 3 fade) */
@@ -227,6 +228,11 @@ extern sy_work_t sy_work;               /* (one engine per program; where it liv
 
 typedef struct { float ph, r, t, n; } sy_dw_t;   /* (a detune wander: sy_synth's dw) */
 
+/* (InfeKTIr 1.0.27) the arpeggiator's user pattern: loop ticks round (6 a sixteenth, 192 at most; 0: none), n notes, each
+ * its start and gate as SY_ARP_EV's and its velocity less 100. MEASURED (tools/titest arp2_tests.py, black box): a step's
+ * length is its share (its byte / 127; 127 legato) of the time to the next step that is on, 24 gate quarters a step; a
+ * note's velocity is the key's + the step's - 100 (keys 100 and 50 against steps 127 .. 16) */
+typedef struct { uint8_t loop, n, ev[32][2]; int8_t dv[32]; } sy_arp_u_t;
 typedef struct sy_synth {
     uint8_t n_on;                       /* the voices on at this block's start (synth.c VC6_GAIN) */
     uint8_t v6;                         /* CLEANER: the 6-voice state this block (synth.c v6_on, V6_LOAD) */
@@ -282,6 +288,12 @@ typedef struct sy_synth {
     int arp_pk, arp_pv, arp_pc, arp_po;                   /* an arp note waiting for its onset (blocks) */
     float arp_clk, arp_wait;            /* the part's free tick clock (1/48 beat, its fraction); the first step's wait */
     float arp_t, arp_end;               /* pattern 0: seconds in the step; patterns: ticks, the gate's end */
+    uint32_t sl_key[4];                 /* (InfeKTIr 1.0.27) keys whose next note-on slides from the note before (the
+                                         * sequencer's SLIDE steps), whatever the patch's portamento */
+    uint8_t sl_now;                     /* (the note being started is one) */
+    const sy_arp_u_t *arp_u;            /* (InfeKTIr 1.0.27) pattern 0's steps (the user pattern), or 0: eighths; its
+                                         * maker's (app.c), read at each block */
+    int arp_dv;                         /* the step's velocity - 100, added to the key's */
     int arp_k;                          /* patterns: the next note */
     float arp_lt;                       /* seconds since the arp (re)started (the clocked LFOs' phase) */
     int xclk_on;                        /* MIDI clock: running (since a start or the first tick) */

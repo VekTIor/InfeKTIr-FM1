@@ -631,11 +631,42 @@ static int patch_filled(uint32_t p)      /* a patch to load: A's filled slots, B
  * so their patterns load as they were) in OBJ_SEQ, and the rest (steps 17-64 and a mark of their own: SQ_XREC bytes;
  * never written: fresh steps, off) in OBJ_SEQX + n / SQ_XPER (app.h) */
 typedef struct { uint8_t ev; int8_t off; uint8_t la; uint8_t vel; } sq_step_t;
+#ifdef SQ_SIMPLE                         /* (no drums, no kit) */
+#define DR_RUN 0u
+#define DR_ACTV 0u
+#define DR_STEP 0u
+#define KV_ASK 0u
+#define LS_ASKD 0u
+#define SS_DRZ
+#define SS_DRA
+#define SS_KVA
+#else
+#define DR_RUN dr.run
+#define DR_ACTV dr.act
+#define DR_STEP dr.step
+#define KV_ASK kv.ask
+#define LS_ASKD lset.ask
+#define SS_DRZ dr.act =
+#define SS_DRA dr.act || dr.run ||
+#define SS_KVA kv.ask ||
+#endif
 #define SQ_N 16u                         /* the steps a block (the white keys) */
 #define SQ_NB 4u                         /* the blocks at most */
 #define SQ_NMAX (SQ_N * SQ_NB)
 #define SQ_NLC 3u                        /* LENGTH: 16, 32, 64 */
+#ifdef SQ_SIMPLE                         /* (InfeKTIr 1.0.27) any length: 0x80 | steps (0 .. 64); 0, 1, 2 as before */
+#define SQ_STEPS(lc) ((lc) & 0x80u ? (uint32_t)((lc) & 0x7Fu) : SQ_N << ((lc) & 3u))
+#define SQ_LCOK(lc) ((lc) & 0x80u ? ((lc) & 0x7Fu) <= SQ_NMAX : (lc) < SQ_NLC)
+#define SQ_DIVOK(d) (((d) & 15u) < SQ_NDIV)
+#define SS_BASE 60                       /* the note a step's offset 0 is */
+#define SS_SW(div) ((uint32_t)(div) >> 4)   /* the swing, 0 .. 15 */
+#define SS_DIRB 0u
+#else
 #define SQ_STEPS(lc) (SQ_N << (lc))      /* the steps played at LENGTH lc */
+#define SQ_LCOK(lc) ((lc) < SQ_NLC)
+#define SQ_DIVOK(d) ((d) < SQ_NDIV)
+#define SS_DIRB 0u
+#endif
 #define SQ_ON 0x80u
 #define SQ_ALNEG 0x10u                   /* ev bit 4: ALIGN early */
 #define SQ_AL(t) ((t)->ev & SQ_ALNEG ? -(int32_t)((t)->la >> 5) : (int32_t)((t)->la >> 5))   /* a step's ALIGN (1/8
@@ -661,7 +692,15 @@ static const uint8_t SQ_EVL[] = {SQ_CHORD, 1, 2, 3, 4, 5, 6, 7, 8, 9, SQ_POLY};
                                           * lowest first, 0 past the last; a chord of none: free */
 #define SQ_LBAR 17u                      /* the length of 16 steps (a bar at 1x) */
 #define SQ_LTOP 29u                      /* the longest: 64 steps */
-#define SQ_LEN(i) ((i) < 2u ? 2u << (i) : (i) <= SQ_LBAR ? ((i) - 1u) * 8u : ((i) - 13u) * 32u)   /* length i in ticks
+#ifdef SQ_SIMPLE
+#define SS_SLIDE 31u                     /* (1.0.27) a length of its own: a step long, its pitch slides from the note before */
+#define SQ_LEN(i) ((i) == SS_SLIDE ? 8u : SQ_LEN_(i))
+#define SQ_LAOK(l) ((l) <= SQ_LTOP || (l) == SS_SLIDE)
+#else
+#define SQ_LEN(i) SQ_LEN_(i)
+#define SQ_LAOK(l) ((l) <= SQ_LTOP)
+#endif
+#define SQ_LEN_(i) ((i) < 2u ? 2u << (i) : (i) <= SQ_LBAR ? ((i) - 1u) * 8u : ((i) - 13u) * 32u)   /* length i in ticks
                                           * (1/8 step) */
 #define SQ_LMAXP(lc) (SQ_LBAR + ((SQ_STEPS(lc) - SQ_N) >> 2))   /* the longest a step can be set to at LENGTH lc: the
                                           * pattern's length (17, 21, 29) */
@@ -679,7 +718,11 @@ static const uint8_t SQ_EVL[] = {SQ_CHORD, 1, 2, 3, 4, 5, 6, 7, 8, 9, SQ_POLY};
                                           * goes on from the base it had (sq_input: KEY LATCH's notes or the BASE
                                           * NOTE); FING 1-8 and FING POLY steps play as NOTE there (sq_fire). Not a
                                           * GLO > SEQ default (set.sq_def's bit 3 is PRECOUNT's) */
+#ifdef SQ_SIMPLE
+#define SQ_PADX (SQ_PADM | SS_DIRB)
+#else
 #define SQ_PADX (SQ_PADM | SQ_POV)       /* (a pattern's pad bits as stored) */
+#endif
 #define SQ_PC_SH 3u                      /* (1.18C40) set.sq_def bits 3-4: GLO > SEQ > PRECOUNT, the bars counted in before
                                           * RECORD's start (0 OFF, as shipped and in every older object; 1, 2; pc_*).
                                           * Never a pattern's pad bit (sq_defaults, sq_clr_to: SQ_PADM) */
@@ -695,7 +738,12 @@ static const uint8_t SQ_EVL[] = {SQ_CHORD, 1, 2, 3, 4, 5, 6, 7, 8, 9, SQ_POLY};
                                           * set, KEY LATCH and REC QUANT clear) */
 #define SQ_DIV1 2u                       /* the time division: 0 .. 4 = 0.25x, 0.5x, 1x, 2x, 4x */
 #define SQ_NDIV 5u
+#ifdef SQ_SIMPLE
+#define SQ_PATS 64u                      /* (InfeKTIr 1.0.27: in a store of their own, patstore.inc) */
+#else
 #define SQ_PATS 32u
+#endif
+#define SQ_PATS_O 32u                    /* (those in OBJ_SEQ, OBJ_SEQX) */
 #define SQ_MARK 0x53u                    /* a pattern written ('S'); else (never written, zeros): the default */
 #define SQ_XMARK 0x58u                   /* its steps 17-64 written ('X'); else fresh steps */
 typedef struct { sq_step_t st[SQ_NMAX]; uint8_t mark, div, lc, pad; uint8_t ch[SQ_CHN][SQ_CHV]; } sq_pat_t;   /* (mark
@@ -704,20 +752,27 @@ typedef struct { sq_step_t st[SQ_NMAX]; uint8_t mark, div, lc, pad; uint8_t ch[S
 #define SQ_REC (SQ_N * 4u + 4u)          /* the head's bytes in OBJ_SEQ (steps 1-16, mark, div, lc, pad) */
 #define SQ_XREC ((SQ_NMAX - SQ_N) * 4u + 4u)   /* the rest's in OBJ_SEQX + (steps 17-64, the mark, 3 bytes 0) */
 #define SQ_XPER 16u                      /* patterns a rest object */
-#define SQ_CHO (SQ_PATS * SQ_REC)        /* (1.02) the chords' place in OBJ_SEQ: pattern n's at SQ_CHO + n * SQ_CHB (an
+#define SQ_CHO (SQ_PATS_O * SQ_REC)        /* (1.02) the chords' place in OBJ_SEQ: pattern n's at SQ_CHO + n * SQ_CHB (an
                                           * object written before is shorter: none) */
 #define SQ_CHB (SQ_CHN * SQ_CHV)
 #define SQ_CH8(q) ((uint8_t *)(q)->ch)   /* (the chords as one array of SQ_CHB) */
 _Static_assert(sizeof(sq_pat_t) == SQ_NMAX * 4u + 4u + SQ_CHB, "the pattern: its steps, the head's last 4 bytes, the chords");
 _Static_assert(sizeof SQ_EVL == SQ_NEV, "the EVENT list: every event once");
-_Static_assert(SQ_CHO + SQ_PATS * SQ_CHB <= PLAT_STORE_MAX, "the chords in OBJ_SEQ");
-_Static_assert(SQ_PATS * SQ_REC <= PLAT_STORE_MAX && SQ_XPER * SQ_XREC <= PLAT_STORE_MAX
-               && SQ_PATS <= SQ_XPER * (OBJ_DRUMX - OBJ_SEQX), "the patterns' objects");
+_Static_assert(SQ_CHO + SQ_PATS_O * SQ_CHB <= PLAT_STORE_MAX, "the chords in OBJ_SEQ");
+_Static_assert(SQ_PATS_O * SQ_REC <= PLAT_STORE_MAX && SQ_XPER * SQ_XREC <= PLAT_STORE_MAX
+               && SQ_PATS_O <= SQ_XPER * (OBJ_DRUMX - OBJ_SEQX), "the patterns' objects");
 #ifdef HYB_MULTI
 /* two arp sequencers (the USB build): SEQ A plays part A, SEQ B part B, each its current pattern
  * (sqpa, pool) and its runtime (sqr, below); sqp and sq are the one the panel shows (sq_mi), the audio interrupt
  * plays each in turn (sq_ii: SQI, SQPI). They share the 32 patterns: one in use by the other cannot be chosen */
 #define SQ_NI 2u
+#ifdef SQ_SIMPLE
+static struct {                          /* (InfeKTIr 1.0.27) a song playing: sq_song.inc (main loop), sg_line (audio) */
+    volatile uint8_t run, rdy, took, done, two;   /* on; the next row's patterns ready; taken; the parts done at this line;
+                                          * two parts */
+    volatile uint32_t end, len, nlen;    /* the row's end, its length, the next's: the shared clock's ticks */
+} sg_rt PLAT_POOL;
+#endif
 static sq_pat_t sqpa[SQ_NI] PLAT_POOL;   /* the current patterns (set.sq_pat, set.sqb_pat) */
 static uint8_t sq_mi PLAT_POOL;                  /* main loop: the arp sequencer shown and edited (0 A, 1 B) */
 static uint8_t sq_ii PLAT_POOL;                  /* audio interrupt: the one being played (sq_block) */
@@ -1143,7 +1198,11 @@ static uint8_t pv_vol[2] = {PV_UNITY, PV_UNITY};   /* the parts' volumes (SHIFT 
 enum { CLK_INT, CLK_EXT, CLK_MASTER, CLK_N };   /* settings_t clk (CLK_INT, CLK_EXT: the old CLOCK IN's 0, 1) */
 enum { OP_ALL, OP_USB, OP_BT, OP_OFF, OP_N };   /* settings_t out_to (the TRS jack has no MIDI out) */
 enum { CS_ANY, CS_USB, CS_TRS, CS_BT, CS_N };   /* settings_t clk_src */
+#ifdef SQ_SIMPLE
+enum { EN_ALL, EN_MIDI, EN_N, EN_DRUMS };   /* (no drums: SYNTH, MIDI ONLY) */
+#else
 enum { EN_ALL, EN_DRUMS, EN_MIDI, EN_N };   /* settings_t eng: SYNTH+DRUMS, DRUMS ONLY, MIDI ONLY (app_render eng_*) */
+#endif
 #define SQ_BASE1 60u                     /* the base note as shipped (C4) */
 #define SQ_BASE_LO 24u                   /* its range: C1 .. C7 (0: OFF) */
 #define SQ_BASE_HI 96u
@@ -1750,14 +1809,24 @@ static UI_LATE void sq_defaults(sq_pat_t *q, uint32_t k0)   /* a pattern as ship
     uint32_t k;
     for (k = k0; k < SQ_NMAX; k++) {
         sq_step0(&q->st[k]);
+#ifndef SQ_SIMPLE                        /* (1.0.27: a pattern never written is empty) */
         if (k < SQ_N && !(k % 4u)) q->st[k].ev |= SQ_ON;
+#endif
     }
     if (k0) return;
     q->mark = SQ_MARK;
     q->div = SQ_DIV1;
+#ifdef SQ_SIMPLE
+    q->lc = 0x80u;
+#else
     q->lc = 0;
+#endif
+#ifdef SQ_SIMPLE
+    q->pad = SQ_PARP;                    /* (HOLD on, forward) */
+#else
     q->pad = (uint8_t)(set.sq_def & SQ_PADM);   /* (1.14: GLO > SEQ's PATCH ARP, KEY LATCH, REC QUANT: a pattern never
                                           * saved, CLEAR; as shipped 0, the settings before 1.14 too) */
+#endif
     for (k = 0; k < SQ_CHB; k++) SQ_CH8(q)[k] = 0;   /* (no chords) */
 }
 static UI_LATE int sq_valid(const sq_pat_t *q, uint32_t k0, uint32_t k1)   /* steps k0 .. k1 - 1 can be */
@@ -1765,11 +1834,16 @@ static UI_LATE int sq_valid(const sq_pat_t *q, uint32_t k0, uint32_t k1)   /* st
     uint32_t k, ok = 1;
     for (k = k0; ok && k < k1; k++) {
         const sq_step_t *t = &q->st[k];
-        ok = (t->ev & 0x6Fu) < SQ_NEV && t->off >= -SQ_OMAX && t->off <= SQ_OMAX && (t->la & 31u) <= SQ_LTOP && t->vel <= 127u;
+        ok = (t->ev & 0x6Fu) < SQ_NEV && t->off >= -SQ_OMAX && t->off <= SQ_OMAX && SQ_LAOK(t->la & 31u) && t->vel <= 127u;
     }
     return (int)ok;
 }
 static UI_LATE void sq_load_to(sq_pat_t *q, uint32_t n);
+#ifdef SQ_SIMPLE
+#define JR_D 0u                          /* the journal's first pattern key (the drums' before it) */
+#else
+#define JR_D DR_PATS
+#endif
 static UI_LATE void sq_load(uint32_t n)  /* pattern n from the store into sqp (sq_load_to). Read in place: the audio
                                           * interrupt may mix the two for a tick */
 {
@@ -1777,14 +1851,55 @@ static UI_LATE void sq_load(uint32_t n)  /* pattern n from the store into sqp (s
     sq_cut[UN_SQI] = 1u;                 /* (the notes of the pattern before off: a long one would sound on) */
     un_load(1u + UN_SQI);
 }
+#ifdef SQ_SIMPLE
+/* (InfeKTIr 1.0.27) a song (sq_song.inc) */
+#define SG_ROWS 16u
+#define SG_N 16u
+typedef struct { uint8_t a, b, t; } sg_row_t;   /* part A's, part B's pattern + 1 (0 none), the times (1 .. 8; 0 to go) */
+typedef struct { uint8_t n, tempo, two, vol[2]; uint16_t pt[2]; sg_row_t r[SG_ROWS]; } sg_song_t;   /* the rows; the
+                                          * tempo's byte + 1 (0 none); GLO > MULTI's mode with a part B, 0 without; the
+                                          * parts' volumes, patches */
+#include "patstore.inc"
+static UI_LATE int pt_old(uint32_t n, sq_pat_t *q)   /* (as the sequencer before read it) */
+{
+    const uint32_t xo = OBJ_SEQX + n / SQ_XPER, xf = (n % SQ_XPER) * SQ_XREC;
+    uint8_t xm[4], tr[4];
+    if (plat_store_read(OBJ_SEQ, n * SQ_REC + SQ_N * 4u, tr, 4u) != 4 || tr[0] != SQ_MARK || !SQ_DIVOK(tr[1])
+        || !SQ_LCOK(tr[2]) || plat_store_read(OBJ_SEQ, n * SQ_REC, q->st, SQ_N * 4u) != (int)(SQ_N * 4u)
+        || !sq_valid(q, 0, SQ_N)) return 0;
+    {                               /* (the settings checked before the audio interrupt sees them) */
+        uint32_t k;
+        if (plat_store_read(OBJ_SEQ, SQ_CHO + n * SQ_CHB, q->ch, SQ_CHB) != (int)SQ_CHB)
+            for (k = 0; k < SQ_CHB; k++) SQ_CH8(q)[k] = 0;   /* (1.02: the chords; written before 1.02, the object
+                                          * shorter: none. Any byte plays safely: sq_fire keeps its notes in range) */
+        q->mark = tr[0];
+        q->div = tr[1];
+        q->lc = tr[2];
+        q->pad = (uint8_t)(tr[3] & SQ_PADX);   /* (PATCH ARP, 0 in every pattern written before 0.71: OFF; KEY
+                                          * LATCH, 0 before 0.75: ON; REC QUANT, 0 before 1.14: ON; PLAY OVER, 0
+                                          * before 1.19.39: OFF. A pattern saved keeps its own: GLO > SEQ's defaults
+                                          * never change it) */
+    }
+    if (plat_store_read(xo, xf, &q->st[SQ_N], SQ_XREC - 4u) != (int)(SQ_XREC - 4u)
+        || plat_store_read(xo, xf + SQ_XREC - 4u, xm, 4u) != 4 || xm[0] != SQ_XMARK || !sq_valid(q, SQ_N, SQ_NMAX))
+        sq_defaults(q, SQ_N);
+    return 1;
+}
+static UI_LATE void sq_load_to(sq_pat_t *q, uint32_t n)   /* pattern n from its store (never written: empty) into q */
+{
+    if (pk_load(JR_D + n, (uint8_t *)q)) return;
+    if (!pt_get(n, q)) sq_defaults(q, 0);
+    jr_apply((uint8_t *)q, JR_D + n);
+}
+#else
 static UI_LATE void sq_load_to(sq_pat_t *q, uint32_t n)   /* pattern n from the store into q, its head and its rest
                                           * each (never written, unreadable: the default; the rest: fresh steps, off) */
 {
     const uint32_t xo = OBJ_SEQX + n / SQ_XPER, xf = (n % SQ_XPER) * SQ_XREC;
     uint8_t xm[4], tr[4];
     if (pk_load(DR_PATS + n, (uint8_t *)q)) return;   /* (1.18C33: a marked pattern's own copy; the one q held kept) */
-    if (plat_store_read(OBJ_SEQ, n * SQ_REC + SQ_N * 4u, tr, 4u) != 4 || tr[0] != SQ_MARK || tr[1] >= SQ_NDIV
-        || tr[2] >= SQ_NLC || plat_store_read(OBJ_SEQ, n * SQ_REC, q->st, SQ_N * 4u) != (int)(SQ_N * 4u)
+    if (plat_store_read(OBJ_SEQ, n * SQ_REC + SQ_N * 4u, tr, 4u) != 4 || tr[0] != SQ_MARK || !SQ_DIVOK(tr[1])
+        || !SQ_LCOK(tr[2]) || plat_store_read(OBJ_SEQ, n * SQ_REC, q->st, SQ_N * 4u) != (int)(SQ_N * 4u)
         || !sq_valid(q, 0, SQ_N))
         sq_defaults(q, 0);               /* (a first release's record: pad 0, LENGTH 16) */
     else {                               /* (the settings checked before the audio interrupt sees them) */
@@ -1805,6 +1920,7 @@ static UI_LATE void sq_load_to(sq_pat_t *q, uint32_t n)   /* pattern n from the 
         sq_defaults(q, SQ_N);
     jr_apply((uint8_t *)q, DR_PATS + n); /* (its edits not saved yet: the journal, after 1.00) */
 }
+#endif
 typedef int (*st_part_f)(uint32_t obj, uint32_t off, const void *src, uint32_t n);   /* a part of a pattern's
                                           * record: staged (store_stage), or compared (st_differs) */
 static UI_LATE int st_differs(uint32_t obj, uint32_t off, const void *src, uint32_t n)   /* 1: the store does not hold
@@ -3002,7 +3118,11 @@ static struct {                          /* (1.18C42) dr_render's state between 
  * sequencer at time division d ticks on each 2^(4 - d)th of them, so the two stay on one grid whatever their division.
  * The drums' ticks are taken DR_LAT blocks after the clock's (the engine plays a note that much later: SY_OPT_LATENCY)
  * from a short history (ck.q) */
+#ifdef SQ_SIMPLE
+#define CK_SH(div) (4u - ((div) & 7u))
+#else
 #define CK_SH(div) (4u - (div))           /* a time division's ticks: the clock's >> CK_SH */
+#endif
 #define CK_Q 3u
 static struct {
     uint8_t on;                          /* running (either sequencer on) */
@@ -3320,7 +3440,9 @@ static UI_LATE void dr_init(void)
 {
     uint32_t i;
     dr.nz = 0x12345679u;
+#ifndef SQ_SIMPLE
     dr_level();
+#endif
     for (i = 0; i < 6u; i++) dr.mph[i] = i * 0x2A3B4C5Du;
 }
 /* The sampled hi-hat (0.98, the kit's MODEL SMP on CH and OH; docs/drum-hat-sample.md): the user's own closed and
@@ -3857,6 +3979,9 @@ static UI_LATE void dr_clk(uint32_t m, uint32_t sh)   /* audio interrupt: the dr
         sq_qs[2] = SQ_QS_LOAD;
     }
 }
+#ifdef SQ_SIMPLE
+#include "sq_simple_a.inc"
+#endif
 static UI_LATE void dr_qcatch(void)      /* audio interrupt, a block's start: the request gone, the state cleared (NONE
                                           * from a line, or a stop at the line, left it held, every later PATTERN
                                           * refused as waiting) */
@@ -3882,8 +4007,11 @@ static UI_LATE void sq_block(uint32_t frames)   /* audio interrupt, a block's st
     uint32_t i, m0, n = 0, lat, to;
     float bpm;
 #ifdef HYB_MULTI
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     if (dr_mo) dr_moff();                /* (1.19.3: DRUM OUT's note-offs) */
 #endif
+#endif
+#ifndef SQ_SIMPLE
     if (dr.prev) {                       /* (an instrument to hear: a black key on the drums' page) */
         const uint32_t p = dr.prev;
         dr.prev = 0;
@@ -3896,6 +4024,7 @@ static UI_LATE void sq_block(uint32_t frames)   /* audio interrupt, a block's st
         dr_hpn++;
 #endif
     }
+#endif
 #ifdef HYB_MULTI
     for (sq_ii = 0; sq_ii < SQ_NI; sq_ii++)   /* (SEQ A, SEQ B: each plays its part) */
 #endif
@@ -3929,14 +4058,20 @@ static UI_LATE void sq_block(uint32_t frames)   /* audio interrupt, a block's st
         if (SQI.on) { sq_all_off(); sq_pva[2] |= 4u; }   /* (a preview's note-on waits a block: one key's off and on
                                           * never in one block, sq_pv_cut_a) */
     }
+#ifndef SQ_SIMPLE
     if (!(sq_pva[2] & 4u) && dr.on != dr.run) {
         dr.on = dr.run;
         dr_org = 0;
     }   /* (0.96: the origin the clock's start)
                                           * (as the arp sequencers: a start together, the block after a preview's
                                           * note-off) */
+#endif
 #ifdef HYB_MULTI
+#ifdef SQ_SIMPLE
+    if (!sqr[0].on && !sqr[1].on) ck.on = 0;
+#else
     if (!sqr[0].on && !sqr[1].on && !dr.on && !ln.emp) ck.on = 0;
+#endif
 #else
     if (!sq.on && !dr.on && !ln.emp) ck.on = 0;
 #endif
@@ -4043,6 +4178,20 @@ static UI_LATE void sq_block(uint32_t frames)   /* audio interrupt, a block's st
     for (sq_ii = 0; sq_ii < SQ_NI; sq_ii++)   /* (both on the one grid: each tick's place from the clock's) */
 #endif
     {
+#ifdef SQ_SIMPLE                         /* (InfeKTIr 1.0.27) */
+        sq_endp();
+        if (SQI.on) (void)sq_latch();
+        for (i = 0; i < n && SQI.on; i++) {
+            const uint32_t m = m0 + i;
+            if ((int32_t)m < 0) continue;
+            SQI.tick = (uint16_t)m;
+#ifdef APP_HOST_CMD
+            sq_mt_now = m;
+#endif
+            ss_tick(m);
+            sq_endp();
+        }
+#else
         sq_qcatch();                     /* (0.96: a pattern loaded after its line) */
         sq_endp();                       /* (1.02: a chord latched that its steps replaced) */
         if (SQI.on && sq_latch() && SQG.fp) sq_follow();   /* (1.08: a key struck: FING POLY's chord follows it) */
@@ -4062,11 +4211,15 @@ static UI_LATE void sq_block(uint32_t frames)   /* audio interrupt, a block's st
             sq_tick();
             sq_endp();                   /* (the notes ending in it that no step took on again, 1.02) */
         }
+#endif
     }
     ck.q[ck.blk % CK_Q].m0 = m0;
     ck.q[ck.blk % CK_Q].n = n;
     lat = S.opt & SY_OPT_LATENCY ? 2u : 0u;   /* (DR_LAT: the engine's note latency, its blocks) */
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     dr_qcatch();                         /* (the request gone: its state cleared; after 0.99 no late load to catch) */
+#endif
+#ifndef SQ_SIMPLE
     if (dr.on) {                         /* the drums' ticks: the clock's of lat blocks ago (on its grid: the tick's
                                           * place in the bar from the clock, whenever the drums were turned on) */
         const uint32_t q = (ck.blk + CK_Q - lat) % CK_Q;
@@ -4096,6 +4249,9 @@ static UI_LATE void sq_block(uint32_t frames)   /* audio interrupt, a block's st
             }
         }
     }
+#else
+    (void)lat;
+#endif
     ck.blk = (uint8_t)((ck.blk + 1u) % CK_Q);
 }
 /* The 909's BD (the kit's MODEL 909), this project's own design after published descriptions of
@@ -5260,7 +5416,9 @@ static UI_LATE void fx_clear(void)       /* audio interrupt: the effects' tails 
 static UI_LATE void fx_cut(void)         /* audio interrupt: the effects' tails cut, the drums' voices silenced */
 {
     fx_clear();
+#ifndef SQ_SIMPLE
     dr.act = 0;
+#endif
 }
 static UI_LATE void eng_wake(void)       /* audio interrupt: the synth on again (ENGINE), from silence: its voices freed
                                           * at once (as the engine's mono mode frees them), its arpeggiator's keys
@@ -5313,7 +5471,9 @@ static UI_LATE void eng_step(void)       /* audio interrupt, a block's start: EN
     if (eng.fade) {
         if (--eng.fade == 0u) {          /* (faded out: off) */
             eng.now = eng.to;
+#ifndef SQ_SIMPLE
             if (eng.now == EN_MIDI) dr.act = 0;
+#endif
         }
     } else if (want != eng.now) {
         eng.to = (uint8_t)want;
@@ -5325,7 +5485,9 @@ static UI_LATE void eng_step(void)       /* audio interrupt, a block's start: EN
 #endif
         } else {                         /* (the synth, the drums or both come on) */
             if (want == EN_ALL) eng_wake();
+#ifndef SQ_SIMPLE
             if (eng.now == EN_MIDI) dr.act = 0;   /* (the drums' hits while silent not heard late) */
+#endif
             eng.now = (uint8_t)want;
         }
     }
@@ -5557,7 +5719,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                                                      * to the other ports of OUT PORTS, never back */
         if (st >= 0xF0u && !rt)
             continue;                    /* (clock and transport to the engine; SysEx and the rest not) */
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
         if (dr_mi_in(pkt)) continue;     /* (1.18C31: DRUM CHANNEL's notes, the drums') */
+#endif
 #ifdef HYB_MULTI
         if (pc_in(st, pkt >> 16 & 0x7Fu, pkt >> 24 & 0x7Fu)) continue;   /* (1.19.28: Program Change, Bank Select:
                                           * pc_poll) */
@@ -5675,11 +5839,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         nz += z ^ 1u;
         if (eng.now != EN_MIDI) {
+#ifdef SQ_SIMPLE
+            S.dr_on = 0;
+#else
             dr_render(lr + 2u * i, SY_BLOCK, g);   /* (the drums after it: dry, centred) */
+#endif
             if (eng.fade && eng.to == EN_MIDI) eng_ramp(lr + 2u * i);   /* (ENGINE: all fading) */
-        } else dr.act = S.dr_on = 0;     /* (MIDI ONLY: the drums' hits not heard, now or later) */
+        } else SS_DRZ S.dr_on = 0;       /* (MIDI ONLY: the drums' hits not heard, now or later) */
     }
-    if (nz || dr.act) {                  /* (1.19.65) the level meter's probe: every 8th frame of the block read back (no
+    if (SS_DRA nz) {                  /* (1.19.65) the level meter's probe: every 8th frame of the block read back (no
                                           * pass of its own over the block: 16 frames of 128), against the level the
                                           * synth's clamp gives at this gain (i24_out: +-1.0 x g x its volume; the
                                           * drums alone: g). Reads only: the sound is the same */
@@ -5745,7 +5913,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     {   /* busy for the deferred saves (store_wait): a voice, the drums, the transport, the output heard (the tails).
          * The output's peak only while none of the others is: not for blocks known to be zeros (the synth's effects at
          * rest or the synth off, the drums silent), every fourth block else (11 ms against STORE_IDLE_MS) */
-        if (stat_voices || dr.act || dr.run || SQ_RUNS) st_busy_t = plat_ms();
+        if (stat_voices || SS_DRA SQ_RUNS) st_busy_t = plat_ms();
         else if (nz && !(blocks & 3u)) {
             uint32_t k, pk = 0;
             for (k = 0; k < 2u * n; k++) {
@@ -6334,6 +6502,33 @@ static struct {                         /* (1.19.57) GLO > USB HOST at power-on 
     uint8_t quiet;                       /* (1.19.58) Bluetooth stopped the host: the platform's "OFF" (it comes a
                                           * frame later on the FM-1) not said, the strip says why */
 } uhx PLAT_HIRAM;
+#ifdef SQ_SIMPLE
+/* (InfeKTIr 1.0.27, the owner's decision) power-on: what the drums and the launcher stored before 1.0.27 goes, once:
+ * the drums' patterns and kit (OBJ_DRUM's two sectors erased; OBJ_DRUMX's are the patterns' store now) and the launcher's 16
+ * sets (zeroed: PRESET's favorites are in the same object, after them, and stay). An FM-1 going back to 1.0.26 finds
+ * none of them. The two parts' patterns: never the same one */
+static UI_SMALL UI_LATE void ss_boot(void)
+{
+    static const uint32_t AT[] = APP_STORE_MAP;
+    uint8_t b[LS_REC];
+    uint32_t o, i, k, any = 0;
+    pt_boot();                           /* (the patterns' store, where the drums' OBJ_DRUMX sectors were: those are never
+                                          * read or written as objects again) */
+    if (plat_store_size(OBJ_DRUM) > 0)
+        for (i = 0; i < 2u; i++) (void)plat_data_erase(AT[OBJ_DRUM] + i * 0x1000u);
+    if (plat_data_read(0x93000u, &o, 4u) == 0 && o == 0x54584B49u) {   /* ("IKXT": the hi-hat's samples, written there by the
+                                          * updates before: 7.6 KB) */
+        (void)plat_data_erase(0x94000u);
+        (void)plat_data_erase(0x93000u);
+    }
+    if (any) {
+        for (i = 0; i < LS_REC; i++) b[i] = 0;
+        for (k = 0; k < LS_SLOTS; k++) (void)store_stage(OBJ_LSET, k * LS_REC, b, LS_REC);
+        (void)store_flush();
+    }
+    if (set.sqb_pat == set.sq_pat) set.sqb_pat = (uint8_t)((set.sq_pat + 1u) % SQ_PATS);
+}
+#endif
 void app_init(void)
 {
     mst_reset();                         /* (1.19.30: no volume held at power-on) */
@@ -6415,15 +6610,24 @@ void app_init(void)
     plat_audio_fifo(lat_fifo());         /* the platform renders one (LOW), two (MED) or three (HIGH) blocks ahead */
     ub_scan();
     fv_load();                           /* (1.18C33: PRESET's favorites) */
+#ifdef SQ_SIMPLE
+    ss_boot();                           /* (InfeKTIr 1.0.27) */
+#endif
 #ifdef HYB_MULTI
     sq_mi = 1;                           /* (SEQ B's pattern) */
     sq_load(set.sqb_pat);
     sq_mi = 0;
 #endif
     sq_load(set.sq_pat);                 /* (the sequencer's pattern; it starts off) */
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     dr_load(set.dr_pat);                 /* (the drum sequencer's; it starts off) */
+#endif
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     kit_load();                          /* (the drum kit) */
+#endif
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     dr_init();
+#endif
     pw_st = set.patch;                   /* (1.19.47: the stored patch, kept as stored by SAVE, unused) */
     set.patch = (uint16_t)pw_pick(0);    /* (1.19.47, the owner's rule: favorite 1, else A001) */
     uw_scan();                           /* the user waves (waves.c), before the first wave table is built */
@@ -6545,11 +6749,17 @@ static struct {
                                           * octave down) */
 #define OC_PAIR_MS 300u                  /* OCT- and OCT+: the second within this of the first is the pair (quick_panic) */
 #define OC_HOLD_MS 300u                  /* the pair held this long (both down): PANIC */
+#ifdef SQ_SIMPLE                         /* (InfeKTIr 1.0.27: the drums, their kit and the launcher have no page: numbers no
+                                          * view (8 bits) can have, so the compiler leaves their branches out) */
+enum { V_QUICK, V_LIST, V_MENU, V_GLIST, V_GROUP, V_GLO, V_PLAY, V_PLAYED, V_SAVE, V_NAME, V_SEQ, V_SONG, V_DRUM = 256, V_KIT, V_LNCH };
+#else
 enum { V_QUICK, V_LIST, V_MENU, V_GLIST, V_GROUP, V_GLO, V_PLAY, V_PLAYED, V_SAVE, V_NAME, V_SEQ, V_DRUM, V_KIT, V_LNCH };   /* (V_QUICK
                                           * at power-on: HOME; V_PLAY PLAY mode, V_PLAYED its assignment editor; V_SAVE
                                           * SAVE's slot list, V_NAME its name editor; V_SEQ the sequencer's page, V_DRUM
                                           * the drum sequencer's; V_KIT GLO's drum kit; V_LNCH the pattern launcher,
                                           * the two-part builds, ln_*) */
+#define V_SONG 256                       /* (none) */
+#endif
 #define GLO_SAVE_MS 2000u                /* GLO's settings saved this long after the last change */
 #define LCD_ALT_MS 3000u                 /* the patch and the module in turn, each this long */
 #define LCD_EDIT_MS 10000u               /* a parameter turned: its name and value this long */
@@ -6982,6 +7192,9 @@ static uint32_t sq_so[SQ_NI][4] PLAT_POOL;   /* (1.19.39) main loop: the notes t
 static UI_LATE uint32_t sq_povm(void)    /* (1.19.39) the arp sequencers running with PLAY OVER ON (bit 0 A, 1 B): the
                                           * keys are no input there */
 {
+#ifdef SQ_SIMPLE
+    if (sg_rt.run) return 3u;            /* (a song plays: the keys play along) */
+#endif
     return (sqr[0].run && (sqpa[0].pad & SQ_POV) ? 1u : 0u) | (sqr[1].run && (sqpa[1].pad & SQ_POV) ? 2u : 0u);
 }
 static UI_LATE void key_ev(uint32_t m, uint32_t note, uint32_t v)   /* a key's note to the parts m alone (v 0: off) */
@@ -7920,6 +8133,26 @@ _Static_assert(SQ_PARP == 1u << (G_SPARP - G_SPARP) && SQ_NLAT == 1u << (G_SKLAT
                                           * LIGHTS and AUTO SAVE above ABOUT; part B's channel (B CHANNEL) under MIDI
                                           * after CHANNEL, no longer on MULTI (1.19.1, 1.19.2: dimmed and fixed in
                                           * SINGLE; 1.19.3: SEQ B's channel there too, never dimmed). Nothing stored follows a line's place (ui.gpos is not saved) */
+#ifdef SQ_SIMPLE                         /* (no DRUM KIT, SEQ, DRUM CHANNEL, DRUM ACC) */
+static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI, G_MIDI, G_UH_ROW G_BT, G_AUDIO, G_KEYL, G_BVIEW, G_ALGO, G_ASAVE, G_ABOUT, G_BACK},
+                                                 {G_ACH, G_BCH, G_INP, G_OUT, G_CLKP, G_CLKO, G_CLKL, G_THRU,
+                                                  G_VCC, G_CC, G_CCSH, G_PCHG, G_PANIC, G_BACK},
+                                                 {G_BLE, G_SEARCH, G_FORGET, G_AUTO, G_BACK},
+                                                 {G_LAT, G_MAXV, G_UNI, G_UNIL, G_UNIM, G_UAUTO, G_STEAL, G_VOL, G_ENG,
+                                                  G_RVQ, G_OSC_ROW G_FLT, G_USBL, G_BACK},
+                                                 {G_VER, G_BY, G_KOFI, G_DIAG, G_TRSD, G_BACK}, {G_IUSB, G_ITRS, G_IBT, G_BACK},
+                                                 {G_OTO, G_BACK}, {G_CLK, G_CSRC, G_BACK},
+                                                 {G_MMODE, G_MEDIT, G_MSPLIT, G_MDYN, G_MVOI, G_MSEND, G_MVOA, G_MVOB,
+                                                  G_MVCA, G_MVCB, G_SCC, G_MWP, G_BACK},
+                                                 {G_CH, G_OCH, G_BACK}, {G_MCHB, G_BOUT, G_BACK},
+                                                 {G_SPARP, G_SKLAT, G_SRQ, G_SPCNT, G_SBASE, G_SBASEB, G_SDOUT, G_BACK},
+                                                 {G_VON, G_VFIX, G_VCRV, G_VSENS, G_VCAL, G_BACK},
+                                                 {G_VK0, G_VK1, G_VK2, G_VK3, G_VK4, G_VK5, G_VK6, G_VSKIP, G_VNORM,
+                                                  G_VRST, G_BACK}};
+static const uint8_t GLO_PN[GP_N] = {13 + G_UH_N, 14, 5, 13 + G_OSC_N, 6, 4, 2, 3, 13, 3, 3, 8, 6, 11};   /* (1.19.57: MIDI
+                                          * 16, USB HOST; 1.19.69, the owner: TEMPO the first line, USB HOST on the
+                                          * first page above BLUETOOTH, no longer in MIDI: 16 and 15) */
+#else
 static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI, G_MIDI, G_UH_ROW G_BT, G_AUDIO, G_SEQ,
                                                   G_KIT, G_KEYL, G_BVIEW, G_ALGO, G_ASAVE, G_ABOUT, G_BACK},
                                                  {G_ACH, G_BCH, G_DRCH, G_INP, G_OUT, G_CLKP, G_CLKO, G_CLKL, G_THRU,
@@ -7939,6 +8172,7 @@ static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI
 static const uint8_t GLO_PN[GP_N] = {15 + G_UH_N, 15, 5, 13 + G_OSC_N, 6, 4, 2, 3, 13, 3, 3, 8, 7, 11};   /* (1.19.57: MIDI
                                           * 16, USB HOST; 1.19.69, the owner: TEMPO the first line, USB HOST on the
                                           * first page above BLUETOOTH, no longer in MIDI: 16 and 15) */
+#endif
 #elif FM1B_BLE
 static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_MIDI, G_BT, G_AUDIO, G_KEYL, G_BVIEW, G_ALGO, G_ASAVE,
                                                   G_SEQ, G_KIT, G_ABOUT, G_BACK},
@@ -7952,6 +8186,25 @@ static const uint8_t GLO_PN[GP_N] = {13, 9, 5, 9, 6, 4, 3, 3, 6};   /* (AUDIO: U
                                           * no way to refuse the USB audio stream while it runs) */
 #elif defined(HYB_MULTI)   /* the USB build with two parts: VELOCITY and MULTI after TRANSPOSE, its
                                           * page (1.19.1: the order and B CHANNEL as the Bluetooth build's) */
+#ifdef SQ_SIMPLE                         /* (no DRUM KIT, SEQ, DRUM CHANNEL, DRUM ACC) */
+static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI, G_MIDI, G_AUDIO, G_KEYL,
+                                                  G_BVIEW, G_ALGO, G_ASAVE, G_ABOUT, G_BACK},
+                                                 {G_ACH, G_BCH, G_INP, G_OUT, G_CLKP, G_CLKO, G_CLKL, G_THRU,
+                                                  G_VCC, G_CC, G_CCSH, G_PCHG, G_PANIC, G_BACK},
+                                                 {G_BACK},
+                                                 {G_LAT, G_MAXV, G_UNI, G_UNIL, G_UNIM, G_UAUTO, G_STEAL, G_VOL, G_ENG,
+                                                  G_RVQ, G_OSC_ROW G_FLT, G_USBL, G_BACK},
+                                                 {G_VER, G_BY, G_KOFI, G_DIAG, G_TRSD, G_BACK}, {G_IUSB, G_ITRS, G_BACK},
+                                                 {G_OTO, G_BACK}, {G_CLK, G_CSRC, G_BACK},
+                                                 {G_MMODE, G_MEDIT, G_MSPLIT, G_MDYN, G_MVOI, G_MSEND, G_MVOA, G_MVOB,
+                                                  G_MVCA, G_MVCB, G_SCC, G_MWP, G_BACK},
+                                                 {G_CH, G_OCH, G_BACK}, {G_MCHB, G_BOUT, G_BACK},
+                                                 {G_SPARP, G_SKLAT, G_SRQ, G_SPCNT, G_SBASE, G_SBASEB, G_SDOUT, G_BACK},
+                                                 {G_VON, G_VFIX, G_VCRV, G_VSENS, G_VCAL, G_BACK},
+                                                 {G_VK0, G_VK1, G_VK2, G_VK3, G_VK4, G_VK5, G_VK6, G_VSKIP, G_VNORM,
+                                                  G_VRST, G_BACK}};
+static const uint8_t GLO_PN[GP_N] = {12, 14, 1, 13 + G_OSC_N, 6, 3, 2, 3, 12, 3, 3, 8, 6, 11};
+#else
 static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI, G_MIDI, G_AUDIO, G_SEQ, G_KIT, G_KEYL,
                                                   G_BVIEW, G_ALGO, G_ASAVE, G_ABOUT, G_BACK},
                                                  {G_ACH, G_BCH, G_DRCH, G_INP, G_OUT, G_CLKP, G_CLKO, G_CLKL, G_THRU,
@@ -7969,6 +8222,7 @@ static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_VELO, G_MULTI
                                                  {G_VK0, G_VK1, G_VK2, G_VK3, G_VK4, G_VK5, G_VK6, G_VSKIP, G_VNORM,
                                                   G_VRST, G_BACK}};
 static const uint8_t GLO_PN[GP_N] = {14, 15, 1, 13 + G_OSC_N, 6, 3, 2, 3, 12, 3, 3, 8, 7, 11};
+#endif
 #else   /* the USB build (no Bluetooth): no BLUETOOTH page (GP_BT stays, out of reach), no BT port in */
 static const uint8_t GLO_PAGE[GP_N][GLO_PMAX] = {{G_TEMPO, G_TR, G_MIDI, G_AUDIO, G_KEYL, G_BVIEW, G_ALGO, G_ASAVE, G_SEQ,
                                                   G_KIT, G_ABOUT, G_BACK},
@@ -8617,9 +8871,17 @@ static const char *const OP_NAME[OP_N] = {"USB+BT", "USB", "BT", "OFF"};
 #endif
 static const char *const CLK_NAME[CLK_N] = {"INTERNAL", "EXTERNAL", "MASTER"};
 static const char *const CS_NAME[CS_N] = {"ANY", "USB", "TRS", "BT"};
-static const char *const EN_NAME[EN_N] = {"SYNTH+DRUMS", "DRUMS ONLY", "MIDI ONLY"};   /* (ENGINE's list; its line
+#ifdef SQ_SIMPLE
+static const char *const EN_NAME[EN_N] = {"SYNTH", "MIDI ONLY"};
+#else
+static const char *const EN_NAME[EN_N] = {"SYNTH+DRUMS", "DRUMS ONLY", "MIDI ONLY"};
+#endif   /* (ENGINE's list; its line
                                           * and the strip, short: EN_SHORT, as HOME's tile) */
+#ifdef SQ_SIMPLE
+static const char *const EN_SHORT[EN_N] = {"SYNTH", "MIDI"};
+#else
 static const char *const EN_SHORT[EN_N] = {"ALL", "DRUMS", "MIDI"};
+#endif
 #ifdef HYB_MULTI
 static const char *const MX_NAME[SY_M_N] = {"SINGLE", "LAYER", "SPLIT", "CHANNELS"};   /* MODE (SY_M_*) */
 #endif
@@ -9404,7 +9666,9 @@ static UI_LATE UI_SMALL void glo_rec(void)                /* REC on the cursor's
         glo_up();
         return;
     } else if (g == G_KIT) {             /* (the drum kit's page) */
+#ifndef SQ_SIMPLE
         kit_open();
+#endif
         return;
     } else if (g == G_TEMPO && TP_EXT()) {   /* (1.19.59) under an external clock no list: the tempo is the clock's */
         app_say("TEMPO", "EXT CLOCK");
@@ -10742,7 +11006,7 @@ static UI_LATE int32_t pl_find(uint32_t byte)    /* the list's entry on this byt
 static const u_param_t *ak_p PLAT_POOL;
 static UI_LATE int ak_here(void)         /* ALGO takes ALGO KNOB's parameter on this page (else the tempo) */
 {
-    return ui.view != V_SEQ && ui.view != V_DRUM && ui.view != V_KIT && ui.view != V_LNCH;
+    return ui.view != V_SEQ && ui.view != V_SONG && ui.view != V_DRUM && ui.view != V_KIT && ui.view != V_LNCH;
 }
 static UI_LATE int32_t ak_col(void)      /* its column in the lit row (framed, drawn alone: param_turn), -1 none */
 {
@@ -11066,7 +11330,10 @@ static UI_LATE void pm_home(uint32_t now)        /* (1.18C43) PLAY mode on: HOME
             else if (ps_v == V_LNCH) ln_open();   /* (1.19.48: the launcher, its rows) */
 #endif
             else view_reset();
-        } else if (r == 3u) dr_page();
+        }
+#ifndef SQ_SIMPLE
+        else if (r == 3u) dr_page();
+#endif
         else if (r) sq_page(r - 1u);
         else play_go(0);
         if (r && r < 4u && ps_m) {       /* (1.19.47: its EDIT list again, on its line) */
@@ -11487,6 +11754,44 @@ static UI_LATE void nm_case(void)                /* K2: the letter's case */
     ui.d_rows = ui.d_lcd = 1;
 }
 static UI_LATE int sp_runs(void);
+#ifdef SQ_SIMPLE
+/* (InfeKTIr 1.0.27, the owner's decision) a patch remembers its pattern: SAVE of a patch keeps with its slot the pattern
+ * its part has then (none: OFF, or one without a note); loaded with the sequencers stopped, the patch selects it
+ * (ss_follow); a patch without one leaves the pattern as it is. Kept behind the patterns (patstore.inc
+ * pt_link): two bytes a slot, the pattern + 1 and a check of the patch's name, so a slot since written by the web page,
+ * the bank organizer or an older firmware has none */
+static UI_LATE int sq_silent(const sq_pat_t *p);
+static UI_LATE uint8_t ss_nmck(uint32_t p)
+{
+    const uint8_t *b = patch_bytes(p);
+    uint32_t i, c = 0x5Au;
+    for (i = 240; i < 250u; i++) c = c * 31u + b[i];
+    return (uint8_t)(c ^ c >> 8 ^ c >> 16);
+}
+static UI_LATE int ss_link_put(uint32_t p, uint32_t n)   /* patch p's pattern n + 1 (0 none) into the store: 0 done */
+{
+    uint8_t r[2];
+    int e;
+    if (p < PU_0 || p >= PATCH_INIT || n > SQ_PATS) return -1;
+    r[0] = (uint8_t)n;
+    r[1] = ss_nmck(p);
+    store_t = plat_ms() | 1u;
+    e = pt_link_put(p - PU_0, r);
+    store_t = plat_ms() | 1u;
+    return e;
+}
+static UI_LATE uint32_t ss_link(uint32_t p)      /* patch p's pattern + 1, 0 none */
+{
+    uint8_t r[2];
+    if (p < PU_0 || p >= PATCH_INIT || !pt_link(p - PU_0, r)) return 0;
+    return r[0] <= SQ_PATS && r[0] && patch_filled(p) && r[1] == ss_nmck(p) ? r[0] : 0u;
+}
+static UI_LATE uint32_t ss_link_now(void)        /* the edited part's pattern to keep, + 1 */
+{
+    const uint8_t pd = ed_part ? set.sqb_pad : set.sq_pad;
+    return pd & SQ_DISARM || sq_silent(&sqpa[ed_part]) ? 0u : (ed_part ? set.sqb_pat : set.sq_pat) + 1u;
+}
+#endif
 static UI_LATE void sv_write(void)               /* REC in the editor: the patch into the slot (the beat running: at
                                           * its stop, "SAVE PENDING", 1.02: no flash write under the beat) */
 {
@@ -11519,6 +11824,9 @@ static UI_LATE void sv_write(void)               /* REC in the editor: the patch
         app_say("Save", "FAILED");
         return;
     }
+#ifdef SQ_SIMPLE
+    if (ss_link(p) != ss_link_now()) (void)ss_link_put(p, ss_link_now());
+#endif
     ED_D = 0;                            /* the edits are in the user patch now */
     undo_n = 0;                          /* (steps of patches whose edits are gone) */
     sx_edit = 0;                         /* (a SysEx single in the edit buffer: it is the slot's now) */
@@ -11698,11 +12006,17 @@ static UI_LATE void sq_keys_put(uint32_t keys)   /* the input notes (the keys he
 #define JR_N 640u                        /* (1.18C33: 2.5 KB; 256 up to 1.18C32) */
 #endif
 #endif
+#ifdef SQ_SIMPLE
+#define JR_K SQ_PATS
+_Static_assert(sizeof(sq_pat_t) < 0x1FFu && SQ_PATS * 512u <= 0x8000u && JR_K <= 64u, "jr_a: a place in 15 bits");
+#define JR_CLR(k) 0x1FFu
+#else
 #define JR_K (DR_PATS + SQ_PATS)          /* the patterns' keys: the drums' 0 .. 15, the arp patterns' 16 .. 47 */
 _Static_assert(sizeof(dr_pat_t) < 0x3FFu && sizeof(sq_pat_t) < 0x1FFu && DR_PATS * 1024u + SQ_PATS * 512u <= 0x8000u
                && JR_K <= 64u, "jr_a: a place in 15 bits; a pattern's last place (JR_CLR) past its bytes");
 #define JR_CLR(k) ((k) < DR_PATS ? 0x3FFu : 0x1FFu)   /* (1.18C33) pattern k's CLEAR: one entry at its last place, old
                                           * 0xFF, new its LENGTH (an arp pattern's: | its pad << 2), sq_clr_to / dr_clr_to */
+#endif
 #define UN_KNOB(c) (1u << 24 | ((c) + 1u) << 8 | (sqv.key ? sqv.sel : 0xFFu))   /* (a small edit's kinds: no undo) */
 #define UN_REC (2u << 24)                /* (+ the pass: a RECORD pass, one undo) */
 #define UN_BIG (3u << 24)                /* (| un.seq: DUPLICATE, an instrument ERASED, CLEAR: one undo each) */
@@ -11738,35 +12052,50 @@ static struct {
     uint8_t ha;                          /* bit h: holder h's copy is its marked pattern's own (not a copy of it) */
     uint8_t raw;                         /* the loads: the store's bytes alone (no journal, no marked copy) */
 } pk PLAT_POOL;
+#ifdef SQ_SIMPLE
+static union { sq_pat_t s, d; } pk_c[PK_NC] PLAT_POOL;
+#else
 static union { dr_pat_t d; sq_pat_t s; } pk_c[PK_NC] PLAT_POOL;
+#endif
 #define JR_ANY (un.n || pk.m)            /* unsaved pattern edits */
 /* (the copies as last seen: un_shd, beside drp; un_shs) */
 static sq_pat_t un_shs[UN_NS] PLAT_POOL;
 static UI_LATE uint8_t *un_cur(uint32_t q)
 {
 #ifdef HYB_MULTI
+#ifdef SQ_SIMPLE                         /* (no drums: holder 0 holds nothing) */
+    return q ? (uint8_t *)&sqpa[(q - 1u) & 1u] : (uint8_t *)0;
+#else
     return q ? (uint8_t *)&sqpa[q - 1u] : (uint8_t *)&drp;
+#endif
 #else
     return q ? (uint8_t *)&sqp : (uint8_t *)&drp;
 #endif
 }
+#ifdef SQ_SIMPLE
+static UI_LATE uint8_t *un_copy(uint32_t q) { return (uint8_t *)&un_shs[(q - 1u) & 1u]; }
+static UI_LATE uint32_t un_size(uint32_t q) { (void)q; return (uint32_t)sizeof(sq_pat_t); }
+#else
 static UI_LATE uint8_t *un_copy(uint32_t q) { return q ? (uint8_t *)&un_shs[q - 1u] : (uint8_t *)&un_shd; }
 static UI_LATE uint32_t un_size(uint32_t q) { return q ? (uint32_t)sizeof(sq_pat_t) : (uint32_t)sizeof(dr_pat_t); }
+#endif
 static UI_LATE uint32_t jr_key(uint32_t q)       /* sequencer q's pattern (0 the drums, 1 + i arp sequencer i): its key */
 {
+#ifndef SQ_SIMPLE
     if (!q) return dr_sp && sq_qs[2] == SQ_QS_DONE ? dr_spn : set.dr_pat;   /* (swapped on the line, the main loop
                                           * not there yet: the spare's) */
-#ifdef HYB_MULTI
-    if (q > 1u) return DR_PATS + set.sqb_pat;
 #endif
-    return DR_PATS + set.sq_pat;
+#ifdef HYB_MULTI
+    if (q > 1u) return JR_D + set.sqb_pat;
+#endif
+    return JR_D + set.sq_pat;
 }
-static UI_LATE uint32_t jr_a(uint32_t k) { return k < DR_PATS ? k << 10 : 0x4000u | (k - DR_PATS) << 9; }   /* pattern
+static UI_LATE uint32_t jr_a(uint32_t k) { return JR_D ? (k < JR_D ? k << 10 : 0x4000u | (k - JR_D) << 9) : k << 9; }   /* pattern
                                           * k's first place */
 static UI_LATE uint32_t jr_pat(uint32_t e)       /* entry e's pattern */
 {
     const uint32_t a = e >> 16 & 0x7FFFu;
-    return a < 0x4000u ? a >> 10 : (a >> 9) - 32u + DR_PATS;
+    return !JR_D ? a >> 9 : a < 0x4000u ? a >> 10 : (a >> 9) - 32u + JR_D;
 }
 static UI_LATE uint32_t jr_of(uint32_t e, uint32_t k)   /* entry e's byte in pattern k (~0: another's) */
 {
@@ -11800,7 +12129,9 @@ static UI_LATE void jr_apply(uint8_t *p, uint32_t k)   /* pattern k's entries on
         if ((o = jr_of(un.e[i], k)) != ~0u) {
             v = un.e[i] & 0xFFu;
             if (o != JR_CLR(k)) p[o] = (uint8_t)v;
-            else if (k < DR_PATS) dr_clr_to((dr_pat_t *)p, v & 3u);
+#ifndef SQ_SIMPLE
+            else if (k < JR_D) dr_clr_to((dr_pat_t *)p, v & 3u);
+#endif
             else sq_clr_to((sq_pat_t *)p, v & 3u, v >> 2);
         }
 }
@@ -11882,7 +12213,7 @@ static UI_LATE int jr_evict(void)        /* the oldest undo level given up (no l
 }
 /* (1.18C33) the marked patterns (pk, above) */
 static UI_LATE int pk_on(uint32_t k) { return (int)(pk.m >> k & 1u); }
-static UI_LATE uint32_t pk_size(uint32_t k) { return k < DR_PATS ? (uint32_t)sizeof(dr_pat_t) : (uint32_t)sizeof(sq_pat_t); }
+static UI_LATE uint32_t pk_size(uint32_t k) { return k < JR_D ? (uint32_t)sizeof(dr_pat_t) : (uint32_t)sizeof(sq_pat_t); }
 static UI_LATE void pk_copy(void *d, const void *s, uint32_t k)
 {
     uint32_t i;
@@ -11939,7 +12270,10 @@ static UI_LATE int pk_journal(uint32_t k, const uint8_t *src)   /* marked patter
     const uint32_t sz = pk_size(k), a = jr_a(k);
     uint32_t i, f = 0;
     pk.raw = 1;
-    if (k < DR_PATS) dr_load_to(&b.d, k); else sq_load_to(&b.s, k - DR_PATS);
+#ifndef SQ_SIMPLE
+    if (k < JR_D) dr_load_to(&b.d, k); else
+#endif
+    sq_load_to(&b.s, k - JR_D);
     pk.raw = 0;
     for (i = 0; i < sz; i++) f += src[i] != s[i];
     while (un.n + f > JR_N)
@@ -11951,7 +12285,7 @@ static UI_LATE int pk_journal(uint32_t k, const uint8_t *src)   /* marked patter
 }
 static UI_LATE void pk_name(char *t, uint32_t k) /* "DRUMS 3", "PATTERN 5" */
 {
-    pat_text(t, k < DR_PATS ? "DRUMS " : "PATTERN ", (int32_t)(k < DR_PATS ? k : k - DR_PATS) + 1);
+    pat_text(t, k < JR_D ? "DRUMS " : "PATTERN ", (int32_t)(k < JR_D ? k : k - JR_D) + 1);
 }
 static UI_LATE void pk_park(uint32_t k, const uint8_t *src)   /* marked pattern k's copy src leaves its holder: into a
                                           * spare copy, else the journal (pk_gate asked before when neither) */
@@ -11979,7 +12313,11 @@ static UI_LATE int pk_load(uint32_t k, uint8_t *q)   /* (sq_load_to, dr_load_to)
         const int32_t i = pk_slot(k);
         if (pk_free() < 0 && i >= 0 && pk_on(k) && !pk_where(o - 1u, q)) {   /* (no copy free, k's own
                                           * there: the two exchanged) */
+#ifdef SQ_SIMPLE
+            struct { sq_pat_t s; } t;
+#else
             union { dr_pat_t d; sq_pat_t s; } t;
+#endif
             pk_copy(&t, &pk_c[i], k);
             pk_copy(&pk_c[i], q, o - 1u);
             pk.ck[i] = (uint8_t)o;
@@ -12025,7 +12363,7 @@ static UI_LATE int pk_gate(uint32_t h, uint32_t n)   /* holder h (0 the drums, 1
                                           * its sequencer's pattern n: 1 = go; 0 = the user asked (its marked pattern
                                           * fits nowhere: no spare copy free, no room in the journal) */
 {
-    const uint32_t o = pk.hk[h], kn = h ? DR_PATS + n : n;
+    const uint32_t o = pk.hk[h], kn = h ? JR_D + n : n;
     if (!o || !pk_on(o - 1u) || !(pk.ha >> h & 1u) || o == kn + 1u) return 1;
     if (pk_free() >= 0 || pk_slot(kn) >= 0 || pk_where(o - 1u, un_cur(h)) || pk_journal(o - 1u, un_cur(h)))
         return 1;                        /* (a copy free, or the one taken in a copy: exchanged, pk_load) */
@@ -12082,7 +12420,7 @@ static UI_LATE void sq_def_sync(void)    /* (1.14) GLO > SEQ's defaults changed:
     uint32_t i;
     for (i = 0; i < UN_NS; i++) {
         sq_pat_t *const q = (sq_pat_t *)un_cur(1u + i);
-        sq_load_to(&p, jr_key(1u + i) - DR_PATS);
+        sq_load_to(&p, jr_key(1u + i) - JR_D);
 #ifdef HYB_MULTI
         if ((q->pad ^ p.pad) & SQ_NLAT) sqr[i].lclr = 1;
 #else
@@ -12098,13 +12436,17 @@ static UI_LATE int un_note(uint32_t q)   /* pattern q changed: the bytes changed
                                           * un.next) starts an undo level on its first byte, a RECORD pass's bytes join
                                           * it; a small change's bytes join the pattern's newest level (or none) */
 {
+#ifndef SQ_SIMPLE
     dr_pat_t b;                          /* (the drums' as before while un_shd is their spare) */
+#endif
     uint8_t *c = un_cur(q), *s = un_copy(q);
     const uint32_t key = un.next, now = plat_ms(), sz = un_size(q), k = jr_key(q), a = jr_a(k);
     uint32_t i, f, lvl;
     un.next = 0;
     un.t = now;
+#ifndef SQ_SIMPLE
     if (!q && dr_sp) { dr_load_to(&b, k); s = (uint8_t *)&b; }
+#endif
     if (pk_on(k)) {                      /* (marked: its RAM copy is its edits) */
         for (i = 0; i < sz; i++) s[i] = c[i];
         if (UN_ISBIG(key)) un.nou = 1;
@@ -12163,7 +12505,7 @@ static UI_SMALL UI_LATE void un_clear(uint32_t q) /* (1.18C33) pattern q CLEARed
     if (!lv) un.nou = 1;
     if (un.n + 1u > JR_N) pk_mark(q, k);
     else un.e[un.n++] = (lv ? 1u << 31 : 0u) | (a + JR_CLR(k)) << 16 | 0xFF00u
-                        | (k < DR_PATS ? ((dr_pat_t *)c)->lc : ((sq_pat_t *)c)->lc | ((sq_pat_t *)c)->pad << 2);
+                        | (k < JR_D ? ((dr_pat_t *)c)->lc : ((sq_pat_t *)c)->lc | ((sq_pat_t *)c)->pad << 2);
     un.key = UN_BIG | ++un.seq;
     un.k = (uint8_t)k;
     if (!(!q && dr_sp))
@@ -12177,7 +12519,7 @@ static UI_LATE int store_wait(void)              /* the patterns', the kit's and
                                           * SQ_SAVE_MS, DR_SAVE_MS, GLO_SAVE_MS old */
 {
     if (!(set.md_pad & MD_AUTO)) return 1;   /* (AUTO SAVE OFF, as shipped from 0.65: SAVE saves them, sv_all) */
-    return dr.run || SQ_RUNS || plat_ms() - st_busy_t < STORE_IDLE_MS;
+    return DR_RUN || SQ_RUNS || plat_ms() - st_busy_t < STORE_IDLE_MS;
 }
 static UI_LATE int glo_flush(void)       /* SAVE (or AUTO SAVE): the settings waiting, all of them, now (0 = done or
                                           * nothing changed) */
@@ -12334,7 +12676,7 @@ static UI_LATE void sq_pv_play(const sq_step_t *t, uint32_t lim, uint32_t rel)  
     while (j < SQ_CHV - 1u) SQ_PVX[j++] = 0;
     if (!t->vel || k < 0 || SQ_PATSH < 0) return;
     if (w > SQ_LEN(SQ_LBAR)) w = SQ_LEN(SQ_LBAR);
-    ms = (uint32_t)((float)(w * 7500u >> sqp.div) / (S.bpm_now > 1.f ? S.bpm_now : 120.f));   /* (a tick at 1x:
+    ms = (uint32_t)((float)(w * 7500u >> (sqp.div & 7u)) / (S.bpm_now > 1.f ? S.bpm_now : 120.f));   /* (a tick at 1x:
                                           * 1875 / bpm ms) */
     sq_pv.n = (uint8_t)(k + 1);
     sq_pv.f = (uint8_t)(UN_SQI | (uint32_t)sq.run << 1 | 4u | rel);
@@ -12386,6 +12728,7 @@ static UI_LATE void sq_qidle(void);
 static UI_LATE void sq_ce_end(void);
 static UI_LATE int jr_store(uint64_t w);
 static UI_LATE uint64_t jr_pats(void);
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sq_idle(uint32_t now)        /* app_frame: AUTO SAVE ON, the patterns edited saved once they rest
                                           * and all is idle (store_wait); CLEAR's question over */
 {
@@ -12427,6 +12770,9 @@ static UI_LATE void sq_idle(uint32_t now)        /* app_frame: AUTO SAVE ON, the
     }
     if (sqv.clr && now - sqv.clr_t >= SQ_CLR_MS) sqv.clr = 0;
 }
+#else
+static UI_LATE void sq_idle(uint32_t now);                    /* (sq_simple.inc) */
+#endif
 #define SQ_BUSY_MS 2500u                 /* "SEQ A IS PLAYING": up this long */
 #define SQ_BUSY_GAP 1000u                /* said again on a further key at most this often */
 static UI_LATE int sq_silent(const sq_pat_t *p)   /* no step on (with a velocity) within its LENGTH: it plays nothing */
@@ -12647,7 +12993,9 @@ static UI_LATE void sq_preset(int32_t e)
 #ifdef HYB_MULTI
     if (sq_mi && !d && SQ_BMO) { app_say("MIDI ONLY", "NO PATCH"); return; }
 #endif
+#ifndef SQ_SIMPLE
     if (d ? sqv.rec : sqv.arec) { app_say("Preset", "REC ON"); return; }
+#endif
     if (sqv.key) { app_say("Preset", "STEP HELD"); return; }
     if (!d) {
 #ifdef HYB_MULTI
@@ -12672,7 +13020,7 @@ static UI_LATE void sq_preset(int32_t e)
  * its sets are chosen), a sequencer's COPY TO (its target chosen) */
 static UI_LATE void ps_away(int32_t e)
 {
-    if (sv_on() || pk.ask || kv.ask || ui.view == V_LNCH || se_on()
+    if (sv_on() || pk.ask || SS_KVA  ui.view == V_LNCH || se_on()
 #ifdef HYB_MULTI
         || cm_ed
 #endif
@@ -13048,7 +13396,9 @@ static UI_LATE void fe_open(void)        /* EDIT FAVORITES: the editor, on the p
     fv.ask = 0;
     fv.ed = 1;
     fv_aud = 1;
+#ifndef SQ_SIMPLE
     dr_level();                          /* (the drums muted) */
+#endif
     fv.ei = (uint8_t)fe_place(q);
     fe_show();
     ui.msg_until = 0;
@@ -13071,7 +13421,9 @@ static UI_LATE void fv_leave(void)       /* the editor left: part A as the panel
     fv_pbuf(shadow);
 #endif
     SHX_SYNC();
+#ifndef SQ_SIMPLE
     dr_level();
+#endif
     fv.t = plat_ms() - FV_MOVE_MS;       /* (a move: written now) */
     fv.sec = 1u;
     ui.msg_until = 0;
@@ -13285,6 +13637,7 @@ static UI_LATE void sq_title(uint32_t w)         /* the parameter turned (a colu
     sqv.tt = (uint8_t)w;
     sqv.tt_t = plat_ms() | 1u;
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void seq_blk_fix(void)            /* the blocks shown within the patterns' lengths */
 {
     if (sqv.blk[0] >= 1u << sqp.lc) sqv.blk[0] = (uint8_t)((1u << sqp.lc) - 1u);
@@ -13292,6 +13645,10 @@ static UI_LATE void seq_blk_fix(void)            /* the blocks shown within the 
     sqv.sel = (uint8_t)(sqv.blk[ui.view == V_DRUM] * SQ_N + (sqv.sel & (SQ_N - 1u)));   /* (the step shown: in the
                                           * block shown, at its key) */
 }
+#else
+static UI_LATE void seq_blk_fix(void);                    /* (sq_simple.inc) */
+#endif
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void seq_blk(int32_t d)           /* OCT- / OCT+ on a sequencer's page: the block of 16 steps the white
                                           * keys show, left / right within the pattern's length */
 {
@@ -13305,6 +13662,9 @@ static UI_LATE void seq_blk(int32_t d)           /* OCT- / OCT+ on a sequencer's
     sqv.sel = (uint8_t)(b * (int32_t)SQ_N + (sqv.sel & (SQ_N - 1u)));
     if (sqv.key) sqv.key = 0;            /* (a step key down: its block left, its release toggles nothing) */
 }
+#else
+static UI_LATE void seq_blk(int32_t d);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE void seq_none(int drums, int none);
 #ifdef HYB_MULTI
 static UI_LATE void sq_key_end(uint32_t n)       /* a key's note sounding in the part of the sequencer shown, about to
@@ -13447,6 +13807,7 @@ static UI_LATE void dr_page(void)                /* the drums' page shown (SEQ's
 #ifdef HYB_MULTI
 static uint8_t sq_retv;                 /* RAM only: 1 when the launcher was the sequencer view left last (the others: sqv.last, sq_mi), SEQ's way back */
 #endif
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sq_button(int shift)         /* SEQ: the arp sequencer's page, then the drum sequencer's, round
                                           * again (0.79: no way back; HOME or another button leaves); pressed off them
                                           * the last of these shown (sqv.last, 0.77) */
@@ -13506,10 +13867,14 @@ static UI_LATE void sq_button(int shift)         /* SEQ: the arp sequencer's pag
 #endif
     }
 }
+#else
+static UI_LATE void sq_button(int shift);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE int seq_none_key(uint32_t k);
 static UI_LATE int sq_ch_key(uint32_t k, int down);
 static UI_LATE void sq_ce_begin(void);
 static UI_LATE int sq_ch_put(void);
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sq_key(uint32_t k, int down)   /* a key on the page: a white key a step of the block shown (CHORD
                                           * ENTRY: every key a note of the chord, 1.03) */
 {
@@ -13546,6 +13911,9 @@ static UI_LATE void sq_key(uint32_t k, int down)   /* a key on the page: a white
         else sqv.key = 0;
     }
 }
+#else
+static UI_LATE void sq_key(uint32_t k, int down);                    /* (sq_simple.inc) */
+#endif
 #define SQ_DZ 2                          /* the detents 0 holds on ALIGN and OFFSET before it lets go (0.78) */
 static UI_LATE int32_t sq_dz(int32_t v, int32_t e, uint32_t w)   /* v turned by e, 0 sticky: a turn through 0 stops
                                           * there; from 0 SQ_DZ detents more to leave it (column w's: sqv.dz) */
@@ -13744,6 +14112,7 @@ static UI_LATE void sq_qidle(void)               /* app_frame: the target loaded
     }
     if (dr_sp && !sq_qr[2]) dr_spfree();   /* (the spare not needed: back to the undo) */
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sq_knob(uint32_t c, int32_t e)   /* SELECT (c 4), K1..K4 (c 0..3): the step held, else the sequencer */
 {
     sq_step_t *t = &sqp.st[sqv.sel];
@@ -13871,7 +14240,11 @@ static UI_LATE void sq_knob(uint32_t c, int32_t e)   /* SELECT (c 4), K1..K4 (c 
         sqv.tt = 0;
     }
 }
+#else
+static UI_LATE void sq_knob(uint32_t c, int32_t e);                    /* (sq_simple.inc) */
+#endif
 static UI_SMALL UI_LATE void un_undo(void);   /* (1.19.62: sq_rec, dr_rec: CLEAR turned left) */
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE int sq_rec(void)                  /* REC on the page: CLEAR asked, the pattern cleared (1 = taken) */
 {
     const uint8_t lc = sqp.lc, pa = sqp.pad;
@@ -13896,6 +14269,9 @@ static UI_LATE int sq_rec(void)                  /* REC on the page: CLEAR asked
     app_say(pat_text(t, "Pattern ", SQ_PATV + 1), un.nou ? "CLEARED NO UNDO" : "CLEARED");
     return 1;
 }
+#else
+static UI_LATE int sq_rec(void);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE int sq_tt_on(void) { return sqv.tt && (int32_t)(plat_ms() - sqv.tt_t) < (int32_t)SQ_TT_MS; }   /* (signed:
                                           * tt_t is now | 1, 1.18C46) */
 static UI_LATE int sq_tt_text(char *a, char *v)  /* the parameter turned (sq_title), its name and value: 1 = there */
@@ -13925,7 +14301,11 @@ static UI_LATE int sq_tt_text(char *a, char *v)  /* the parameter turned (sq_tit
     }
     return 1;
 }
+#ifdef SQ_SIMPLE
+static UI_LATE int se_on(void) { return 0; }   /* (no EDIT list) */
+#else
 static UI_LATE int se_on(void) { return sqv.menu && ui.view == sqv.menu_v; }   /* the EDIT list up (se_*) */
+#endif
 static UI_LATE int se_lcd(char *a, char *v);
 static UI_LATE uint32_t pc_beat(uint32_t div)    /* (1.18C40) PRECOUNT's count running: 1 + the beat counted now (bar
                                           * 4 + beat), at time division div (the page's); 0 none */
@@ -13963,6 +14343,7 @@ static UI_LATE int sq_step_title(char *a)        /* (0.94) a step key held: the 
     pat_text(a, sqv.ce ? "CHORD STEP " : "STEP ", (int32_t)sqv.sel + 1);   /* (CHORD ENTRY, 1.03) */
     return 1;
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sq_lcd(char *a, char *v)     /* the strip: the parameter turned; else ARP SEQ (a step key held:
                                           * STEP n, 0.94), the pattern, PLAY / STOP and the time division ("ARP SEQ
                                           * P3 PLAY 1x") */
@@ -13985,6 +14366,9 @@ static UI_LATE void sq_lcd(char *a, char *v)     /* the strip: the parameter tur
 #endif
     if (sqv.arec) text_cat(a, " REC");   /* (RECORD on: "ARP REC", "ARP B REC") */
 }
+#else
+static UI_LATE void sq_lcd(char *a, char *v);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE uint32_t sq_tt_sig(void)          /* what the strip's title shows (0: none) */
 {
     if (!sq_tt_on()) return 0;
@@ -13996,6 +14380,7 @@ static UI_LATE uint32_t sq_tt_sig(void)          /* what the strip's title shows
                                           * a latched note changing while it shows) */
 }
 #define SQ_KEYT (sqv.key ? sqv.sel + 1u : 0u)   /* (the strip's title: the step held, 0.94) */
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void seq_frame(void)              /* a sequencer's page (the drums' on V_DRUM), each frame: the strip
                                           * when it changes (1.03: one for both, sq_frame and dr_frame up to 1.02) */
 {
@@ -14012,6 +14397,9 @@ static UI_LATE void seq_frame(void)              /* a sequencer's page (the drum
                        | pc_beat(d ? drp.div : sqp.div) << 24;   /* (1.18C40: PRECOUNT's beat) */
     if (l != sqv.lcd) { sqv.lcd = l; ui.d_lcd = 1; }
 }
+#else
+static UI_LATE void seq_frame(void);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE uint32_t dr_lights(uint32_t *dim, uint32_t *mid);
 #define ARP_FLASH 0.15f                  /* the ARP light: lit for this part of each beat (0.67) */
 static UI_LATE uint32_t arp_beat(uint32_t now)   /* the ARP light lit now (as 1 << B_ARP): while the part edited's
@@ -14061,11 +14449,12 @@ static UI_LATE uint32_t sq_beat(void)   /* (1.18C43) the first 1/16 of a beat wh
 {
 #ifdef HYB_MULTI
     const sq_rt_t *q = sq.run ? &sq : &sqr[!sq_mi];
-    return q->run ? !(q->step & 3u) : dr.run && !(dr.step & 3u);
+    return q->run ? !(q->step & 3u) : DR_RUN && !(DR_STEP & 3u);
 #else
-    return sq.run ? !(sq.step & 3u) : dr.run && !(dr.step & 3u);
+    return sq.run ? !(sq.step & 3u) : DR_RUN && !(DR_STEP & 3u);
 #endif
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE uint32_t sq_lights(uint32_t lk, uint32_t *lb, uint32_t *dim, uint32_t *mid)   /* the SEQ light (the
                                           * first 1/16 of each beat, any view) and the keys: on the page the block
                                           * shown, its steps on lit, the beats' steps off at the middle level, the
@@ -14117,6 +14506,9 @@ static UI_LATE uint32_t sq_lights(uint32_t lk, uint32_t *lb, uint32_t *dim, uint
                                           * glow, too faint beside the buttons' middle level since 0.63) */
     return m;
 }
+#else
+static UI_LATE uint32_t sq_lights(uint32_t lk, uint32_t *lb, uint32_t *dim, uint32_t *mid);                    /* (sq_simple.inc) */
+#endif
 
 /* ----------------------------------------------- the drum sequencer's panel --- */
 /* The drums' page (V_DRUM: SEQ on the arp sequencer's page; SEQ again the arp sequencer's, 0.79). The black
@@ -14295,6 +14687,7 @@ static UI_LATE void sr_end(void)         /* RECORD off: the notes of the keys st
     for (k = 0; k < SR_N; k++)
         if (sr.note[k]) { sr_play(k, sr.note[k] - 1u, 0u); sr.note[k] = 0; }
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sq_arm(void)                 /* REC on the arp sequencer's page: RECORD on / off */
 {
     if (!sqv.arec && SQ_PATSH < 0) { seq_pick_say(); return; }   /* (NONE: nothing to record into) */
@@ -14309,6 +14702,9 @@ static UI_LATE void sq_arm(void)                 /* REC on the arp sequencer's p
     sq_metro = (uint8_t)(sqv.arec ? 1u + UN_SQI : 0u);
     say_on("Record", sqv.arec);
 }
+#else
+static UI_LATE void sq_arm(void);                    /* (sq_simple.inc) */
+#endif
 #define SQ_RCH_MS 50u                    /* (1.05) RECORD: keys struck within this of a step's first key: one chord */
 #define SQ_ROCH 127                      /* sr.off: the key's note is in its step's chord (its LENGTH: the longest) */
 static UI_LATE uint32_t sq_ch_slot(uint32_t s, const uint8_t *v);
@@ -14404,6 +14800,7 @@ static UI_LATE void sq_rec_hit(uint32_t k, uint32_t note, uint32_t v)   /* RECOR
     host_rq_h = rec_hf;                  /* (recqt: where it was heard, the clock's ticks) */
 #endif
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sr_down(uint32_t k, uint32_t note, uint32_t v)   /* slot k's note struck (velocity v, 1 ..
                                           * 127): heard, and recorded while RECORD runs (a key's or a MIDI note's) */
 {
@@ -14416,6 +14813,9 @@ static UI_LATE void sr_down(uint32_t k, uint32_t note, uint32_t v)   /* slot k's
     if (sq.run && ck.on && sqv.arec) sq_rec_hit(k, note, v);   /* (CHORD ENTRY's notes, 1.03: heard alone,
                                           * sq_ch_key, arec off) */
 }
+#else
+static UI_LATE void sr_down(uint32_t k, uint32_t note, uint32_t v);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE void sr_up(uint32_t k);
 static UI_LATE void sq_rec_key(uint32_t k, int down)   /* a key on the arp sequencer's page while RECORD is on */
 {
@@ -14429,6 +14829,7 @@ static UI_LATE void sq_rec_key(uint32_t k, int down)   /* a key on the arp seque
     }
     sr_up(k);
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void sr_up(uint32_t k)    /* slot k's note let go: off, its step's LENGTH from how long it was held */
 {
     if (!sr.note[k]) return;
@@ -14455,6 +14856,9 @@ static UI_LATE void sr_up(uint32_t k)    /* slot k's note let go: off, its step'
         sr.st[k] = 0xFFu;
     }
 }
+#else
+static UI_LATE void sr_up(uint32_t k);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE void sr_mi_poll(void)     /* (1.18C31) main loop, before the keys: the MIDI notes in that RECORD
                                           * took (sr_mi_in) as keys struck and let go, each in a slot of its own found
                                           * by its note (a note on again: its slot, as a key struck again; all slots
@@ -14467,7 +14871,9 @@ static UI_LATE void sr_mi_poll(void)     /* (1.18C31) main loop, before the keys
         uint32_t k, f = SR_N;
         srq_r++;
         if (e >> 15) {                   /* (1.18C31: DRUM CHANNEL's hit, dr_mi_in: recorded as a black key's) */
+#ifndef SQ_SIMPLE
             if (sqv.rec && dr.run && dr.on && ck.on) dr_rec_hit(note, v);
+#endif
             continue;
         }
         for (k = NKEYS; k < SR_N && sr.note[k] != note + 1u; k++)
@@ -14683,7 +15089,7 @@ static UI_LATE void dr_knob(uint32_t c, int32_t e)   /* SELECT (c 4), K1..K4 (c 
         } else if (c == 1u) { drp.div = (uint8_t)clamp((int32_t)drp.div + e, 0, SQ_NDIV - 1); dr_dirty(SQ_NMAX); }
         else if (c == 2u) {
             const int32_t p0 = set.sq_pad & DR_DISARM ? -1 : (int32_t)set.dr_pat;
-            const int32_t p1 = clamp(SQ_QPAT(2u, p0) + e, -1, DR_PATS - 1);
+            const int32_t p1 = clamp(SQ_QPAT(2u, p0) + e, -1, JR_D - 1);
             const uint32_t n = p1 < 0 ? set.dr_pat : (uint32_t)p1;
             if (sq_qwant(2u, p0, p1)) { sqv.clr = 0; sq_title(6u + c); return; }   /* (0.96: running, at the bar's
                                           * line) */
@@ -14703,7 +15109,9 @@ static UI_LATE void dr_knob(uint32_t c, int32_t e)   /* SELECT (c 4), K1..K4 (c 
             return;
         } else {                         /* SELECT: the level */
             set.dr_lev = (uint8_t)clamp((int32_t)set.dr_lev + knob_steps(c, e), 0, DR_LMAX);
+#ifndef SQ_SIMPLE
             dr_level();                  /* (the gain; above 100 the drive) */
+#endif
             set_touch();
         }
         if (c < 4u) sqv.clr = 0;
@@ -14778,7 +15186,7 @@ static UI_SMALL UI_LATE void un_undo(void)                /* (1.18C33) the page'
         if (jr_pat(un.e[i]) == k) un.e[i] = 0;
     jr_sweep();
     if (k == un.k) un.key = 0;
-    if (q) sq_load(k - DR_PATS); else dr_load(k);
+    if (q) sq_load(k - JR_D); else dr_load(k);
     seq_blk_fix();
     app_say("UNDO", clr ? "CLEAR" : "PATTERN");
 }
@@ -15138,17 +15546,23 @@ static UI_LATE void kit_load(void)       /* app_init: the kit from the store (no
 }
 static UI_LATE void kit_save(void)       /* the kit into its place, if changed */
 {
+#ifndef SQ_SIMPLE
     if (!kv.dirty_t) return;
     kv.dirty_t = 0;
     if (store_write(OBJ_DRUM, DR_KIT_OFF, &drk, sizeof drk) != 0) app_say("Drum kit", "SAVE FAILED");
+#endif
 }
 /* AUTO SAVE OFF (0.65, as shipped): nothing is saved by itself; SAVE saves what waits (sv_all: the patterns with
  * edits in the journal, the kit, GLO's settings), its light lit while anything waits (sv_unsaved) */
 static UI_LATE int sv_unsaved(void)              /* a pattern, the kit or GLO's settings changed and not saved */
 {
+#ifdef SQ_SIMPLE
+    return JR_ANY || ui.glo_t;
+#else
     return JR_ANY || kv.dirty_t || ui.glo_t;
+#endif
 }
-static UI_LATE int sp_runs(void) { return SQ_RUNS || dr.run; }   /* the beat runs: no flash write (after 1.00) */
+static UI_LATE int sp_runs(void) { return SQ_RUNS || DR_RUN; }   /* the beat runs: no flash write (after 1.00) */
 #ifdef HYB_MULTI
 static UI_LATE void pv_pend(void)        /* (1.19.7) SAVE pressed: a volume moved by VOL A / B CC (which marks nothing, so
                                           * a pedal never lights SAVE) or a launcher set is pending now, as a turn */
@@ -15188,11 +15602,39 @@ static UI_LATE uint64_t jr_pats(void)            /* the patterns with entries (b
     for (i = 0; i < un.n; i++) w |= (uint64_t)1 << jr_pat(un.e[i]);
     return w | pk.m;                     /* (1.18C33: the marked ones, their RAM copies) */
 }
+#ifdef SQ_SIMPLE
+static UI_LATE int pt_stage(const sq_pat_t *q, uint32_t n)   /* pattern n written (staged), its time kept (store_t) */
+{
+    int r;
+    store_n[0]++;
+    store_t = plat_ms() | 1u;
+    r = pt_put(n, q);
+    store_t = plat_ms() | 1u;
+    return r;
+}
+static UI_LATE int pt_done(void)
+{
+    int r;
+    store_t = plat_ms() | 1u;
+    r = pt_flush();
+    store_t = plat_ms() | 1u;
+    return r;
+}
+#define SQ_STAGE(q, n, m) ((void)(m), pt_stage(q, n))
+#define SQ_FLUSH() pt_done()
+#else
+#define SQ_STAGE(q, n, m) sq_parts(q, n, m, store_stage)
+#define SQ_FLUSH() store_flush()
+#endif
 static UI_SMALL UI_LATE int jr_store(uint64_t w)          /* the patterns w (bit k: key k) written as loaded (the store's bytes
                                           * and their entries), each its parts with entries (the head, the rest);
                                           * their entries dropped: 0 = done */
 {
+#ifdef SQ_SIMPLE
+    struct { sq_pat_t s; } p;
+#else
     union { dr_pat_t d; sq_pat_t s; } p;
+#endif
     uint32_t k, i, o, x, m;
     int r = 0;
     for (k = 0; k < JR_K; k++) {
@@ -15200,13 +15642,16 @@ static UI_SMALL UI_LATE int jr_store(uint64_t w)          /* the patterns w (bit
         for (i = 0, m = pk_on(k) ? 3u : 0u; i < un.n; i++)   /* (marked: all of it, 1.18C33) */
             if ((o = jr_of(un.e[i], k)) != ~0u) {
                 if (o == JR_CLR(k)) { m = 3u; continue; }   /* (a CLEAR: all of it) */
-                x = un_step(k >= DR_PATS, o, 0u);
+                x = un_step(k >= JR_D, o, 0u);
                 m |= x < SQ_N || x >= SQ_NMAX ? 1u : 2u;
             }
-        if (k < DR_PATS) { dr_load_to(&p.d, k); r |= dr_parts(&p.d, k, m, store_stage); }
-        else { sq_load_to(&p.s, k - DR_PATS); r |= sq_parts(&p.s, k - DR_PATS, m, store_stage); }
+#ifndef SQ_SIMPLE
+        if (k < JR_D) { dr_load_to(&p.d, k); r |= dr_parts(&p.d, k, m, store_stage); }
+        else
+#endif
+        { sq_load_to(&p.s, k - JR_D); r |= SQ_STAGE(&p.s, k - JR_D, m); }
     }
-    r |= store_flush();
+    r |= SQ_FLUSH();
     if (r == 0) jr_drop(w);
     return r;
 }
@@ -15223,9 +15668,9 @@ static UI_LATE void sp_name(char *t, uint32_t w) /* "PATTERN 3" (the page's), "D
     for (i = JR_K; i--; )
         if (m >> i & 1u) { n++; k = i; }
     if (n > 1u) { put_sint(t, (int32_t)n, 0); text_cat(t, " PATTERNS"); return; }
-    text_cat(t, k + 1u == sp_page() ? "PATTERN " : k < DR_PATS ? "DRUM PAT " : "ARP PAT ");
+    text_cat(t, k + 1u == sp_page() ? "PATTERN " : k < JR_D ? "DRUM PAT " : "ARP PAT ");
     while (*t) t++;
-    put_sint(t, (int32_t)(k < DR_PATS ? k : k - DR_PATS) + 1, 0);
+    put_sint(t, (int32_t)(k < JR_D ? k : k - JR_D) + 1, 0);
 }
 static UI_LATE void sp_go(uint32_t w)            /* what w names saved now; the beat running: at its stop */
 {
@@ -15299,16 +15744,33 @@ static UI_LATE void ln_part(uint32_t q, int32_t p1);
 static UI_LATE void pk_set(uint32_t h, uint32_t n)   /* holder h's sequencer to pattern n, PATTERN's way */
 {
 #ifdef HYB_MULTI
-    ln_part(h ? h - 1u : 2u, (int32_t)n);
+#ifdef SQ_SIMPLE
+    if (h) {
+        const uint8_t m = sq_mi;
+        sq_mi = (uint8_t)((h - 1u) & 1u);
+        SQ_PADV &= (uint8_t)~SQ_DISARM;
+        SQ_PATV = (uint8_t)n;
+        sq_load(n);
+        sq_mi = m;
+        set_touch();
+    }
 #else
+    ln_part(h ? h - 1u : 2u, (int32_t)n);
+#endif
+#else
+#ifndef SQ_SIMPLE
     if (!h) {
         const int32_t p0 = DR_PATSH;
         if (sq_qwant(2u, p0, (int32_t)n)) return;
         if ((int32_t)n != p0) seq_none(1, 0);
         if (n != set.dr_pat) { set.dr_pat = (uint8_t)n; dr_load(n); set_touch(); }
-    } else {
+    } else
+#endif
+    {
         const int32_t p0 = SQ_PATSH;
+#ifndef SQ_SIMPLE
         if (sq_qwant(0u, p0, (int32_t)n)) return;
+#endif
         sq_pv_cut();
         pvr.k = 0;
         if ((int32_t)n != p0) seq_none(0, 0);
@@ -15340,15 +15802,18 @@ static UI_LATE int pk_home(void)         /* HOME on the question (1 = taken) */
     ui.d_lcd = 1;
     pk_unmark((uint64_t)1 << k);
     if (pk.hk[h] == k + 1u) {            /* (its holder: the store's bytes and its entries again) */
+#ifndef SQ_SIMPLE
         if (!h) { if (!pk_line()) dr_load(k); }
-        else {
+        else
+#endif
+        {
 #ifdef HYB_MULTI
             const uint8_t mi = sq_mi;
             sq_mi = (uint8_t)(h - 1u);
-            sq_load(k - DR_PATS);
+            sq_load(k - JR_D);
             sq_mi = mi;
 #else
-            sq_load(k - DR_PATS);
+            sq_load(k - JR_D);
 #endif
         }
     }
@@ -15403,11 +15868,19 @@ static UI_LATE void sp_idle(void)                /* app_frame: the question over
         sqv.sv_w = 0;
     }
 }
+#ifdef SQ_SIMPLE
+static UI_LATE int sg_dirty(void);       /* (sq_song.inc) */
+static UI_LATE void sg_save(void);
+static UI_LATE void sg_undo(void);
+#endif
 static UI_LATE int sv_lit(void)                  /* SAVE's light (AUTO SAVE OFF): what SAVE saves on this page waits
                                           * (a sequencer's: the patterns with edits, the journal; the kit's: the kit;
                                           * GLO: the settings; elsewhere: all of them, as SAVE's slot list saves them
                                           * along) */
 {
+#ifdef SQ_SIMPLE
+    if (ui.view == V_SONG) return sg_dirty();
+#endif
     if (ui.view == V_SEQ || ui.view == V_DRUM) return JR_ANY;
     if (ui.view == V_KIT) return kv.dirty_t != 0;
     if (ui.view == V_GLO) return ui.glo_t != 0 && (plat_ms() & 512u) != 0;   /* (unsaved settings: SAVE blinks, ~1 Hz, 50 %,
@@ -15419,6 +15892,9 @@ static UI_LATE void sv_page(void)                /* SAVE on a sequencer's page, 
                                           * stop (after 1.00, sp_idle) */
 {
     if (ui.view == V_GLO) pv_pend();
+#ifdef SQ_SIMPLE
+    if (ui.view == V_SONG) { sg_save(); return; }
+#endif
     if (ui.view == V_SEQ || ui.view == V_DRUM) sp_button();
     else if (ui.view == V_KIT) {
         const int w = kv.dirty_t != 0;
@@ -15529,7 +16005,9 @@ static UI_LATE void kit_knob(uint32_t c, int32_t e)   /* SELECT (c 4): the block
             return;
         }
         if (c) kv.dirty_t = plat_ms() | 1u;
+#ifndef SQ_SIMPLE
         dr_level();                      /* (heard at once) */
+#endif
         kv.tt = (uint8_t)(1u + c);
         kv.tt_t = plat_ms() | 1u;
         return;
@@ -15653,10 +16131,14 @@ static void octave(int32_t d)
 static UI_LATE void quick_panic(void)
 {
     sq_stop_all();                       /* (its notes off at the next block, a STOP with CLOCK MASTER: sq_block) */
+#ifndef SQ_SIMPLE
     ln.emp = 0;
+#endif
     sq_pv_cut();                         /* (a step's preview) */
     pvr.k = 0;                           /* (one waiting) */
+#ifndef SQ_SIMPLE
     dr.run = 0;
+#endif
     hold_on = 0;
 #ifdef HYB_MULTI
     hold_o = 0;                          /* (the other part's too) */
@@ -15813,6 +16295,7 @@ static UI_LATE uint32_t pc_ticks(void)   /* (1.18C40) PLAY now (from a stop): PR
     else return 0;
     return SQ_PCB << (7u + CK_SH(d));    /* (the bars' ticks: 16 steps of 8 ticks a bar, the clock's at the division) */
 }
+#ifndef SQ_SIMPLE                        /* (the sequencer up to 1.0.26: kept in the source, not built) */
 static UI_LATE void seq_play(int go)     /* PLAY (or MIDI START / STOP with CLOCK EXTERNAL): those with a pattern start
                                           * together on the shared clock, or both stop. go 2 (1.18C40): MIDI START, no
                                           * PRECOUNT (the transport follows the clock's master) */
@@ -15848,18 +16331,24 @@ static UI_LATE void seq_play(int go)     /* PLAY (or MIDI START / STOP with CLOC
         app_say("Seq", "STOP");
     }
 }
+#else
+static UI_LATE void seq_play(int go);                    /* (sq_simple.inc) */
+#endif
 static UI_LATE void seq_none(int drums, int none)   /* PATTERN NONE (below 1) on or off: PLAY leaves the sequencer
                                           * out; chosen while it runs, it stops (a pattern again: it joins) */
 {
-    const uint32_t bit = drums ? DR_DISARM : SQ_DISARM, run = SQ_RUNS || dr.run;
+    const uint32_t bit = drums ? DR_DISARM : SQ_DISARM, run = SQ_RUNS || DR_RUN;
 #ifdef HYB_MULTI
     if (!drums) SQ_PADV = (uint8_t)(none ? SQ_PADV | bit : SQ_PADV & ~bit);   /* (the arp sequencer shown's) */
     else
 #endif
     set.sq_pad = (uint8_t)(none ? set.sq_pad | bit : set.sq_pad & ~bit);
     set_touch();                         /* (saved with GLO's settings) */
+#ifndef SQ_SIMPLE
     if (drums) dr.run = (uint8_t)(!none && run);
-    else if (!none && run) sq_start();
+    else
+#endif
+    if (!none && run) sq_start();
     else if (none) sq_stop();
 }
 #ifdef HYB_MULTI
@@ -15880,7 +16369,7 @@ static UI_LATE int home_undo(uint32_t shift, uint32_t btn)   /* HOME pressed: SH
                                           * and OCT- down at all is SHIFT there (0.70: OCT- pressed with HOME sooner
                                           * than SHIFT_HOLD_MS left the page, and SHIFT + HOME again undid the patch) */
 {
-    const int pg = ui.view == V_SEQ || ui.view == V_DRUM;
+    const int pg = ui.view == V_SEQ || ui.view == V_SONG || ui.view == V_DRUM;
     if (rp_home()) return 1;             /* (0.96: RESET PATCH asked, HOME takes it back) */
     if (ui.view == V_SEQ && SQ_CE) {     /* (1.03: CHORD ENTRY left, the step as it was) */
         sq_ce_end();
@@ -15891,6 +16380,9 @@ static UI_LATE int home_undo(uint32_t shift, uint32_t btn)   /* HOME pressed: SH
 #endif
     if (!shift && !(pg && (btn >> B_OCTDN & 1u) && !ui.oc_pair)) return 0;
     ui.shift_used = 1;                   /* (OCT- let go: no block moved) */
+#ifdef SQ_SIMPLE
+    if (ui.view == V_SONG) { sg_undo(); return 1; }
+#endif
     if (pg) un_undo(); else undo_step();
     return 1;
 }
@@ -16296,7 +16788,9 @@ static UI_LATE void ln_knob(uint32_t k, int32_t e)   /* K1..K4 on the launcher *
             t[0] = v[0] = 0;
             if (q == 2u) {
                 set.dr_lev = (uint8_t)clamp((int32_t)set.dr_lev + knob_steps(k, e), 0, DR_LMAX);
+#ifndef SQ_SIMPLE
                 dr_level();
+#endif
                 set_touch();
                 text_cat(t, "DRUMS");
                 put_sint(v, set.dr_lev, 0);
@@ -16512,7 +17006,9 @@ static UI_LATE void ls_load(uint32_t k)  /* LOAD: slot k into the launcher */
         for (i = 0; i < DR_NI; i++) drk.k[i] = kit_valid(&ls_buf.kit.k[i]) ? ls_buf.kit.k[i] : kit_p0(i);
         drk.drv = (uint8_t)((ls_buf.kit.drv & 15u) < DV_N && (ls_buf.kit.drv >> 4) < DC_N ? ls_buf.kit.drv : DV_WARM);
         kv.dirty_t = plat_ms() | 1u;     /* (the kit changed: saved as the kit's page's changes are) */
+#ifndef SQ_SIMPLE
         dr_level();
+#endif
         set_touch();                     /* (the drums' LEVEL: GLO's) */
     }
     if ((ls_buf.fl & 2u) && !LN_RUN) lset.rsel = ln.sel = 0;   /* (1.0.19: a demo tune: PLAY from its first row) */
@@ -16643,15 +17139,24 @@ static UI_LATE void ln_seq_play(void)    /* 1.18C21: PLAY from a stop on a seque
     if (SQ_RUNS || dr.run) ln.emp = 0;   /* (the clock started by the parts, as their own PLAY: a preview's cut a block
                                           * before their start, the audio's sq_pva; the launcher's hold on it from the next frame, ln_idle) */
 }
+#ifdef SQ_SIMPLE
+static UI_LATE void sg_poll(void);
+#endif
 static UI_LATE void ln_pre(void)         /* app_frame, before input: the launcher's buttons and knobs (taken here,
                                           * input's code left as it is: a button taken is marked down in ui.btn) */
 {
     const uint32_t btn = plat_buttons(), nw = btn & ~ui.btn;
+#ifndef SQ_SIMPLE
     uint32_t k;
     int32_t e;
+#endif
+#ifdef SQ_SIMPLE
+    sg_poll();
+#endif
     if (pk.ask && (nw >> B_REC & 1u)) { ui.btn |= 1u << B_REC; (void)pk_rec(); return; }   /* (1.18C33: the question,
                                           * every page) */
     if (pk.ask && (nw >> B_HOME & 1u)) { ui.btn |= 1u << B_HOME; (void)pk_home(); return; }
+#ifndef SQ_SIMPLE                        /* (the launcher's: not built) */
     if ((ui.view == V_SEQ || ui.view == V_DRUM) && (nw >> B_PLAY & 1u) && !(btn >> B_OCTDN & 1u) && !LN_RUN) {
         ui.btn |= 1u << B_PLAY;          /* (1.18C21: one PLAY: the launcher runs with the sequencers; 1.19.12: on the
                                           * release of a short press, input) */
@@ -16688,6 +17193,7 @@ static UI_LATE void ln_pre(void)         /* app_frame, before input: the launche
     }
     for (k = 0; k < 4u; k++)
         if ((e = plat_enc(EN_K1 + (int)k)) != 0) ln_knob(k, e);
+#endif
 }
 static UI_LATE uint32_t ln_lights(uint32_t *lb, uint32_t *mid)   /* sq_lights on the launcher: the part keys lit,
                                           * half lit muted; HOME; EDIT with a part key held; REC on a list */
@@ -16912,6 +17418,17 @@ static UI_LATE int lt_frame(uint32_t now, uint32_t act, uint32_t red, uint32_t l
 UI_LATE                                  /* (the USB build: after all the code, so the flash's code before the engine's
                                           * stays short enough for the RAM reverb's call into it, UI_LATE's note) */
 #endif
+#ifdef SQ_SIMPLE
+#include "sq_simple.inc"
+#include "sq_song.inc"
+#define SS_WRITES ss_arm()
+#define SS_NEW 1
+#define SS_OLD(x) 0                      /* (what the simple sequencer has no use for) */
+#else
+#define SS_WRITES 1
+#define SS_NEW 0
+#define SS_OLD(x) (x)
+#endif
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k, shift, kc;
@@ -16944,14 +17461,19 @@ static void input(void)
 #ifdef HYB_MULTI
             if (k == KEY_EDA || k == KEY_EDB) part_edit(k == KEY_EDB);   /* (the part edited) */
 #endif
-        } else if ((keys & bit) && !(ui.keys & bit) && ui.view == V_SEQ) {   /* the sequencer's page: a step (RECORD:
+        } else if ((keys & bit) && !(ui.keys & bit) && ui.view == V_SEQ && SS_WRITES) {   /* the sequencer's page: a step (RECORD:
                                                      * a note) */
             ui.held[k] = KEY_NONE;
-            if (sqv.arec) sq_rec_key(k, 1); else sq_key(k, 1);
+            if (sqv.arec || SS_NEW) sq_rec_key(k, 1); else sq_key(k, 1);
         } else if ((keys & bit) && !(ui.keys & bit) && ui.view == V_DRUM) {   /* the drums' page: a step, an
                                                      * instrument */
             ui.held[k] = KEY_NONE;
             dr_key(k, 1);
+#ifdef SQ_SIMPLE
+        } else if ((keys & bit) && !(ui.keys & bit) && sg_mkey(k)) {   /* the song's mute keys */
+            ui.held[k] = KEY_NONE;
+            sg_mute((uint32_t)sg_mkey(k) - 1u);
+#endif
         } else if ((keys & bit) && !(ui.keys & bit) && ui.view == V_KIT) {   /* the drum kit: an instrument */
             ui.held[k] = KEY_NONE;
             kit_key(k);
@@ -16980,7 +17502,7 @@ static void input(void)
         if (k == B_HOME && pk_home()) continue;
         if (k == B_HOME && fv_home()) continue;   /* (1.18C33: the favorites editor left; a button that leaves
                                           * HOME leaves it too: fv_idle) */
-        if (k == B_EDIT && (ui.view == V_SEQ || ui.view == V_DRUM)) {   /* a sequencer's page: its EDIT list */
+        if (!SS_NEW && k == B_EDIT && (ui.view == V_SEQ || ui.view == V_DRUM)) {   /* a sequencer's page: its EDIT list */
             se_open();
         } else if (k == B_EDIT && (ui.view == V_PLAY || (pm_on && (ui.view == V_MENU || ui.view == V_GLIST
                    || ui.view == V_GROUP) && U_MENU[ui.menu].btn == B_EDIT))) {   /* (1.19.6) PLAY mode's page: its
@@ -17056,14 +17578,19 @@ static void input(void)
             glo_open();
         } else if (k == B_SEQ) {         /* the step sequencer (sq_*) */
             sq_button((int)shift);
-        } else if (k == B_SAVE && (ui.view == V_SEQ || ui.view == V_DRUM || ui.view == V_KIT || ui.view == V_GLO)) {
+        } else if (k == B_SAVE && (ui.view == V_SEQ || ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_KIT || ui.view == V_GLO)) {
             sv_page();                   /* (a sequencer's page: its patterns, asked; the kit's: the kit; GLO: its
                                           * settings, 0.67) */
         } else if (k == B_SAVE) {        /* the user banks' slots (sv_*); what else waits saved with it (0.65) */
             overlay_off();
             sv_all();
             sv_open();
-        } else if (k == B_REC && (pk_rec() || sp_rec() || se_rec() || sq_rec() || dr_rec() || kit_rec())) {   /* (the sequencers' CLEAR, the kit's RESET) */
+#ifdef SQ_SIMPLE
+        } else if (k == B_REC && ui.view == V_SONG && !pk.ask) {
+            ui.rec_t = 0;
+            sg_rec();
+#endif
+        } else if (k == B_REC && (pk_rec() || sp_rec() || SS_OLD(se_rec() || sq_rec() || dr_rec() || kit_rec()))) {   /* (the sequencers' CLEAR, the kit's RESET) */
             ui.rec_t = 0;
         } else if (k == B_REC && sv_on()) {
             ui.rec_t = 0;
@@ -17091,9 +17618,11 @@ static void input(void)
         const uint32_t now = plat_ms();
         if (!(btn >> B_PLAY & 1u)) {
             if (pm_t & 1u) {
-                if (pm_rel == 1u) seq_play(!(SQ_RUNS || dr.run));
+                if (pm_rel == 1u) seq_play(!(SQ_RUNS || DR_RUN));
+#ifndef SQ_SIMPLE
                 else if (pm_rel == 2u) ln_play();
                 else if (pm_rel == 3u) ln_seq_play();
+#endif
             }
             pm_t = pm_rel = 0;
         }
@@ -17182,6 +17711,10 @@ static void input(void)
         sv_select(e);
     } else if (e != 0 && se_on()) {
         se_select(e);
+#ifdef SQ_SIMPLE
+    } else if (e != 0 && ui.view == V_SONG) {
+        sg_knob(4u, e);
+#endif
     } else if (e != 0 && ui.view == V_SEQ) {
         sq_knob(4u, e);
     } else if (e != 0 && ui.view == V_DRUM) {
@@ -17207,9 +17740,9 @@ static void input(void)
             param_turn(ak_p, 4u, e, ak_col());
         else {                           /* the tempo (B 16) */
             param_turn(&U_ROW[ROW_GROOVE].p[3], 4u, e, row_on() == (int32_t)ROW_GROOVE ? 3 : -1);
-            if (ui.view == V_SEQ || ui.view == V_DRUM || ui.view == V_KIT) ui.d_rows = 0;   /* (the sequencers' pages: the strip
+            if (ui.view == V_SEQ || ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_KIT) ui.d_rows = 0;   /* (the sequencers' pages: the strip
                                                      * alone) */
-            if (ui.view == V_SEQ || ui.view == V_DRUM) {   /* (there: the tempo up as the pages' own parameters, sq_title) */
+            if (ui.view == V_SEQ || ui.view == V_SONG || ui.view == V_DRUM) {   /* (there: the tempo up as the pages' own parameters, sq_title) */
                 ui.edit_t = 0;
                 sq_title(SQ_TT_TEMPO);
             }
@@ -17250,6 +17783,12 @@ static void input(void)
             if (k == 3u) se_k4(e);
             continue;
         }
+#ifdef SQ_SIMPLE
+        if (ui.view == V_SONG) {
+            sg_knob(k, e);
+            continue;
+        }
+#endif
         if (ui.view == V_SEQ) {          /* the sequencer's page: the step held */
             sq_knob(k, e);
             continue;
@@ -17300,7 +17839,7 @@ static void input(void)
         if (now != lg_ms || keys != lg_k || btn != lg_b) {
         lg_ms = now; lg_k = keys; lg_b = btn;
         const uint32_t v = ui.view, nav = v != V_PLAY && (v != V_QUICK || ui.qpos != 0u),
-                       inmenu = v == V_MENU || v == V_GLIST || v == V_GROUP, run = SQ_RUNS || dr.run,
+                       inmenu = v == V_MENU || v == V_GLIST || v == V_GROUP, run = SQ_RUNS || DR_RUN,
                        red = pm_on && !run;   /* (1.18C43: PLAY mode on, the transport stopped: PLAY red; running:
                                           * green on each beat, sq_beat) */
         const int32_t it = v == V_MENU || v == V_GROUP ? rl_item(ui.pos) : RL_NONE;
@@ -17309,13 +17848,13 @@ static void input(void)
                   | (shift || v == V_LIST || v == V_GLIST || v == V_GROUP || v == V_GLO || v == V_PLAYED || v == V_SAVE || v == V_NAME
                      || v == V_KIT ? 1u << B_HOME : 0u)
                   | (v == V_LIST || v == V_GLIST || (v == V_GLO && !gd_idle()) || v == V_PLAYED
-                     || (v == V_KIT && kv.ask)
-                     || v == V_SAVE || v == V_NAME || (v == V_DRUM ? sqv.rec : v == V_SEQ ? sqv.arec : hold_on)
+                     || (v == V_KIT && KV_ASK)
+                     || v == V_SAVE || v == V_NAME || (v == V_DRUM ? sqv.rec : v == V_SEQ ? sqv.arec : v == V_SONG ? 1 : hold_on)
                      ? 1u << B_REC : 0u)
                   | (((em_edited(set.patch) || sx_edit) && !nav) || v == V_SAVE || v == V_NAME
                      || (!(set.md_pad & MD_AUTO) && sv_lit()) ? 1u << B_SAVE : 0u) | (shift || (pm_on ? !run || sq_beat() : run) ? 1u << B_PLAY : 0u)
-                  | (v == V_SEQ || v == V_DRUM ? 1u << B_EDIT : 0u)   /* (their EDIT list) */
-                  | (v == V_SEQ || v == V_DRUM ? sq_blk_lights(v == V_DRUM)
+                  | (!SS_NEW && (v == V_SEQ || v == V_DRUM) ? 1u << B_EDIT : 0u)   /* (their EDIT list) */
+                  | (!SS_NEW && (v == V_SEQ || v == V_DRUM) ? sq_blk_lights(v == V_DRUM)
                      : oct_lights());   /* (the sequencers' pages: the blocks left / right to go to) */
         lb |= arp_beat(now);             /* (the arpeggiator on: ARP lit on each beat) */
         if (fv.ed || (fv.sec && ui.plist_until)) lb |= 1u << B_REC | (fv.ed ? 1u << B_HOME : 0u);   /* (1.18C33: the
@@ -17332,7 +17871,7 @@ static void input(void)
         /* the middle level: the unlit buttons (0.63), ARP only while the part edited's patch has its arpeggiator on
          * (its byte; also while a sequencer holds it off, "SEQ"): off, it glows */
         const uint32_t mb = ((1u << NB) - 1u) & ~(1u << B_PLAY) & ~(shadow[129] ? 0u : 1u << B_ARP);
-        const int lt = lt_frame(now, keys | btn | stat_voices | dr.act | dr.run | (uint32_t)SQ_RUNS, red, lb, lk, dk, mk,
+        const int lt = lt_frame(now, keys | btn | stat_voices | DR_ACTV | DR_RUN | (uint32_t)SQ_RUNS, red, lb, lk, dk, mk,
                                 mb);   /* (1.18C43: the power-on show, NIGHT; 0 neither) */
         if (lt <= 0 && (lt < 0 || lb != last_b || lk != last_k || red != last_r || mk != last_m || dk != last_d
                         || mb != last_mb || now - last_t >= 1000u)) {
@@ -17653,10 +18192,12 @@ static int list_up(void)
         ls_set(qa_item, ql_n(), ul.cur);
     else if (ui.view == V_GLIST)
         ls_set(ui.menu == M_MTX ? mxl_item : gl_item, U_MENU[ui.menu].ng, ui.gcur);
+#ifndef SQ_SIMPLE
     else if (se_on() && sqv.cp)          /* (a sequencer's EDIT > COPY TO) */
         ls_set(cp_item, cp_n(), sqv.cp - 1u);
     else if (se_on())                    /* (a sequencer's EDIT list) */
         ls_set(se_item, se_n(), sqv.menu - 1u);
+#endif
     else if (ui.view == V_GLO && ui.gch == G_SEARCH) {   /* (the cursor on the device ALGO picks; within the list) */
         if (ui.gpos < gd_n() && !btdev_busy() && btdev_count()) ui.gpos = (uint8_t)btdev_pick();
         if (ui.gpos > gd_n()) ui.gpos = (uint8_t)gd_n();
@@ -18298,7 +18839,7 @@ static void draw(void)
             play_lcd(a, v);
         else if (sv_on())
             sv_lcd(a, v);
-        else if (ui.view == V_SEQ || ui.view == V_DRUM)
+        else if (ui.view == V_SEQ || ui.view == V_SONG || ui.view == V_DRUM)
             sq_lcd(a, v);
         else if (ui.view == V_KIT)
             kit_lcd(a, v);
@@ -18371,16 +18912,19 @@ static void draw(void)
         }
         return;
     }
-    if (ui.view == V_SEQ || ui.view == V_DRUM || ui.view == V_KIT) {   /* the sequencers' pages, the drum kit's: all
+    if (ui.view == V_SEQ || ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_KIT) {   /* the sequencers' pages, the drum kit's: all
                                                      * of it, or the parts changed */
         const int all = ui.d_rows;
-        if (ui.view == V_SEQ || ui.view == V_DRUM) seq_frame(); else kit_frame();
+        if (SS_NEW || ui.view == V_SEQ || ui.view == V_DRUM) seq_frame(); else kit_frame();
         if (all) {
             ui.d_rows = ui.d_col = 0;
             lit.it = lit.dim = -1;
             led[0].lfo = led[1].lfo = -1;
         }
-        if (ui.view == V_SEQ || ui.view == V_DRUM) seq_draw(all); else kit_draw(all);
+        if (SS_NEW || ui.view == V_SEQ || ui.view == V_DRUM) seq_draw(all);
+#ifndef SQ_SIMPLE
+        else kit_draw(all);
+#endif
         return;
     }
 #ifdef HYB_MULTI
@@ -18538,7 +19082,7 @@ static UI_LATE void glo_idle(void)
     if (!ui.gauto || bu.on) return;      /* (nothing waits: the main loop's common path as 1.19.69's, no clock read) */
     now = plat_ms();
     if ((ui.gauto & GA_NOW) ? now - gnow_t < GLO_REST_MS   /* (1.19.70: a GLO setting, 0.3 s after its last change) */
-        : dr.run || SQ_RUNS || now - st_busy_t < STORE_IDLE_MS) return;
+        : DR_RUN || SQ_RUNS || now - st_busy_t < STORE_IDLE_MS) return;
     ui.d_lcd = 1;                        /* (CALIBRATE's "SAVED") */
     if (glo_save(0) != 0) app_say("Save", "FAILED");
     ui.gauto = 0;
@@ -19015,7 +19559,7 @@ static uint32_t host_csn;                /* (the host: CC SHOW's updates, hostcm
 #endif
 static UI_LATE int cs_shut(void)         /* a question or SAVE's lists own the strip */
 {
-    return sv_on() || pk.ask || kv.ask || fv.ask || sqv.sp_ask || sqv.cp_ask || lset.ask || cm_ed || rp_on()
+    return sv_on() || pk.ask || KV_ASK || fv.ask || sqv.sp_ask || sqv.cp_ask || LS_ASKD || cm_ed || rp_on()
            || (ui.view == V_GLO && ui.gpage == GP_VCAL);
 }
 static UI_LATE void cs_run(uint32_t now)
@@ -19112,7 +19656,9 @@ UI_SMALL void app_frame(void)
     cm_run();                            /* (1.19.6: the MIDI CC map's learn) */
     cs_run(now);                         /* (1.19.48: CC SHOW; 1.19.54: the cells of the controllers' edits) */
     pc_poll();                           /* (1.19.28: a Program Change in: its patch) */
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     ln_idle();                           /* (the launcher's rows: the next one's patterns asked before its line) */
+#endif
 #endif
     hold_zone_fix();                     /* (1.16: SPLIT, a key let go latched by the part edited's HOLD, its zone's
                                           * part's off: ended) */
@@ -19154,10 +19700,16 @@ UI_SMALL void app_frame(void)
     sq_idle(now);                        /* (the sequencer's pattern saved once it rests) */
     sq_busy_say(now);                    /* (a key that only fed a silent sequencer: the strip says so) */
 #ifdef HYB_MULTI
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     mute_hint_run();                     /* (a sequencer started by hand with its part muted: the strip says so) */
 #endif
+#endif
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     dr_idle(now);                        /* (the drums' too, the drum kit's) */
+#endif
+#ifndef SQ_SIMPLE                        /* (the drums, the launcher: not built since InfeKTIr 1.0.27) */
     kit_idle(now);
+#endif
     sp_idle();                           /* (the patterns asked to save at the stop; SAVE's question over) */
     fv_idle(now);                        /* (1.18C33: the favorites: the editor, a write) */
     if (ui.glo_t && !store_wait() && (int32_t)(now - ui.glo_t) >= (int32_t)GLO_SAVE_MS) {   /* the settings SAVE

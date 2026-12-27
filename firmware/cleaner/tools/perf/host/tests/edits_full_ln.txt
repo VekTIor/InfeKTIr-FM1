@@ -1,4 +1,4 @@
-# requires: nofactory multi
+# requires: nofactory multi oldseq
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 J0KERPACK
 # 1.18C33 (edits_full.txt): the launcher's own changes (a row on 1x, the next row at its line) never wait for the

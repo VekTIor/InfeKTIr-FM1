@@ -1,4 +1,4 @@
-# requires: nofactory multi
+# requires: nofactory multi oldseq
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 J0KERPACK
 # 1.18C34 (the user's report: an arp pattern with all 16 steps on was silent, with 15 it played): every step on

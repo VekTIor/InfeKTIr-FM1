@@ -1,4 +1,4 @@
-# requires: nofactory multi
+# requires: nofactory multi oldseq
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 J0KERPACK
 # 1.18C34, the user's setup (GLO > MULTI SPLIT, B below C4, ALLOC DYNAMIC, VOICES A 8 B 8; the init patch): an arp

@@ -1502,6 +1502,7 @@ static SY_NSL void voice_start(sy_synth *s, sy_voice_t *v, int key, int vel, int
 #endif
     v->target = (float)key;
     v->glide = from;
+    v->sld = s->sl_now;
     v->glo = (float)key - from;         /* (the glide's interval at its start: porta_step) */
     v->t_on = 0.f;
     v->started = 0;
@@ -1856,6 +1857,12 @@ SY_COLD static void note_on(sy_synth *s, int key, int vel)
     float from = porta ? s->last_note : (float)key;   /* MEASURED 1.19.26 (tools/measure/glide_law.py first): the
                                          * first glide after the start comes from key 0 (last_note's 0; the reference's
                                          * first-note curve is its glide from key 0, at every start block read) */
+    s->sl_now = (uint8_t)(s->sl_key[key >> 5 & 3] >> (key & 31) & 1u);
+    if (s->sl_now) {                    /* (a SLIDE step) */
+        s->sl_key[key >> 5 & 3] &= ~(1u << (key & 31));
+        porta = 1;
+        from = s->last_note > 0.f ? s->last_note : (float)key;
+    }
 #ifdef SY_UNI_CAP
     int np = n, ns = 0;                 /* (the patch's count; the voices started) */
 #endif
@@ -1901,6 +1908,7 @@ SY_COLD static void note_on(sy_synth *s, int key, int vel)
                 s->v[i].gate = 1;       /* (a voice the sustain pedal held: the new key's, held by it) */
                 s->v[i].target = (float)key;
                 s->v[i].key = (uint8_t)key;
+                s->v[i].sld = s->sl_now;
                 if (!porta) s->v[i].glide = (float)key;
                 s->v[i].glo = (float)key - s->v[i].glide;   /* (ASSUMPTION: a legato note's glide starts afresh
                                          * from where the pitch is) */
@@ -1920,7 +1928,7 @@ SY_COLD static void note_on(sy_synth *s, int key, int vel)
                 legato = 1;
             }
         if (legato) { s->last_note = (float)key; return; }
-        if (!(s->patch[KEY_MODE] & 1)) from = (float)key;   /* MEASURED 1.19.26
+        if (!(s->patch[KEY_MODE] & 1) && !s->sl_now) from = (float)key;   /* MEASURED 1.19.26
                                          * (glide_law.py modes): key modes 2 and 4 glide on legato notes only, the
                                          * first note after the start too; 1 and 3 on every note (NOT MODELLED: there
                                          * a note 27 ms after a release 4 glides from key 0, 109 ms after from the
@@ -2462,6 +2470,11 @@ SY_COLD static int arp_rdraw(sy_synth *s, int m)
     return i < m - 1 ? i : m - 1;
 }
 #endif
+static int arp_v(const sy_synth *s, int k)   /* (InfeKTIr 1.0.27) key k's velocity at this step */
+{
+    const int v = (int)s->arp_vel[k] + s->arp_dv;
+    return v < 1 ? 1 : v > 127 ? 127 : v;
+}
 static void arp_fire(sy_synth *s, const int *notes, int n, int oct, int mode, int first)
 {
     int total = n * oct, idx, key, i;
@@ -2474,7 +2487,7 @@ static void arp_fire(sy_synth *s, const int *notes, int n, int oct, int mode, in
 #endif
     (void)first;
     if (mode == 6) {                    /* the chord */
-        for (i = 0; i < n; i++) { note_on(s, notes[i], s->arp_vel[notes[i]]); s->arp_chord_k[notes[i]] = 1; }
+        for (i = 0; i < n; i++) { note_on(s, notes[i], arp_v(s, notes[i])); s->arp_chord_k[notes[i]] = 1; }
         s->arp_chord = 1;
         return;
     }
@@ -2498,7 +2511,7 @@ static void arp_fire(sy_synth *s, const int *notes, int n, int oct, int mode, in
     /* the note sounds ARP_PC blocks after its step (re-read with the first step on the tick clock: 1);
      * the gate's end stays where it is */
     s->arp_po = s->arp_pc ? -1 : s->arp_note;     /* legato: the previous note ends when this one starts */
-    s->arp_pk = key; s->arp_pv = s->arp_vel[notes[idx % n]]; s->arp_pc = ARP_PC;
+    s->arp_pk = key; s->arp_pv = arp_v(s, notes[idx % n]); s->arp_pc = ARP_PC;
     s->arp_note = key;
 }
 
@@ -2518,7 +2531,7 @@ static void arp_pending(sy_synth *s)
             o_[j_] = v_;
         }
         for (k_ = 0; k_ < n_; k_++)
-            if (s->arp_vel[o_[k_]]) { note_on(s, o_[k_], s->arp_vel[o_[k_]]); s->arp_chord_k[o_[k_]] = 1; s->arp_chord = 1; }
+            if (s->arp_vel[o_[k_]]) { note_on(s, o_[k_], arp_v(s, o_[k_])); s->arp_chord_k[o_[k_]] = 1; s->arp_chord = 1; }
         return;
     }
 #endif
@@ -2605,6 +2618,8 @@ SY_COLD static float arp_sw(const sy_synth *s, float q)
     return n * (0.25f / q);
 }
 #endif
+#define ARP_US(s, pat) ((pat) == 0 && (s)->arp_u && (s)->arp_u->loop)
+#define ARP_TAB(s, pat) (((pat) >= 1 && (pat) <= SY_ARP_NP) || ARP_US(s, pat))   /* (steps from a table) */
 SY_COLD static void arp_step(sy_synth *s)
 {
     arp_pending(s);
@@ -2628,7 +2643,7 @@ SY_COLD static void arp_step(sy_synth *s)
     step = 60.f / bpm * q;
 #if ARP_LOCK
     if (n && (w = arp_cph(s, q)) >= 0.f) {
-        if (s->arp_t < 1e8f) w -= s->arp_t * (pat >= 1 && pat <= 61 ? 1.f / 12.f : 1.f / step);
+        if (s->arp_t < 1e8f) w -= s->arp_t * (ARP_TAB(s, pat) ? 1.f / 12.f : 1.f / step);
         w -= (float)sy_floori(w + 0.5f);
         if (s->arp_t < 1e8f) dt += s->bdt * sy_clampf(ARP_LK_K * step * w, -ARP_LK_MAX, ARP_LK_MAX);
     }
@@ -2636,7 +2651,7 @@ SY_COLD static void arp_step(sy_synth *s)
     if (!n) {   /* with no key held the sounding arp note plays to the end of its gate, then the arp stops */
         int done = 1;
         if (s->arp_on && (s->arp_note >= 0 || s->arp_chord)) {
-            if (pat >= 1 && pat <= 61) {
+            if (ARP_TAB(s, pat)) {
                 float end = s->arp_t + s->bdt / (step * (1.f / 12.f));
                 done = s->arp_end < 0.f || end >= s->arp_end;
                 s->arp_t = end;
@@ -2651,10 +2666,11 @@ SY_COLD static void arp_step(sy_synth *s)
         }
         return;
     }
-    if (pat >= 1 && pat <= 61) {
+    if (ARP_TAB(s, pat)) {
         float tick = step * (1.f / 12.f), pos, end;
-        const uint8_t (*ev)[2] = SY_ARP_EV[pat - 1];
-        int ne = SY_ARP_N[pat - 1];
+        const uint8_t (*ev)[2] = pat ? SY_ARP_EV[pat - 1] : s->arp_u->ev;
+        int ne = pat ? SY_ARP_N[pat - 1] : s->arp_u->n;
+        const float lp = pat ? 192.f : (float)s->arp_u->loop;
         int first = s->arp_t >= 1e8f;   /* (the first note after the keys: a chord sounds at once) */
         if (s->arp_t >= 1e8f) { s->arp_t = 0.f; s->arp_k = 0; s->arp_end = -1.f; pos = 0.f; end = 0.f; }
         else { pos = s->arp_t; end = pos + dt / tick; }
@@ -2680,6 +2696,7 @@ SY_COLD static void arp_step(sy_synth *s)
             float g = (float)ev[s->arp_k][1] * 0.25f * gl * (1.f / 0.526f);
 #endif
             if (!(ARP_CPEND && mode == 6 && !first)) arp_release(s);   /* (a pending chord ends the last one itself) */
+            s->arp_dv = pat ? 0 : s->arp_u->dv[s->arp_k & 31];
             arp_fire(s, notes, n, oct, mode, first);
             first = 0;
 #if ARP_QGATE
@@ -2689,7 +2706,7 @@ SY_COLD static void arp_step(sy_synth *s)
 #endif
             s->arp_k++;
         }
-        if (end >= 192.f) { end -= 192.f; s->arp_k = 0; if (s->arp_end >= 0.f) s->arp_end -= 192.f; }
+        if (end >= lp) { end -= lp; if (end >= lp) end = 0.f; s->arp_k = 0; if (s->arp_end >= 0.f) s->arp_end -= lp; }
         s->arp_t = end;
         (void)pos;
         return;
@@ -2713,6 +2730,7 @@ SY_COLD static void arp_step(sy_synth *s)
 #endif
         s->arp_t = s->arp_t >= 1e8f ? (ARP_LATE && ARP_CLK ? sy_clampf(-s->arp_wait, 0.f, s->bdt) : 0.f) : s->arp_t - step;
         if (L < 127 || (mode == 6 && !(ARP_CPEND && !first))) arp_release(s);
+        s->arp_dv = 0;
         arp_fire(s, notes, n, oct, mode, first);
         s->arp_marked = 0;
     }
@@ -4205,12 +4223,15 @@ static SY_LATE void dip_coef(const sy_synth *s, float *dp, float key)
  * exponential with a 0.95-semitone floor, took 1.3-1.7 x as long for 36 semitones as for 12).
  * ASSUMPTION: below 32 (glides under 70 ms, the reading noisy) the first piece continued. Per block; a note's first
  * block steps PORTA_LEAD further (the curves read 3.3-3.9 ms behind this law's, the reference's 1 ms) */
+#define SY_SLIDE_X 32.f                 /* a SLIDE step's portamento at least: 68 ms */
 #ifndef PORTA_LEAD
 #define PORTA_LEAD 0.0030f
 #endif
 static SY_LATE void porta_step(const sy_synth *s, sy_voice_t *v, const float *m, float dt)
 {
-    const float x = E(PORTA), tau = sy_tab(s, T_PORTA, x);
+    float x = E(PORTA), tau;
+    if (v->sld && x < SY_SLIDE_X) x = SY_SLIDE_X;
+    tau = sy_tab(s, T_PORTA, x);
     if (tau < 1e-4f) v->glide = v->target;
     else {
         const float rho = x <= 64.f ? 2.04f + 0.0125f * x : x <= 96.f ? 2.16f + 0.010625f * x : 2.5915f + 0.00613f * x;

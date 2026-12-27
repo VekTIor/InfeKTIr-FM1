@@ -1,4 +1,4 @@
-# requires: nofactory multi
+# requires: nofactory multi oldseq
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 J0KERPACK
 # 1.19.39: EDIT > PLAY OVER with two parts (play_over_c11939.txt: SINGLE, SEQ A). Each arp sequencer its own (its

@@ -1269,6 +1269,9 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
 #ifdef HYB_SHIM_LEND
         if (!bt_lent) printf("SHIMBT yes\n");   /* (1.04: that build with Bluetooth on: the shimmer locked) */
 #endif
+#ifdef SQ_SIMPLE
+        printf("SIMPLE yes\n");           /* (InfeKTIr 1.0.27: no drums, no launcher: run.sh skips "oldseq") */
+#endif
         printf("NOFACT yes\n");          /* (the cleaner without factory banks: tests/run.sh runs the "nofactory" scripts) */
 #ifdef HYB_MULTI
         printf("MULTI yes\n");
@@ -1586,6 +1589,57 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         printf("%s holdis %s %s (%d %d)\n", bad ? "FAIL" : "  ok", a, b, hold_on, o);
         return 1;
     }
+#ifdef SQ_SIMPLE                         /* (InfeKTIr 1.0.27) the simple sequencer: "ssis LEN CURSOR", "ssnt STEP NOTE COUNT"
+                                          * (0 a rest), "sspl N,N,..": the notes played since the last one, in order,
+                                          * "sspl clr"; "ssgap MS TOL": the last two steps' distance; "sstore OBJ SIZE" */
+    if (!strcmp(cmd, "ssis")) { printf("%s ssis %u %u\n", SS_N == (uint32_t)atoi(a) && sqv.sel == atoi(b) ? "  ok" : "FAIL", (unsigned)SS_N, sqv.sel); return 1; }
+    if (!strcmp(cmd, "ssnt")) {
+        uint8_t q[SQ_CHV]; const uint32_t n = ss_notes(&sqp.st[(atoi(a) - 1) & 63], q); const int nt = n ? q[0] - 64 + SS_BASE : 0;
+        printf("%s ssnt %s %d %u\n", nt == atoi(b) && n == (uint32_t)atoi(c) ? "  ok" : "FAIL", a, nt, (unsigned)n); return 1; }
+    if (!strcmp(cmd, "sspl")) {
+        const char *q = a; uint32_t i = 0; int bad = 0;
+        if (strcmp(a, "clr")) { for (; *q; i++) { if (i >= ss_hn || ss_hl[i] != atoi(q)) bad = 1; while (*q && *q != ',') q++; if (*q) q++; }
+        printf("%s sspl", bad ? "FAIL" : "  ok"); for (i = 0; i < ss_hn; i++) printf(" %d", ss_hl[i]); printf("\n"); }
+        ss_hn = 0; return 1; }
+    if (!strcmp(cmd, "ssgap")) { const int d = (int)(ss_ht[0] - ss_ht[1]); printf("%s ssgap %d\n", abs(d - atoi(a)) <= atoi(b) ? "  ok" : "FAIL", d); return 1; }
+    if (!strcmp(cmd, "sshex")) {         /* sshex F: a SysEx frame in, from OUTDIR-free file F (hex, spaces between) */
+        static uint8_t f[1024]; uint32_t n = 0; unsigned v; FILE *q = fopen(a, "r");
+        while (q && n < sizeof f && fscanf(q, "%2x", &v) == 1) f[n++] = (uint8_t)v;
+        if (q) fclose(q);
+        printf("%s sshex %u\n", n ? "  ok" : "FAIL", (unsigned)n);
+        if (n) host_sx_in(f, n);
+        return 1; }
+    if (!strcmp(cmd, "sspat")) { const uint32_t q = atoi(a) ? set.sqb_pat : set.sq_pat; printf("%s sspat %s %u\n", q + 1u == (uint32_t)atoi(b) ? "  ok" : "FAIL", a, (unsigned)q + 1u); return 1; }
+    if (!strcmp(cmd, "sslnk")) { const uint32_t p = PU_0 + (uint32_t)(a[0] - 'A') * UB_SLOTS + (uint32_t)atoi(a + 1) - 1u, q = ss_link(p); printf("%s sslnk %s %u\n", q == (uint32_t)atoi(b) ? "  ok" : "FAIL", a, (unsigned)q); return 1; }
+    if (!strcmp(cmd, "sxlink")) { const uint32_t p = (uint32_t)atoi(a); const uint8_t f[9] = {0xF0, 0x7D, 0x52, 0x45, 0x0C, (uint8_t)(p >> 7), (uint8_t)(p & 127u), (uint8_t)atoi(b), 0xF7}; host_sx_in(f, 9u); return 1; }
+    if (!strcmp(cmd, "ssold")) {         /* ssold N: the pattern shown written as 1.0.26 stored pattern N, the new store
+                                          * emptied, the power-on's taking over: pattern N is it, the next one empty */
+        const uint32_t n = (uint32_t)atoi(a) - 1u; uint32_t i, bad = 0; sq_pat_t q, w = sqp;
+        w.lc = w.lc & 0x80u ? 2u : w.lc;
+        bad |= sq_store(&w, n, 3u) != 0;
+        for (i = 0x9F000u; i < 0xA5000u; i += 0x1000u) plat_data_erase(i);
+        pt_boot();
+        bad |= !pt_get(n, &q) || memcmp(q.st, w.st, sizeof q.st) != 0 || memcmp(q.ch, w.ch, sizeof q.ch) != 0 || q.lc != w.lc || q.div != w.div || pt_has(n + 1u);
+        printf("%s ssold %s\n", bad ? "FAIL" : "  ok", a); return 1; }
+    if (!strcmp(cmd, "sgis")) {          /* sgis SONG ROWS ROW: the song shown, its rows, the one chosen */
+        printf("%s sgis %u %u %u\n", sg.no + 1 == atoi(a) && sg.s.n == atoi(b) && sg.sel + 1 == atoi(c) ? "  ok" : "FAIL", sg.no + 1u, sg.s.n, sg.sel + 1u); return 1; }
+    if (!strcmp(cmd, "sgrw")) {          /* sgrw ROW A B TIMES */
+        const sg_row_t *r = &sg.s.r[(atoi(a) - 1) & 15];
+        printf("%s sgrw %s: %u %u %u\n", r->a == atoi(b) && r->b == atoi(c) && r->t == atoi(d) ? "  ok" : "FAIL", a, r->a, r->b, r->t); return 1; }
+    if (!strcmp(cmd, "sgat")) { printf("%s sgat %u run %u\n", (sg_rt.run ? sg.row + 1 : 0) == atoi(a) ? "  ok" : "FAIL", sg.row + 1u, sg_rt.run); return 1; }
+    if (!strcmp(cmd, "pabnow") || !strcmp(cmd, "pabsame")) {   /* the parts' patches and volumes kept; as kept */
+        static uint32_t w[4]; const uint32_t v[4] = {ed_part ? patch_o : set.patch, ed_part ? set.patch : patch_o, pv_vol[0], pv_vol[1]};
+        const int now = !strcmp(cmd, "pabnow"); if (now) memcpy(w, v, sizeof w);
+        printf("%s %s A %u B %u vol %u %u (%u %u %u %u)\n", memcmp(w, v, sizeof w) ? "FAIL" : "  ok", cmd, (unsigned)v[0], (unsigned)v[1], (unsigned)v[2], (unsigned)v[3], (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3]); return 1; }
+    if (!strcmp(cmd, "ssvl")) {          /* ssvl STEP V: a step's velocity */
+        const unsigned v = sqp.st[(atoi(a) - 1) & 63].vel; printf("%s ssvl %s %u\n", v == (unsigned)atoi(b) ? "  ok" : "FAIL", a, v); return 1; }
+    if (!strcmp(cmd, "ssle")) {          /* ssle STEP L: a step's length code (31 SLIDE) */
+        const unsigned v = sqp.st[(atoi(a) - 1) & 63].la & 31u; printf("%s ssle %s %u\n", v == (unsigned)atoi(b) ? "  ok" : "FAIL", a, v); return 1; }
+    if (!strcmp(cmd, "ssgl")) {          /* ssgl 1: a voice of part A glides now; 0: none; its pitch */
+        int i, g = 0, on = 0; float at = 0.f; for (i = 0; i < (int)S.nv; i++) if (S.v[i].on) { on++; if (S.v[i].glide != S.v[i].target) { g = 1; at = S.v[i].glide; } }
+        printf("%s ssgl %d (%d voices, at %.2f)\n", g == atoi(a) ? "  ok" : "FAIL", g, on, (double)at); return 1; }
+    if (!strcmp(cmd, "ssmode")) { printf("%s ssmode div %u pad %u run %u%u\n", sqp.div == atoi(a) && sqp.pad == atoi(b) ? "  ok" : "FAIL", sqp.div, sqp.pad, sqr[0].run, sqr[1].run); return 1; }
+#endif
     if (!strcmp(cmd, "viewis")) {        /* a check: the view is a (V_SEQ 10); FAIL else */
         printf("%s viewis %d (%d)\n", (int)ui.view != atoi(a) ? "FAIL" : "  ok", atoi(a), ui.view);
         return 1;

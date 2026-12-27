@@ -13,7 +13,8 @@ def one(x):
         if q > n: a += ['run', str(q - n)]; n = q
         if c: a += [c, str(k)] + ([str(v)] if c == 'on' else [])
     with tempfile.NamedTemporaryFile(suffix='.wav') as t:
-        subprocess.run([E, t.name, 'preset', f"{R}/{x['id']:03d}.raw"] + a, check=True, capture_output=True)
+        cb=x.get('c') or {}; pre=['arpuser', ','.join(str(cb.get(str(127+i),0)) for i in range(97))] if '127' in cb else []
+        subprocess.run([E, t.name] + pre + ['preset', f"{R}/{x['id']:03d}.raw"] + a, check=True, capture_output=True)
         w = wave.open(t.name); b = np.frombuffer(w.readframes(w.getnframes()), np.uint8).reshape(-1, 3).astype(np.int32)
     v = ((b[:, 0] | b[:, 1] << 8 | b[:, 2] << 16) << 8 >> 8).reshape(-1, 2)[PRE * BL:]
     i = int(round(x['t'] * FS)); out[i:i + len(v)] = v

@@ -1,0 +1,229 @@
+# requires: nofactory banks4
+# SPDX-License-Identifier: GPL-3.0-only
+# InfeKTIr 1.0.27: the simple sequencer (sq_simple.inc, sq_simple_a.inc): keys write steps while it is stopped, move or
+# play the pattern while it runs; the four knobs and SHIFT; undo, clear, save and load; two parts
+wait 2500
+tap SEQ
+wait 200
+viewis 10
+ssis 0 0
+echo == an empty pattern does not start
+listen
+tap PLAY
+wait 200
+said NO STEPS
+echo == notes, a chord, a rest
+key w4 down 100
+wait 100
+key w4 up
+wait 100
+key w6 down 90
+wait 100
+key w6 up
+wait 100
+key w2 down 100
+key w4 down 100
+key w6 down 100
+wait 100
+key w2 up
+key w4 up
+key w6 up
+wait 100
+tap REC
+wait 50
+key w8 down 110
+wait 100
+key w8 up
+wait 100
+ssis 5 5
+ssnt 1 60 1
+ssnt 2 64 1
+ssnt 3 57 3
+ssnt 4 0 0
+ssnt 5 67 1
+echo == undo takes the last step back
+press OCT-
+wait 300
+tap HOME
+release OCT-
+wait 100
+ssis 4 4
+key w8 down 110
+wait 100
+key w8 up
+wait 100
+ssis 5 5
+echo == it runs by itself; a key moves it, its first note the key
+sspl clr
+tap PLAY
+wait 640
+sspl 60,64,57,60,64,67
+key w3 down 100
+wait 60
+key w3 up
+wait 640
+tap PLAY
+wait 100
+sspl 63,56,59,63,66,59,63
+echo == K1 a step, K3 its note, K2 its velocity; SHIFT + K4 the length
+turn K1 -4
+wait 50
+ssis 5 1
+turn K3 2
+wait 50
+ssnt 2 66 1
+turn K2 -30
+wait 50
+ssvl 2 60
+shot sv0.ppm
+wait 2500
+shot sv1.ppm
+turn K2 -120
+wait 50
+ssvl 2 1
+turn K2 99
+wait 50
+ssvl 2 100
+ssvl 1 100
+press OCT-
+wait 300
+turn K4 -2
+wait 50
+ssis 3 1
+turn K4 2
+wait 50
+shot sv2.ppm
+release OCT-
+wait 100
+ssis 5 1
+ssnt 5 67 1
+echo == a key replaces the step chosen
+key w5 down 100
+wait 100
+key w5 up
+wait 100
+ssis 5 2
+ssnt 2 62 1
+echo == SHIFT: speed, swing
+press OCT-
+wait 300
+turn K2 1
+turn K3 8
+release OCT-
+wait 100
+ssnt 1 60 1
+ssnt 5 67 1
+ssnt 4 0 0
+ssmode 131 1
+echo == 1/32
+sspl clr
+tap PLAY
+wait 250
+tap PLAY
+wait 100
+sspl 60,62,57,60,64,67
+echo == HOLD off: a key held plays it, from its first step
+press OCT-
+wait 300
+turn K2 -1
+turn K3 -8
+turn K1 -1
+release OCT-
+wait 100
+ssmode 2 3
+sspl clr
+tap PLAY
+wait 500
+sspl
+key w8 down 100
+wait 300
+key w8 up
+wait 300
+sspl 67,69,64,67,71
+echo (at once at the key)
+key w4 down 100
+wait 20
+sspl 60
+key w4 up
+tap PLAY
+wait 200
+echo == clear and undo
+press OCT-
+wait 300
+tap REC
+wait 100
+ssis 0 0
+tap HOME
+release OCT-
+wait 200
+ssis 5 0
+echo == saved, another pattern, back
+tap SAVE
+wait 100
+tap REC
+wait 500
+turn SELECT 1
+wait 100
+ssis 0 0
+turn SELECT -1
+wait 100
+ssis 5 5
+ssnt 1 60 1
+echo == MIDI notes in write too
+midi USB 90 48 64
+wait 100
+midi USB 80 48 00
+wait 100
+ssis 6 6
+ssnt 6 72 1
+echo == SEQ again: HOME (one part)
+tap SEQ
+wait 100
+viewis 11
+tap SEQ
+wait 100
+viewis 0
+echo == two parts: A, B, HOME; both play (part B's pattern OFF until its first key)
+mxmode 1
+tap SEQ
+wait 100
+tap SEQ
+wait 100
+viewis 10
+key w4 down 100
+wait 100
+key w4 up
+wait 100
+ssis 1 1
+ssnt 1 60 1
+tap PLAY
+wait 300
+qrun 0 1
+qrun 1 1
+tap PLAY
+wait 100
+qrun 0 0
+qrun 1 0
+tap SEQ
+wait 100
+viewis 11
+tap SEQ
+wait 100
+viewis 0
+echo == a note repeated: every step struck
+tap SEQ
+wait 100
+key w4 down 100
+wait 100
+key w4 up
+wait 100
+key w4 down 100
+wait 100
+key w4 up
+wait 100
+ssis 3 3
+sspl clr
+tap PLAY
+wait 640
+tap PLAY
+sspl 60,60,60,60,60,60

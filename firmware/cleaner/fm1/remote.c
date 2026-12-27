@@ -1,3 +1,8 @@
+#ifdef SQ_SIMPLE
+#define SS_OLD1 1                        /* (no drum patterns: none free) */
+#else
+#define SS_OLD1 0
+#endif
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (C) 2026 J0KERPACK */
 /* ------------------------------------------------ the remote editor (0.98): SysEx F0 7D 52 45 --- */
@@ -199,12 +204,18 @@ static UI_LATE void re_sets(const uint8_t *a, uint32_t n)   /* 07, 08, 09: the l
 static UI_LATE int re_pused(uint32_t kind, uint32_t n)   /* (1.0.19) a pattern saved, or with edits waiting */
 {
     uint8_t m;
-    if (jr_pats() >> (kind ? n : DR_PATS + n) & 1u) return 1;
+    if (jr_pats() >> (kind ? n : JR_D + n) & 1u) return 1;
+#ifndef SQ_SIMPLE
     if (kind)
         return (plat_store_read(OBJ_DRUM, n * DR_REC + DR_REC - 2u, &m, 1u) == 1 && m == DR_MARK)
                || (plat_store_read(OBJ_DRUMX + n / DR_XPER, (n % DR_XPER) * DR_XREC + DR_XREC - 2u, &m, 1u) == 1 && m == DR_XMARK);
+#endif
+#ifdef SQ_SIMPLE
+    return pt_has(n);
+#else
     return (plat_store_read(OBJ_SEQ, n * SQ_REC + SQ_N * 4u, &m, 1u) == 1 && m == SQ_MARK)
            || (plat_store_read(OBJ_SEQX + n / SQ_XPER, (n % SQ_XPER) * SQ_XREC + SQ_XREC - 4u, &m, 1u) == 1 && m == SQ_XMARK);
+#endif
 }
 static UI_LATE void re_unpack(uint8_t *b, const uint8_t *a, uint32_t n)
 {
@@ -216,10 +227,11 @@ static UI_LATE uint32_t re_pput(uint32_t kind, uint32_t n, const uint8_t *a, uin
 {
     const uint32_t rn = kind ? RE_DRN : (uint32_t)sizeof(sq_pat_t);
     uint32_t i, k;
-    if (kind > 1u || n >= (kind ? DR_PATS : SQ_PATS)) return 2;
+    if (kind > (SS_OLD1 ? 0u : 1u) || n >= (kind ? DR_PATS : SQ_PATS)) return 2;
     if (len != rn + (rn + 6u) / 7u) return 1;
     if (sp_runs()) return 3;
     if (re_pused(kind, n)) return 6;
+#ifndef SQ_SIMPLE
     if (kind) {
         uint8_t b[RE_DRN];
         dr_pat_t d;
@@ -234,12 +246,14 @@ static UI_LATE uint32_t re_pput(uint32_t kind, uint32_t n, const uint8_t *a, uin
         d.div = b[RE_DRN - 1u];
         if (dr_parts(&d, n, 1u, store_stage) | store_flush()) return 4;
         if (set.dr_pat == n) dr_load(n);
-    } else {
+    } else
+#endif
+    {
         sq_pat_t q;
         re_unpack((uint8_t *)&q, a, rn);
-        if (q.mark != SQ_MARK || q.div >= SQ_NDIV || q.lc >= SQ_NLC || !sq_valid(&q, 0, SQ_NMAX)) return 1;
+        if (q.mark != SQ_MARK || !SQ_DIVOK(q.div) || !SQ_LCOK(q.lc) || !sq_valid(&q, 0, SQ_NMAX)) return 1;
         q.pad &= SQ_PADX;
-        if (sq_store(&q, n, q.lc ? 3u : 1u)) return 4;
+        if (SQ_STAGE(&q, n, 3u) | SQ_FLUSH()) return 4;
         for (i = 0; i < SQ_NI; i++)      /* (the one a sequencer holds: taken as PATTERN takes it) */
             if ((i ? set.sqb_pat : set.sq_pat) == n) {
                 sq_load_to(&sqpa[i], n);
@@ -255,10 +269,14 @@ static UI_LATE void re_pats(const uint8_t *a, uint32_t n)   /* 0A, 0B */
     uint8_t *f = re_fr;
     uint32_t m = re_hdr(f, a[0] == 0x0Au ? 0x4Eu : 0x4Fu), i;
     if (a[0] == 0x0Au) {
+#ifdef SQ_SIMPLE
+        const uint32_t s = 0xFFFFu;       /* (no launcher sets: none free) */
+#else
         const uint32_t s = ls_full();
+#endif
         for (i = 0; i < 11u; i++) f[m + i] = 0;
-        for (i = 0; i < SQ_PATS; i++) if (re_pused(0, i)) f[m + i / 7u] |= (uint8_t)(1u << (i % 7u));
-        for (i = 0; i < DR_PATS; i++) if (re_pused(1, i)) f[m + 5u + i / 7u] |= (uint8_t)(1u << (i % 7u));
+        for (i = 0; i < SQ_PATS_O; i++) if (re_pused(0, i)) f[m + i / 7u] |= (uint8_t)(1u << (i % 7u));
+        for (i = 0; i < DR_PATS; i++) if (SS_OLD1 || re_pused(1, i)) f[m + 5u + i / 7u] |= (uint8_t)(1u << (i % 7u));
         for (i = 0; i < LS_SLOTS; i++) if (s >> i & 1u) f[m + 8u + i / 7u] |= (uint8_t)(1u << (i % 7u));
         re_out(m + 11u);
         return;
@@ -284,7 +302,11 @@ static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7
         f[k++] = RE_VER;
         f[k++] = (uint8_t)(
 #ifdef HYB_MULTI
+#ifdef SQ_SIMPLE                         /* (InfeKTIr 1.0.27: no launcher, no sets) */
+            1u | 16u |
+#else
             1u | 8u | 16u |              /* (8: the launcher's sets, 07 .. 09; 16: patterns, 0A, 0B) */
+#endif
 #endif
 #ifdef HYB_SHIMMER
             (SHX_LIVE ? 2u : 0u) |       /* (1.04: none with Bluetooth on in the Bluetooth two-part build) */
@@ -321,8 +343,52 @@ static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7
 #endif
     if (c == 0x06u) { undo_step(); re_say(0x46); return; }
 #ifdef HYB_MULTI
+#ifndef SQ_SIMPLE
     if (c >= 0x07u && c <= 0x09u) { re_sets(a, n); return; }
+#endif
     if (c == 0x0Au || c == 0x0Bu) { re_pats(a, n); return; }
+#ifdef SQ_SIMPLE
+    if (c == 0x0Du) {                    /* 0D k: is song k (0 ..) there: 51 k 1 / 0; 0D k n tempo patchA(2) patchB(2) volA volB
+                                          * mode (a b times) x n: song k: 51 k st: 0 done, 2 refused, 3 the beat runs, 4 the
+                                          * write failed, 6 there already */
+        uint8_t r[SG_REC];
+        sg_song_t q;
+        const uint32_t sn = n > 1u ? a[1] : 127u;
+        k = re_hdr(f, 0x51);
+        f[k++] = (uint8_t)(sn & 127u);
+        st = 2;
+        if (sn < SG_N && pt_song(sn, r)) {
+            const int there = sg_unpack(&q, r);
+            uint32_t i;
+            if (n == 2u) st = there ? 1u : 0u;
+            else if (n > 11u && a[2] && a[2] <= SG_ROWS && n == 11u + 3u * a[2]) {
+                q.n = a[2]; q.tempo = a[3]; q.two = a[10] < SY_M_N ? a[10] : 0u;
+                q.pt[0] = (uint16_t)(a[4] << 7 | a[5]); q.pt[1] = (uint16_t)(a[6] << 7 | a[7]);
+                q.vol[0] = a[8]; q.vol[1] = a[9];
+                for (i = 0; i < q.n; i++) {
+                    q.r[i].a = a[11u + 3u * i] <= SQ_PATS ? a[11u + 3u * i] : 0u;
+                    q.r[i].b = a[12u + 3u * i] <= SQ_PATS ? a[12u + 3u * i] : 0u;
+                    q.r[i].t = (uint8_t)(((a[13u + 3u * i] - 1u) & 7u) + 1u);
+                }
+                sg_pack(r, &q);
+                store_t = plat_ms() | 1u;
+                st = there ? 6u : sp_runs() ? 3u : pt_song_put(sn, r) ? 4u : 0u;
+                store_t = plat_ms() | 1u;
+                if (!st) sg_new(sn);
+            }
+        }
+        f[k++] = (uint8_t)st;
+        re_out(k);
+        return;
+    }
+    if (c == 0x0Cu) {                    /* (InfeKTIr 1.0.27) 0C hi lo n: patch hi << 7 | lo remembers pattern n (1 .. 32,
+                                          * 0 none); 50 st: 0 done, 1 refused, 3 the beat runs */
+        k = re_hdr(f, 0x50);
+        f[k++] = n != 4u ? 1u : sp_runs() ? 3u : ss_link_put((uint32_t)a[1] << 7 | a[2], a[3]) ? 1u : 0u;
+        re_out(k);
+        return;
+    }
+#endif
 #endif
 }
 #if HYB_REMOTE_LV

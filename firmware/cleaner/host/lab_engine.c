@@ -174,6 +174,25 @@ int main(int argc, char **argv)
     fwrite("data\0\0\0\0", 1, 8, out);
     for (i = 2; i < argc; i++) {
         const char *c = argv[i];
+        if (!strcmp(c, "arpuser") && i + 1 < argc) {   /* arpuser END,L,V,ON,L,V,ON..: the arpeggiator's user pattern as
+                                         * the TI's bytes (block 2 byte 127 on) */
+            static sy_arp_u_t U;
+            char *q = argv[++i];
+            const int e = (int)strtol(q, &q, 10);
+            int k, l, v, o;
+            U.n = 0; U.loop = (uint8_t)((e + 1) * 6);
+            for (k = 0; k <= e && k < 32 && *q == ','; k++) {
+                l = (int)strtol(q + 1, &q, 10); v = (int)strtol(q + 1, &q, 10); o = (int)strtol(q + 1, &q, 10);
+                if (!o) continue;
+                U.ev[U.n][0] = (uint8_t)(k * 6); U.ev[U.n][1] = (uint8_t)l; U.dv[U.n++] = (int8_t)(v - 100);
+            }
+            for (k = 0; k < U.n; k++) {  /* (the gates: their share of the time to the next one) */
+                const int d = (k + 1 < U.n ? U.ev[k + 1][0] : U.loop + U.ev[0][0]) - U.ev[k][0], g = 1 + (U.ev[k][1] * 4 * d + 63) / 127;
+                U.ev[k][1] = (uint8_t)(g > 253 ? 253 : g);
+            }
+            S.arp_u = &U;
+            continue;
+        }
         if (!strcmp(c, "preset") && i + 1 < argc) {
             uint8_t p[256] = {0};
             FILE *pf = fopen(argv[++i], "rb");

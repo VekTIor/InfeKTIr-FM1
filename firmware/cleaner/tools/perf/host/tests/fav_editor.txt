@@ -1,4 +1,4 @@
-# requires: nofactory multi
+# requires: nofactory multi oldseq
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 J0KERPACK
 # 1.18C33: the favorites editor (PRESET's list, EDIT FAVORITES, REC; app.c fe_*, fv_*): the list in grey, the

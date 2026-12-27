@@ -283,7 +283,7 @@ def sounds(html):
             <button type="button" class="plain small" id="i-sndpick">Choose .syx / .mid</button><input type="file" id="i-sndfile" accept=".syx,.mid,.midi,.bin" hidden> <span class="small" id="i-sndname"></span></p>
           <p class="opt"><input type="radio" name="i-snd" id="i-sndno" value="no"><label for="i-sndno">Nothing</label></p>
           <p class="small">Only empty banks and unused patterns are filled. Nothing of yours on the FM-1 is ever overwritten.</p>
-          <details class="small"><summary>How to play the melodies</summary>On the FM-1: press SEQ until you see the pattern launcher (five rows of cells). On row 1, turn SELECT up for its sets. Choose one with K1, press REC to load it, HOME, then PLAY. Hold OCT- and press SEQ to stop. The keys play over the melody. TRANCELEAD also switches part B on (MULTI: CHANNELS). The melodies take 21 of the 32 patterns, 3 drum patterns and 8 of the 16 sets.</details>
+          <details class="small"><summary>How to play the melodies</summary>On the FM-1: choose the sound with PRESET while nothing plays, then press PLAY: its melody is selected with it. A key moves the melody; PLAY again stops it. TRANCELEAD's whole track, with its bass, is song 1: press SEQ until you see SONG, then PLAY.</details>
         </fieldset>
       </div>
 ''')
@@ -348,8 +348,7 @@ const factOn = () => !!FACT && !$i("factopt").hidden && sndWhat() !== "no";''')
     return { ...r, said: `${o.own ? put.length + " of your patches" : "The demo sounds"} are in bank ${abc(used)}` + (put.length <= 128 ? ` (${dLetter(used[0])}001 to ${dLetter(used[0])}${String(put.length).padStart(3, "0")}).` : ".")
                          + (left ? ` No room for the other ${left}.` : "") + (o.own ? "" : await tunes(o)) };
   }
-  // (1.0.19) the demo sounds' melodies: patterns and launcher sets (remote.c 07, 08, 0A, 0B), each only where none was ever used
-  // (the firmware refuses the others too); what it says goes after the sounds' line
+  // (1.0.19) the demo sounds' melodies: sequencer patterns (remote.c 0A, 0B); what it says goes after the sounds' line
   async function tunes(o) {
     const L = o.tunes && sndSeq.length ? await link() : null;
     if (!L) return "";
@@ -358,42 +357,37 @@ const factOn = () => !!FACT && !$i("factopt").hidden && sndWhat() !== "no";''')
     try {
       const st = await ask(RE.msg(0x0A), (r) => r.cmd === 0x4E);
       if (!st) return " Their melodies need firmware 1.0.19 or newer.";
-      const bit = (off, k) => st.a[off + ((k / 7) | 0)] >> (k % 7) & 1, none = (off, n) => [...Array(n).keys()].filter((k) => !bit(off, k));
-      const free = { a: none(0, 32), d: none(5, 16), s: none(8, 16) }, have = new Set(), where = new Map();
-      for (let k = 0; k < 16; k++) {     // (the melodies there already: their sets)
-        if (!bit(8, k)) continue;
-        const r = await ask(RE.msg(7, k), (x) => x.cmd === 0x47 && x.a[0] === k);
-        if (!r || r.a[1] !== 0) continue;
-        const rec = RE.unpack(r.a, 4, 192);
-        if (rec[3] & 2) have.add(String.fromCharCode(...rec.slice(76, 86)).trim());
-      }
+      // (1.0.27: the simple sequencer: a melody is its pattern, a second part's bass the next one; only onto an FM-1 none of
+      // whose 32 patterns was ever used, so 1 .. 9 are always the same)
+      const bit = (k) => st.a[(k / 7) | 0] >> (k % 7) & 1;
+      for (let k = 0; k < 32; k++) if (bit(k)) return " Your FM-1 has sequencer patterns already: left as they are, no melodies added.";
+      let n = 0;
+      const where = new Map();
       DB.banks.slice(0, nbanks()).forEach((B, b) => B.slots.forEach((x, k) => { if (x && !where.has(x.name.trim())) where.set(x.name.trim(), 256 + b * 128 + k); }));
-      let n = 0, full = 0, bad = 0;
-      const put = async (kind, k, u) => { const r = await ask(RE.msg(0x0B, kind, k, ...RE.pack(u)), (x) => x.cmd === 0x4F && x.a[0] === kind && x.a[1] === k); return !!r && r.a[2] === 0; };
-      const need = (T) => T.a.length + T.b.length, left = sndSeq.filter((T) => !have.has(T.name));
-      if (free.a.length < left.reduce((x, T) => x + need(T), 0)) left.sort((x, y) => need(x) - need(y));   // (short of patterns: the small ones first)
-      for (const T of left) {
-        if (!where.has(T.name) || (T.nameB && !where.has(T.nameB))) continue;
-        const na = T.a.length + T.b.length;
-        if (free.a.length < na || free.d.length < T.d.length || !free.s.length) { full++; continue; }
-        const A = free.a.splice(0, na), D = free.d.splice(0, T.d.length), s = free.s.shift(), rec = new Uint8Array(192), pa = where.get(T.name), pb = T.nameB ? where.get(T.nameB) : null;
-        let ok = true;
-        for (let i = 0; ok && i < na; i++) ok = await put(0, A[i], un(i < T.a.length ? T.a[i] : T.b[i - T.a.length]));
-        for (let i = 0; ok && i < D.length; i++) ok = await put(1, D[i], un(T.d[i]));
-        if (ok) {
-          rec.set([0x4C, 0x53, 2, 2 | (T.b.length ? 1 : 0)]);
-          T.rows.forEach(([a, b, d, m], i) => rec.set([a ? A[a - 1] + 1 : 0, b ? A[T.a.length + b - 1] + 1 : 0, d ? D[d - 1] + 1 : 0, m], 4 + i * 4));
-          rec.set([100, 100, 60, T.bpm - 62], 68);
-          const q = pb === null ? pa : pb;
-          rec.set([pa & 255, pa >> 8, q & 255, q >> 8], 72);
-          [T.name, T.nameB || T.name].forEach((x, i) => [...x.padEnd(10)].forEach((c, k) => { rec[76 + i * 10 + k] = c.charCodeAt(0); }));
-          const r = await ask(RE.msg(8, s, ...RE.pack(rec)), (x) => x.cmd === 0x4C && x.a[0] === s);
-          ok = !!r && r.a[1] === 0;
-        }
-        if (!ok) { bad = 1; break; }
+      const songs = [], TIMES = [0, 1, 1, 2, 4, 8];
+      for (const T of sndSeq) if (T.rows.length > 1) songs.push({ T });
+      // (first a pattern a sound, then what the longer melodies have more: their parts' other bars)
+      const list = sndSeq.map((T) => [T.a[0], T.name, T, "a", 0]);
+      for (const T of sndSeq) { T.a.forEach((p, i) => { if (i) list.push([p, null, T, "a", i]); }); T.b.forEach((p, i) => list.push([p, i ? null : T.nameB, T, "b", i])); }
+      const at = new Map();
+      for (const [p, name, T, part, i] of list) {
+        at.set(T.name + part + i, n + 1);
+        const r = await ask(RE.msg(0x0B, 0, n, ...RE.pack(un(p))), (x) => x.cmd === 0x4F && x.a[0] === 0 && x.a[1] === n);
+        if (!r || r.a[2] !== 0) return " Not all the melodies could be written.";
         n++;
+        const w = name && where.get(name);   // (the sound remembers its melody: remote.c 0C)
+        if (w) await ask(RE.msg(0x0C, w >> 7, w & 127, n), (x) => x.cmd === 0x50);
       }
-      return (n ? ` ${n === 1 ? "1 melody is" : n + " melodies are"} in the pattern launcher's sets.` : "") + (full ? ` No room for ${full === 1 ? "one melody" : full + " melodies"}: too few unused patterns or sets.` : "") + (bad ? " The FM-1 did not take a melody: press \\"Put sounds on the FM-1\\" again with its sequencer stopped." : "");
+      let sn = 0;
+      for (const { T } of songs) {       // (a melody of several bars: a song too, remote.c 0D)
+        const pa = where.get(T.name), pb = T.nameB ? where.get(T.nameB) : pa;
+        if (pa === undefined || pb === undefined) continue;
+        const rows = T.rows.slice(0, 16).flatMap(([a, b, , m]) => [a ? at.get(T.name + "a" + (a - 1)) : 0, b ? at.get(T.name + "b" + (b - 1)) : 0, TIMES[m] || 1]);
+        const r = await ask(RE.msg(0x0D, sn, rows.length / 3, T.bpm - 62, pa >> 7, pa & 127, pb >> 7, pb & 127, 100, 100, T.b.length ? 3 : 0, ...rows), (x) => x.cmd === 0x51 && x.a[0] === sn);
+        if (r && r.a[1] === 0) sn++;
+      }
+      if (sn) return ` Their melodies are the sequencer's patterns 1 to ${n}; ${songs[0].T.name} is song 1.`;
+      return ` Their melodies are the sequencer's patterns 1 to ${n}.`;
     } finally { try { L.output.send(RE.msg(RE.BYE)); } catch (_) { /* gone */ } R.close(); }
   }
   // the factory banks (FACT: [{bank, name, file, slots}]) into the FM-1''')

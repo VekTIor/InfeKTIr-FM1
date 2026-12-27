@@ -1,0 +1,125 @@
+# requires: nofactory banks4
+# SPDX-License-Identifier: GPL-3.0-only
+# InfeKTIr 1.0.27: a patch remembers the pattern its part has when it is saved (ss_link, ss_follow)
+wait 1500
+pw46
+listen
+ubput C001 Alpha 10
+ubput C002 Bravo 20
+ubput C003 Charlie 30
+wait 500
+turn PRESET 1
+wait 100
+turn PRESET 1
+wait 200
+patchis A001 0 1
+wait 3500
+echo == pattern 3 with a note, saved; the patch saved with it into A001
+tap SEQ
+wait 100
+turn SELECT 2
+wait 100
+key w4 down 100
+wait 100
+key w4 up
+wait 100
+ssis 1 1
+tap HOME
+wait 200
+tap SAVE
+wait 300
+tap REC
+wait 300
+tap REC
+wait 300
+tap REC
+wait 600
+tap HOME
+wait 200
+tap HOME
+wait 200
+sspat 0 3
+sslnk A001 3
+echo == A002 has none: the pattern stays; turned to 5 by hand, A001 again: 3
+turn PRESET 1
+wait 200
+turn PRESET 1
+wait 200
+patchis A002 0 1
+sspat 0 3
+wait 3500
+tap SEQ
+wait 100
+turn SELECT 2
+wait 100
+sspat 0 5
+tap HOME
+wait 200
+turn PRESET -1
+wait 200
+turn PRESET -1
+wait 300
+patchis A001 0 1
+sspat 0 3
+wait 3500
+echo == running: another patch keeps the pattern playing
+tap PLAY
+wait 200
+turn PRESET 1
+wait 200
+turn PRESET 1
+wait 200
+patchis A002 0 1
+sspat 0 3
+tap PLAY
+wait 100
+echo == the web page's link (remote.c 0C: patch 257 is A002)
+sslnk A002 0
+sxlink 257 7
+wait 100
+sslnk A002 7
+echo == a slot written over by the page: no pattern
+ubput C002 Other 20
+wait 100
+sslnk A002 0
+sslnk A001 3
+echo == 64 patterns: 64 written, saved, left, back; none past it; undo in it
+tap SEQ
+wait 100
+spin SELECT 70
+wait 200
+sspat 0 64
+key w4 down 100
+wait 100
+key w4 up
+wait 100
+key w6 down 100
+wait 100
+key w6 up
+wait 100
+ssis 2 2
+tap SAVE
+wait 100
+tap REC
+wait 500
+turn SELECT -1
+wait 100
+sspat 0 63
+ssis 0 0
+turn SELECT 1
+wait 100
+ssis 2 2
+ssnt 2 64 1
+key w5 down 100
+wait 100
+key w5 up
+wait 100
+ssis 3 3
+press OCT-
+wait 300
+tap HOME
+release OCT-
+wait 100
+ssis 2 2
+echo == the patterns of 1.0.26 taken over
+ssold 7

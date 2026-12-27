@@ -35,19 +35,24 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 - Its own look: logo, colours, boot screen and site.
 - A **Live** tab on the site: the firmware itself in the browser, with eight demo sounds and your own `.syx` / `.mid` files.
 - **Eight demo sounds**, put on an FM-1 without patches after installing (or your own file, or nothing: your choice).
-- **Their melodies for the FM-1's own sequencer**: patterns and one pattern launcher set per sound, written only where the
-  FM-1 has unused ones (21 of 32 patterns, 3 of 16 drum patterns, 8 of 16 sets). On the FM-1: SEQ until the launcher shows,
-  SELECT up from row 1 for the sets, K1 chooses, REC loads, HOME, PLAY; hold OCT- and press SEQ to stop.
+- **Their melodies for the sequencer**: one pattern per sound, and the whole Trance Lead track as song 1. Written only on an
+  FM-1 that has no patterns yet. Choose the sound, press PLAY.
+- **A simpler sequencer**: play the keys and every note is the next step. Per step: note or chord, velocity, length, slide.
+  Per pattern: hold, speed, swing, up to 64 steps. 64 patterns, and every patch remembers its own.
+- **Songs**: up to 16 rows of patterns for part A and part B, with repeats, tempo, patches and volumes; 16 songs.
+- **Arpeggiator**: patterns 62 and 63 of the TI, and a USER pattern that takes its rhythm from the sequencer.
 
 ## What is different from InfeKt-FM1, and what is missing
 
 - USB build only: no Bluetooth MIDI.
 - Four patch banks (A to D) instead of six; the rest of the flash holds wavetable frames.
+- No drum sequencer, no drum kit and no pattern launcher: the sequencer and the songs above take their place.
 - No factory banks: eight demo sounds instead, and only if you want them. No factory wavetables.
 - No Shimmer effect (its memory is the reverb's and the delay's now).
 - The TI effects run on part A only due to hardware constraints.
 - The Formant models take their wave for the newest note: in a chord the older notes' formants are a little off.
-- Pending: the complex models' Formant Spread and Local Detune, and the TI's voice limit on heavy patches.
+- Pending: the complex models' Formant Spread and Local Detune, and the TI's voice limit on heavy patches, a TI patch's
+  own arpeggiator settings.
 - Heavy patches (unison + HyperSaw + analog filter) can use most of the processor.
 
 ## Before you install: back up
@@ -81,7 +86,7 @@ in `downloads/` as built), then:
         --lang en --brand infektir --demo ../../fm1/web/emu/live_demo.json      # the installer page
     cd firmware/cleaner/fm1 && sh build_live.sh live.html  # the Live tab's page (emcc, or pip install ziglang)
 
-The package's identity is `FM-1_2005` followed by the version (@VERSION@: `FM-1_2005010026`).
+The package's identity is `FM-1_2005` followed by the version (1.0.27: `FM-1_2005010027`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 

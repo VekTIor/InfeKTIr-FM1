@@ -10,6 +10,8 @@ InfeKt-FM1 plays classic single patches (256 bytes). InfeKTIr-FM1 goes on from t
 
 **Installer: https://vektior.github.io/InfeKTIr-FM1/** (open it in Chrome or Edge with the FM-1 on USB)
 
+**User guide (PDF): [InfeKTIr-FM1-User-Guide.pdf](InfeKTIr-FM1-User-Guide.pdf)**
+
 **Try it without an FM-1: https://vektior.github.io/InfeKTIr-FM1/#live** (this firmware, running in the browser)
 
 <img src="docs/img/screen-home.png" alt="The home screen" width="240">

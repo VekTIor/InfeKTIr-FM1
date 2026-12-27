@@ -336,3 +336,12 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
   Image 464,164 B. Next: the user guide (PDF, a download on the site), then the arpeggiator (B 15, C 127 on).
 - 1.0.20's logo (the owner, 2026-12-27: "i dont really see a gradient"): the fill A8A8A8 to 101010 instead of 3C3C3C to 2D2D2D (his choice after 6F6F6F to 282828).
 - Asked for: Alan Marcero's free TI bank (128 patches) in bank B. Not in: no licence with it or found on his site; to be asked by the owner.
+- Decision (the owner, 2026-12-27): other people's patch banks stay out of the repository and the installer until the project is finished and
+  their makers were asked; until then for his own use only (infektir-build/private/).
+
+## User guide and the original's 1.32.2 (27 Dec)
+
+- User guide: `InfeKTIr-FM1-User-Guide.pdf` beside the page, a download link on the Install tab (no Guide tab). Made by
+  `tools/guide` (shots.py the screens, make_guide.py the page, make_pdf.mjs the PDF).
+- The original released the source of 1.32.2 (our base is 1.26.0). The user: **do NOT merge**. We go over its changes point
+  by point and he decides which are useful; anything taken is brought over by itself and tested.

@@ -159,6 +159,9 @@ def brand(html, logo):
     kofi = 'href="https://ko-fi.com/j0kerpack"'            # (the fork's own page; the original's is in the README)
     assert html.count(kofi) == 1
     html = html.replace(kofi, 'href="https://ko-fi.com/vektior"')
+    hw = '<p class="small"><span data-t="hwshort"></span>'            # (the user guide, tools/guide, beside the page)
+    assert html.count(hw) == 1
+    html = html.replace(hw, '<p class="small"><a href="InfeKTIr-FM1-User-Guide.pdf" target="_blank" rel="noopener">Download the user guide (PDF)</a></p>\n      <p class="small"><span data-t="hwshort"></span>')
     i = html.index('</style>')                             # (the page's own style: the first)
     html = html[:i] + (HERE / 'infektir_theme.css').read_text() + html[i:]
     by = '<span class="byline" aria-hidden="true">j0kerpack\'s</span>'      # (the original's byline over its logo: the

@@ -13,6 +13,7 @@ cp "$P/LICENSE" "$P/LICENSE-ADDITIONAL-PERMISSION.md" "$P/README-SOURCE.md" "$O/
 cp -r "$P/LICENSES" "$O/"; cp -r "$P/downloads/LICENSES" "$O/downloads/"
 cp "$P/downloads/infekt-fm1-1.26.0-fm1-base-src.tar.gz" "$P/downloads/CREDITS.txt" "$O/downloads/"
 cp "$P/infektir-build/infektir-fm1.html" "$O/index.html"
+cp "$P/infektir-build/InfeKTIr-FM1-User-Guide.pdf" "$O/"      # (tools/guide)
 cp "$P/infektir-build/live.html" "$O/live.html"      # (the Live tab: fm1/build_live.sh)
 cp "$P/infektir-build/screens/home-ti.png" "$O/docs/img/screen-home.png"
 cp "$P/firmware/cleaner/tools/splash/boot_logo_infektir2_crop.png" "$O/docs/img/logo.png"

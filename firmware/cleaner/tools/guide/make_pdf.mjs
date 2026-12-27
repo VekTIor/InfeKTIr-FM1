@@ -1,0 +1,3 @@
+import { chromium } from "playwright"; const b=await chromium.launch(), p=await b.newPage(); await p.goto("file:///root/guide/guide.html"); await p.evaluate(()=>document.fonts.ready);
+console.log("overflow:",JSON.stringify(await p.evaluate(()=>[...document.querySelectorAll("section")].map((s,i)=>{const f=s.querySelector("footer"); if(!f) return 0; const kids=[...s.children].filter(e=>e!==f); const bot=Math.max(...kids.map(e=>e.getBoundingClientRect().bottom)), t=f.getBoundingClientRect().top; return Math.round(bot-t);}))));
+await p.pdf({path:"/mnt/user-data/outputs/InfeKTIr-FM1-User-Guide.pdf",format:"A4",printBackground:true,preferCSSPageSize:true,tagged:true,outline:true}); await b.close();

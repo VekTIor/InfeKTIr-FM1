@@ -278,6 +278,9 @@ static inline __attribute__((always_inline)) void *sy_far(void *p) { void *volat
 void sy_voice_render_w(sy_synth *s, sy_voice_t *v, const sy_vblk_t *b, float *out_l, float *out_r, const float *in, int core);
 void sy_sat_build(sy_synth *s, int type, float drive);
 void sy_waves_build(sy_wtab_t *w, int id);
+#define SY_WT_LVL(l) ((l) ? 128 >> (l) : 127)    /* a table's frame of 127 harmonics (1.0.16): 127, 64, 32, 16, 8, 4, 2 a
+                                         * level (sy_waves_build, w->hi). Read by a straight line, harmonic n of a
+                                         * 256-point table has an image at 256 - n, a harmonic of the note as well */
 #ifdef SY_TI_WTL
 void sy_waves_job(sy_wtab_t *w, const void *owner, int id, int xk);
 int sy_waves_job_step(void);

@@ -15,9 +15,19 @@
 #define RGB0(r, g, b) ((uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3)))
 #define TI_MX(r, g, b) ((r) > (g) ? ((r) > (b) ? (r) : (b)) : ((g) > (b) ? (g) : (b)))
 #define TI_MN(r, g, b) ((r) < (g) ? ((r) < (b) ? (r) : (b)) : ((g) < (b) ? (g) : (b)))
-#define TI_T(v) (215 - (v) * 3 / 4)
+/* (1.0.17) the owner's palette: 282828 383838 585858 6F6F6F 888888 A8A8A8 C8C8C8 E8E8E8, B8B8C8 E8E8F8 (cool), 585050
+ * (warm). UI_TI_LIGHT 1 (the owner's mockup): dark on a C8C8C8 panel, a dark display strip, what is chosen in the cool white;
+ * 0: light on dark, the greys on the palette's scale (11 becomes 282828, 44 383838, 125 888888, 232 E8E8E8) */
+#ifndef UI_TI_LIGHT
+#define UI_TI_LIGHT 1
+#endif
+#if UI_TI_LIGHT
+#define TI_T(v) (208 - (v) * 2 / 3)
+#else
+#define TI_T(v) ((v) <= 44 ? 35 + (v) / 2 : 57 + ((v) - 44) * 94 / 100)
+#endif
 #undef RGB
-#define RGB(r, g, b) (TI_MX(r, g, b) - TI_MN(r, g, b) <= 14 ? RGB0(TI_T(r), TI_T(g), TI_T(b) + 3) : RGB0(r, g, b))
+#define RGB(r, g, b) (TI_MX(r, g, b) - TI_MN(r, g, b) <= 14 ? RGB0(TI_T(r), TI_T(r), TI_T(r)) : RGB0(r, g, b))
 #else
 #define RGB0(r, g, b) RGB(r, g, b)
 #endif
@@ -29,9 +39,14 @@
 #define U_BORDER  RGB(36, 36, 40)
 #define U_TRACK   RGB(44, 44, 49)
 #ifdef UI_TI_LOOK
-#define U_KNOB    RGB0(42, 44, 48)
-#define U_KNOBRIM RGB0(142, 201, 245)
-#define U_KNTRACK RGB0(170, 205, 235)        /* (a knob's ring where its arc is not: pale blue) */
+#define U_KNOBRIM RGB0(136, 136, 136)
+#if UI_TI_LIGHT
+#define U_KNOB    RGB0(56, 56, 56)
+#define U_KNTRACK RGB0(168, 168, 168)        /* (a knob's ring where its arc is not) */
+#else
+#define U_KNOB    RGB0(111, 111, 111)
+#define U_KNTRACK RGB0(88, 88, 88)
+#endif
 #else
 #define U_KNTRACK U_TRACK
 #define U_KNOB    RGB(29, 29, 33)
@@ -57,17 +72,32 @@ typedef struct {
 /* the themes: part A's (0), part B's (1, the USB build), the drums' pages' (2, DRUM SEQ and DRUM KIT: an amber, the
  * drums belong to neither part); a pointer to the one up (4 bytes of RAM, set at the next draw: ui_theme_follow) */
 #ifdef UI_TI_LOOK
-/* (the S3 look's: A blue, B green, the drums amber, the favorites grey; each dark enough to read on silver, the
- * cursor row (lcdglow) pale with dark writing, the display strip dark with pale writing) */
+/* (1.0.17, the owner's palette: part A the cool white, part B the cool grey, the drums' display strip the warm grey,
+ * the favorites plain grey). acc, onacc, valon; lcdtxt, lcdglow (the cursor's row), lcdrim, lcdbg; batt, led */
+#define P28 RGB0(40, 40, 40)
+#define P38 RGB0(56, 56, 56)
+#define P58 RGB0(88, 88, 88)
+#define P6F RGB0(111, 111, 111)
+#define P88 RGB0(136, 136, 136)
+#define PA8 RGB0(168, 168, 168)
+#define PC8 RGB0(200, 200, 200)
+#define PE8 RGB0(232, 232, 232)
+#define PCG RGB0(184, 184, 200)
+#define PCW RGB0(232, 232, 248)
+#define PWM RGB0(88, 80, 80)
+#if UI_TI_LIGHT
 static const u_theme_t U_THEMES[4] = {
-    {RGB0(27, 110, 200), RGB0(255, 255, 255), RGB0(12, 70, 140), RGB0(170, 220, 255), RGB0(150, 205, 248),
-     RGB0(70, 110, 150), RGB0(24, 28, 34), RGB0(40, 140, 225), RGB0(40, 150, 255)},
-    {RGB0(20, 135, 70), RGB0(255, 255, 255), RGB0(8, 88, 40), RGB0(160, 255, 190), RGB0(160, 228, 184),
-     RGB0(40, 120, 70), RGB0(16, 30, 20), RGB0(30, 160, 80), RGB0(30, 190, 80)},
-    {RGB0(186, 116, 0), RGB0(255, 255, 255), RGB0(120, 74, 0), RGB0(255, 216, 130), RGB0(246, 208, 136),
-     RGB0(130, 96, 30), RGB0(32, 24, 10), RGB0(210, 140, 10), RGB0(235, 160, 20)},
-    {RGB0(88, 92, 100), RGB0(255, 255, 255), RGB0(40, 42, 46), RGB0(222, 224, 230), RGB0(178, 183, 191),
-     RGB0(96, 98, 104), RGB0(30, 31, 34), RGB0(110, 114, 122), RGB0(70, 74, 82)}};
+    {P38, PCW, P28, PCW, PCW, P58, P28, P58, P28},
+    {P6F, PCW, P58, PCG, PCG, P88, P38, P6F, P58},
+    {PWM, PE8, PWM, PE8, PE8, P88, PWM, PWM, PWM},
+    {P88, PE8, P58, PC8, PE8, P88, P58, P88, P6F}};
+#else
+static const u_theme_t U_THEMES[4] = {
+    {PCW, P28, PCW, PCW, P58, P88, P38, PCG, PCW},
+    {PCG, P28, PCG, PCG, P6F, P88, P38, PCG, PCG},
+    {PC8, P28, PE8, PE8, PWM, P88, PWM, PC8, PE8},
+    {PA8, P28, PC8, PC8, P58, P6F, P38, PA8, PC8}};
+#endif
 #else
 static const u_theme_t U_THEMES[4] = {U_THEME_A,
     {RGB(60, 255, 110), RGB(2, 22, 8), RGB(206, 255, 220), RGB(110, 255, 140), RGB(30, 150, 60), RGB(16, 112, 40),
@@ -94,6 +124,11 @@ static const u_theme_t *u_th = &U_THEMES[0];
  * SAVE's slots, the pickers; SAVE's letter) in the theme's dark accent step (its LCD glow: A 150, 46, 24) with its
  * label and value in white (the brightest); up to 1.18C34 the accent with dark text (acc, onacc), hard
  * to read. The other uses of the accent unchanged) */
+#ifdef UI_TI_LOOK
+#define U_PLAYROW PCG
+#else
+#define U_PLAYROW RGB(110, 190, 255)
+#endif
 #define U_CUR     U_TH.lcdglow
 #define U_ONCUR   RGB(255, 255, 255)
 #define U_CURVAL  U_ONCUR
@@ -132,7 +167,7 @@ static inline uint32_t cover(float d)           /* a pixel's coverage at signed 
 static UI_SMALL void knob(int32_t x, int32_t y, float v, int bi, int on, int32_t d)   /* d: its size in pixels (30 the
                                                      * design's; every radius scales with it) */
 {
-    const uint16_t arc = on ? u_acc : RGB0(92, 96, 108), ptr = on ? C_WHITE : RGB(142, 142, 148);
+    const uint16_t arc = on ? u_acc : RGB0(111, 111, 111), ptr = on ? C_WHITE : RGB(142, 142, 148);
     const float a = (0.75f + 1.5f * v) * 3.14159274f, ca = fm_cosf(a), sa = fm_sinf(a);
     const float lo = bi ? fm_minf(v, 0.5f) : 0.f, hi = bi ? fm_maxf(v, 0.5f) : v;
     const float k = (float)d * (1.f / 30.f), m = 0.5f * (float)(d - 1);
@@ -1284,9 +1319,22 @@ static void draw_body_part(int32_t y0, int32_t h, int32_t from, int32_t to, void
                                           * in FONT_S, 38 before) */
 #define U_HLAB RGB(205, 205, 212)        /* (1.19.65, the owner's choice) HOME's labels and unlit texts, lighter than
                                           * U_STATUS / U_DIMTXT (HOME only) */
-#define U_HOST RGB(60, 170, 255)         /* (1.19.65) LINK's USB square while the port is a USB MIDI host: filled with a
+#ifdef UI_TI_LOOK
+#define U_HOST_ PCG
+#else
+#define U_HOST_ RGB(60, 170, 255)
+#endif
+#define U_HOST U_HOST_         /* (1.19.65) LINK's USB square while the port is a USB MIDI host: filled with a
                                           * device, a frame without (or waiting behind Bluetooth) */
 #define HOME_LINK "LINK"                 /* (1.19.65) the second line's label (USB and Bluetooth) */
+#ifdef UI_TI_LOOK
+#define HM_LVL (UI_TI_LIGHT ? P38 : PCW)  /* (the owner's choice, 1.0.17) LEVEL's bars: the lit squares' dark grey, not green and
+                                           * yellow; the last, the clip, stays red */
+#define HM_LVH HM_LVL
+#else
+#define HM_LVH RGB(240, 200, 40)
+#define HM_LVL RGB(60, 200, 80)
+#endif
 #define HM_OFF RGB(84, 86, 96)           /* (1.19.67, the owner on the device: "better only the LEDs lighter") an unlit
                                           * square of the MIDI / LINK / PART lines, HOME only (U_TRACK 44, 44, 49 up to
                                           * 1.19.66: near black on the panel, whose full voltage and gamma setup since
@@ -1364,7 +1412,7 @@ static void home_mbar(int32_t x, int32_t y)
     int32_t i;
     for (i = 0; i < 9; i++)
         cv_rect(x + i * 5, y, 4, MT_H, i == 8 ? (hm_mt >> 4 ? RGB(255, 40, 30) : U_TRACK)
-                                       : i >= (int32_t)(hm_mt & 15u) ? U_TRACK : i >= 5 ? RGB(240, 200, 40) : RGB(60, 200, 80));
+                                       : i >= (int32_t)(hm_mt & 15u) ? U_TRACK : i >= 5 ? HM_LVH : HM_LVL);
 }
 static void home_meter(int32_t h)        /* the meter alone, in a canvas of its size (draw_home) */
 {
@@ -2833,7 +2881,7 @@ static UI_LATE void ln_cell(int32_t h)   /* the cell ln_dw, ln_dc of the table (
         ln_big(2, wd - 4, s, mu ? RGB(36, 36, 40) : !v ? U_DIMTXT : mo ? U_THEMES[U_TH_GREY].valon : U_THEMES[q].onacc);
     } else {
         const uint32_t m = set.ln[r][3] < LN_NMODE ? set.ln[r][3] : 0u;
-        cv_rect(2, 1, wd - 4, H, ln.play == r + 1u ? RGB(110, 190, 255) : RGB(58, 58, 64));   /* (the row playing: light blue, black text) */
+        cv_rect(2, 1, wd - 4, H, ln.play == r + 1u ? U_PLAYROW : RGB(58, 58, 64));   /* (the row playing: light blue, black text) */
         if (ln.next == r + 1u && ln.next != ln.play) ln_rim(2, 1, wd - 4, H, 2, RGB(60, 220, 90));
         ln_big(2, wd - 4, LN_MNAME[m], ln.play == r + 1u ? RGB0(0, 0, 0) : m == LN_NO ? U_DIMTXT : U_TEXT);
     }

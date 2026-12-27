@@ -146,47 +146,78 @@ static float half2f(uint32_t h)          /* an IEEE half float (no infinities or
 #ifndef SY_WTL_DB
 #define SY_WTL_DB -16.65f
 #endif
-#define UW_TRIM_DB(u) ((float)(int8_t)(u)[SY_UW_TRIM] * 0.1f + ((u)[11] == 0xC8 ? SY_WTL_DB : 0.f))
-void sy_waves_build(sy_wtab_t *w, int id)
+/* (C9: a trim under -10 dB in steps of 2 dB, to -66: a quiet frame of a loud table; the older forms stop at -12.8) */
+#define UW_TRIM_C9(v) ((v) < -100 ? -10.f + 2.f * (float)((v) + 100) : (float)(v) * 0.1f)
+#define UW_TRIM_DB(u) ((u)[11] == 0xC9 ? UW_TRIM_C9((int8_t)(u)[SY_UW_TRIM]) + SY_WTL_DB : ((float)(int8_t)(u)[SY_UW_TRIM] * 0.1f + ((u)[11] == 0xC8 ? SY_WTL_DB : 0.f)))
+/* A user wave's or a frame's record into amp and phs (1..127; the return: how many it holds). Three forms by byte 11:
+ *   C9 (1.0.16)  127 harmonics in the short record's 140 bytes: bits, the low ones first, through bytes 0-9 and 12-139:
+ *                8 and 8 the ceilings of harmonics 33-64 and 65-127, x -0.5 dB; then a harmonic at a time its level (0
+ *                none) and its phase: 1-32 in 7 (0.6 dB a step under the top) and 5 bits, 33-64 in 5 (1.5 dB under the
+ *                ceiling) and 5, 65-127 in 4 (2.5 dB) and 2. 0 dB is an amplitude of 2
+ *   C8 (1.0.6)   64: a byte for the level (0 none, else 0.3 dB a step under the top), a byte for the phase
+ *   else         64: a half float and a 16-bit phase each (the user wave bank's) */
+SY_WORK_ATTR static struct { float amp[128], phs[128]; } uh;   /* (a wave's harmonics while it is built, by sy_waves_build and
+                                         * sy_waves_job, both the audio's: a kilobyte off its stack) */
+SY_COLD static int uw_harm(const uint8_t *u, float *amp, float *phs)
 {
-    float amp[65], phs[65], tot = 0.f, scale, pk = 0.f;
-    int n, lvl, i;
-#ifdef SY_TI_WTL
-    w->xk = 0;                          /* (the wave itself: sy_waves_model makes a model's of it) */
-#endif
-    const uint8_t *u = sy_user_wave ? sy_user_wave(id) : 0;
-    if (u) {                            /* a user wave: its harmonics; its level as the factory tables' (their peak at
-                                         * full scale, as a sine's), then the record's trim */
-        const uint8_t *h = u + SY_UW_HARM;
-        if (u[11] == 0xC8) {            /* (the short record, a table's frame: a byte a harmonic for its level, 0 none,
-                                         * else 2 x 10^(-(255 - a) x 0.3 / 20), and a byte for its phase, a cycle / 256) */
-            for (n = 1; n <= 64; n++, h += 2) {
-                amp[n] = h[0] ? 2.f * FDB2LIN(-0.3f * (float)(255 - h[0])) : 0.f;
-                phs[n] = (float)h[1] * (1.f / 256.f);
-                tot += amp[n];
+    const uint8_t *h = u + SY_UW_HARM;
+    float tot = 0.f;
+    int n, top = 64;
+    if (u[11] == 0xC9) {
+        uint32_t acc = 0, nb = 0, at = 0, k, f[2];
+        float ceil2 = 0.f, ceil3 = 0.f;
+        top = 127;
+        for (n = -1; n <= 127; n++) {
+            const uint32_t lb = n < 1 ? 4 : n <= 32 ? 7 : n <= 64 ? 5 : 4, pb = n < 1 ? 4 : n <= 64 ? 5 : 2;
+            for (k = 0; k < 2; k++) {
+                const uint32_t w = k ? pb : lb;
+                if (nb < w) { acc |= (uint32_t)u[at] << nb; nb += 8; if (++at == 10) at = 12; }
+                f[k] = acc & ((1u << w) - 1u); acc >>= w; nb -= w;
             }
-        } else
+            if (n < 1) { const float c = -0.5f * (float)(f[0] | f[1] << 4); if (n < 0) ceil2 = c; else ceil3 = c; continue; }
+            amp[n] = !f[0] ? 0.f : 2.f * FDB2LIN(n <= 32 ? -0.6f * (float)(127u - f[0]) : n <= 64 ? ceil2 - 1.5f * (float)(31u - f[0]) : ceil3 - 2.5f * (float)(15u - f[0]));
+            phs[n] = (float)f[1] / (float)(1u << pb);
+            tot += amp[n];
+        }
+    } else if (u[11] == 0xC8) {
+        for (n = 1; n <= 64; n++, h += 2) {
+            amp[n] = h[0] ? 2.f * FDB2LIN(-0.3f * (float)(255 - h[0])) : 0.f;
+            phs[n] = (float)h[1] * (1.f / 256.f);
+            tot += amp[n];
+        }
+    } else
         for (n = 1; n <= 64; n++, h += 4) {
             amp[n] = half2f((uint32_t)h[0] | (uint32_t)h[1] << 8);
             if (!(amp[n] > 0.f) || amp[n] > 60000.f) amp[n] = 0.f;   /* (negative, NaN, infinite: none) */
             phs[n] = (float)((uint32_t)h[2] | (uint32_t)h[3] << 8) * (1.f / 65536.f);
             tot += amp[n];
         }
-        if (!(tot > 0.f)) { amp[1] = 1.f; phs[1] = 0.f; }   /* (all silent: a sine) */
-        scale = 1.f;
-    } else {
-        if (id > 63) { for (n = 1; n <= 64; n++) amp[n] = phs[n] = 0.f; amp[1] = 1.f; }   /* (a table's frame not there: a sine) */
-        else sy_waves_harm(id, amp, phs);
-        scale = 1.f;
-    }
-    for (lvl = 0; lvl < SY_WAVE_LEVELS; lvl++) {
-        int top = 64 >> lvl;
-        for (i = 0; i <= SY_WAVE_N; i++) {
-            float t = (float)i / SY_WAVE_N, y = 0.f;
-            for (n = 1; n <= top; n++) y += amp[n] * FSIN2PI((float)n * t + phs[n]);
+    if (!(tot > 0.f)) { amp[1] = 1.f; phs[1] = 0.f; }   /* (all silent: a sine) */
+    return top;
+}
+void sy_waves_build(sy_wtab_t *w, int id)
+{
+    float *const amp = uh.amp, *const phs = uh.phs;
+    float scale = 1.f, pk = 0.f;
+    int n, lvl, i, src = 64;
+    const uint8_t *u = sy_user_wave ? sy_user_wave(id) : 0;
+    if (u) src = uw_harm(u, amp, phs);  /* a user wave: its harmonics; its level as the factory tables' (their peak at
+                                         * full scale, as a sine's), then the record's trim */
+    else if (id > 63) { for (n = 1; n <= 64; n++) amp[n] = phs[n] = 0.f; amp[1] = 1.f; }   /* (a table's frame not there: a sine) */
+    else sy_waves_harm(id, amp, phs);
+#ifdef SY_TI_WTL
+    w->xk = 0;                          /* (the wave itself: sy_waves_model makes a model's of it) */
+    w->hi = src > 64;                   /* (its levels hold SY_WT_LVL harmonics, not 64 >> level) */
+#endif
+    for (i = 0; i <= SY_WAVE_N; i++) {  /* (1.0.16: each point summed once, the smaller levels on the way) */
+        const float t = (float)i / SY_WAVE_N;
+        float y = 0.f;
+        for (n = 1, lvl = SY_WAVE_LEVELS - 1; lvl >= 0; lvl--) {
+            const int top = src > 64 ? SY_WT_LVL(lvl) : 64 >> lvl;
+            for (; n <= top; n++) y += amp[n] * FSIN2PI((float)n * t + phs[n]);
             w->tab[lvl][i] = y * scale;
-            if (u && !lvl && sy_absf(y) > pk) pk = sy_absf(y);
         }
+        if (u && sy_absf(y) > pk) pk = sy_absf(y);
     }
     if (u) {                            /* (the user wave's peak: level 0's, all levels by the same) */
         scale = FDB2LIN(UW_TRIM_DB(u)) / (pk > 1e-9f ? pk : 1.f);
@@ -218,13 +249,13 @@ void sy_waves_build(sy_wtab_t *w, int id)
 #define WJ_H 32
 #endif
 SY_WORK_ATTR static struct {
-    float base[SY_WAVE_N + 1], y[SY_WAVE_N + 1], A[SY_WM_TOP + 1], B[SY_WM_TOP + 1];
+    float base[SY_WAVE_N + 1], y[SY_WAVE_N + 1], A[128], B[128];
     float trim, pk[4];                  /* (the last waves' peaks, by id: the whole wave is summed for its peak once) */
     int16_t pkid[4];
     sy_wtab_t *w;
     const void *owner;
     int16_t id, xk;
-    uint8_t ph, n, lvl, user, top, pkn, pkk;
+    uint8_t ph, n, lvl, user, top, pkn, pkk, src;
 } wj;
 void sy_waves_job_forget(void) { int k; for (k = 0; k < 4; k++) wj.pkid[k] = 0; }   /* (a wave's record changed) */
 int sy_waves_job_owner(const void *owner) { return wj.ph != 0 && wj.owner == owner; }
@@ -246,28 +277,22 @@ static void wj_sum(float *o, int n0, int n1, int pts)   /* o += the harmonics n0
 }
 void sy_waves_job(sy_wtab_t *w, const void *owner, int id, int xk)
 {
-    float amp[65], phs[65], tot = 0.f, rho;
+    float *const amp = uh.amp, *const phs = uh.phs;
+    float rho;
     const uint8_t *u = sy_user_wave ? sy_user_wave(id) : 0;
     const int model = xk >> 12;
     int n, i;
     wj.ph = 0;
     if (model < 3 || model > 7) { sy_waves_build(w, id); return; }
-    if (u) {                            /* (the record's harmonics: as sy_waves_build reads them) */
-        const uint8_t *h = u + SY_UW_HARM;
-        if (u[11] == 0xC8) for (n = 1; n <= 64; n++, h += 2) { amp[n] = h[0] ? 2.f * FDB2LIN(-0.3f * (float)(255 - h[0])) : 0.f; phs[n] = (float)h[1] * (1.f / 256.f); tot += amp[n]; }
-        else for (n = 1; n <= 64; n++, h += 4) {
-            amp[n] = half2f((uint32_t)h[0] | (uint32_t)h[1] << 8);
-            if (!(amp[n] > 0.f) || amp[n] > 60000.f) amp[n] = 0.f;
-            phs[n] = (float)((uint32_t)h[2] | (uint32_t)h[3] << 8) * (1.f / 65536.f);
-            tot += amp[n];
-        }
-        if (!(tot > 0.f)) { amp[1] = 1.f; phs[1] = 0.f; }
+    wj.src = 64;
+    if (u) {
+        wj.src = (uint8_t)uw_harm(u, amp, phs);
         wj.trim = FDB2LIN(UW_TRIM_DB(u));
     } else if (id > 63) { for (n = 1; n <= 64; n++) amp[n] = phs[n] = 0.f; amp[1] = 1.f; }
     else sy_waves_harm(id, amp, phs);
-    for (n = 1; n <= 64; n++) { wj.A[n] = amp[n] * FSIN2PI(phs[n] + 0.25f); wj.B[n] = amp[n] * FSIN2PI(phs[n]); }
+    for (n = 1; n <= wj.src; n++) { wj.A[n] = amp[n] * FSIN2PI(phs[n] + 0.25f); wj.B[n] = amp[n] * FSIN2PI(phs[n]); }
     rho = model == 3 ? 1.f : sy_exp2((float)((xk & 511) - 128) * (1.f / 12.f));
-    {   const float t = (float)SY_WM_TOP / rho; wj.top = (uint8_t)(t >= 64.f ? 64 : t < 1.f ? 1 : (int)t); }
+    {   const float t = (float)SY_WM_TOP / rho; wj.top = (uint8_t)(t >= (float)wj.src ? wj.src : t < 1.f ? 1 : (int)t); }
     wj.pkk = 0; for (i = 0; i < 4; i++) if (u && wj.pkid[i] == id) wj.pkk = (uint8_t)(i + 1);
     for (i = 0; i <= SY_WAVE_N; i++) wj.base[i] = wj.y[i] = 0.f;
     wj.w = w; wj.owner = owner; wj.id = (int16_t)id; wj.xk = (int16_t)xk; wj.user = u != 0; wj.n = 1; wj.lvl = 0; wj.ph = 1;
@@ -279,7 +304,7 @@ int sy_waves_job_step(void)             /* 1: more to do; 0: none running, or th
     if (!wj.ph) return 0;
     if (wj.ph == 1) {                   /* the wave itself: its harmonics to top into base; whole into y for its peak
                                          * (its level), unless that is known */
-        const int top = wj.top, whole = wj.user && !wj.pkk, end = whole ? 64 : top, step = whole ? WJ_H / 2 : WJ_H;
+        const int top = wj.top, whole = wj.user && !wj.pkk, end = whole ? wj.src : top, step = whole ? WJ_H / 2 : WJ_H;
         n1 = wj.n + step - 1 > end ? end : wj.n + step - 1;
         if (whole) wj_sum(wj.y, wj.n, n1, SY_WAVE_N + 1);
         if (wj.n <= top) wj_sum(wj.base, wj.n, n1 > top ? top : n1, SY_WAVE_N + 1);

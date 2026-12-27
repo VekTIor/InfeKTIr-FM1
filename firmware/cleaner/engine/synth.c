@@ -3340,7 +3340,10 @@ SY_CTL static void osc_setup(const sy_synth *s, sy_osc_t *o, osc_sc_t *sc, float
         if (k > n - 2) k = n - 2;
         a = b0 + k; b2 = a + 1;                     /* (the pair the index wants) */
         sc->wpos = pos;
-        if (!WTL_XK(s, P)) while (lvl < SY_WAVE_LEVELS - 1 && (float)(64 >> lvl) * hz > 0.45f * s->fs) lvl++;
+        if (!WTL_XK(s, P)) {
+            const int hi = s->wt[P].hi | s->wt[2].hi;
+            while (lvl < SY_WAVE_LEVELS - 1 && (float)(hi ? SY_WT_LVL(lvl) : 64 >> lvl) * hz > 0.45f * s->fs) lvl++;
+        }
         else {                                      /* (a model's wave: its levels hold SY_WM_LVL harmonics) */
             if (hz > SY_WM_HZ0) lvl = 1;
             while (lvl && lvl < SY_WAVE_LEVELS - 1 && (float)SY_WM_LVL(lvl) * hz > 0.45f * s->fs) lvl++;

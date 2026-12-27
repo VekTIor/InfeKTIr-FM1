@@ -59,6 +59,9 @@ static int ti_fbank_still(void)         /* nothing left in the comb's delay */
     return 1;
 }
 /* (not in the firmware's RAM code: there is no room for it; called as a far function, sy_fx.c) */
+#ifdef SY_TI_FBR                        /* (1.0.17: in the RAM code after all, with the room of the reverb's unused loop) */
+SY_FXR
+#endif
 static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
 {
     const uint8_t *p = s->patch;

@@ -23,3 +23,15 @@ __attribute__((used, visibility("default"))) int web_wt_put(int table, int nfram
 }
 __attribute__((used, visibility("default"))) void web_wt_clear(void) { sy_ti_wt_clear(); }
 #endif
+
+#ifdef HYB_MULTI
+/* (InfeKTIr 1.0.17) the Live page's demo track: GLO > MULTI's MODE (SY_M_*: 0 SINGLE, 3 CHANNELS: part B on MIDI channel 2) and
+ * the part edited (0 A, 1 B: the one a single goes to), as the panel sets them; not saved */
+__attribute__((used, visibility("default"))) void web_multi(int mode)
+{
+    set.mx_mode = (uint8_t)(mode >= 0 && mode < SY_M_N ? mode : 0);
+    if (set.mx_mode == SY_M_SINGLE) part_edit(0);
+    mx_apply();
+}
+__attribute__((used, visibility("default"))) void web_part(int p) { part_edit(p ? 1u : 0u); }
+#endif

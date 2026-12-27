@@ -291,3 +291,22 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
 - The page (2026-12-24): the maker's stock V16 (FM-1_016, 2026-10-21) was refused as damaged. Four of its small parts (types
   52, 251, 251, 161) are ciphered with the chip's key (their list entry has a second length, bytes 24-27) and their CRC
   is of the plain bytes; checkUfw takes only their place now. The file itself is whole (all eight CRCs verified).
+- The page (2026-12-24): the patch organizer keeps a patch's table and model and sends the tables before it writes a bank,
+  as the panel's bank upload does (it wrote those patches without their table before). tools/web/test_org_tables.mjs PAGE
+  checks it with a simulated FM-1. Not tried on the device yet, not in the clone. An audition from the organizer does not
+  send tables: a patch whose table is not on the FM-1 yet plays the classic oscillator there.
+- 1.0.16 (2026-12-24): 127 harmonics a frame in the same 140 bytes (byte 11 C9: sy_waves.c uw_harm, the page's
+  wtlRec127), level 0 of a plain table holds them all (up to 156 Hz; above, 64 as before). Models keep 96. Why: 41 of the
+  99 tables hold over -30 dB in harmonics 65-96. All 910 frames, page to engine (tools/web/test_wtl127.*): level within
+  0.7 dB of the frame's own, the top octave too (1.0.15: down to -16.6 dB, the top octave none, and one near-silent
+  frame, table 92 / 11, 49 dB over: the trim's floor, now to -66 dB). C2 on table 35 in the simulator: 4.2-8.3 kHz +43 dB.
+  No more CPU when playing. Image 460,932, pool 300,792; 37 / 14 FM-1 scripts as before, S3 51.
+- The page: by the FM-1's identity (from 2005010016) it sends the new frames and lists them as "D3"; an older firmware
+  gets the old ones. Tables of before (D2) are written again in place, by "Load example wavetables" or the next upload:
+  the patches there stay right. Not on the device yet, not in the clone; the reference not compared again (Mac).
+- 1.0.17 (2026-12-27): docs/revision-1.0.17.md has the engine side (faster HyperSaw, the tape delay in the RAM code: SY_TI_TDR
+  in build_infektir.sh). New look for the FM-1's screen and the site, new logo, LEVEL dark grey with a red last bar, the site's
+  Live tab (fm1/build_live.sh, live.html), Ko-fi to vektior. Eight demo sounds, all made here (tools/web/make_demo.mjs).
+  Decision: after an install they go onto the FM-1 by default, unless the player chooses own patches or nothing; empty banks
+  only, an FM-1 with patches is left as it is. This replaces "no factory patches". Decision: the firmware hub is for later.
+  Checked: 37 FM-1 scripts as before, simulated installs (test_sounds.mjs), tables, Live tab. Not on a device yet.

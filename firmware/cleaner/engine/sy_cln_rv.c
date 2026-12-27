@@ -1148,7 +1148,14 @@ static float rv_cs[8];                  /* (the mixing's two turned pairs this b
 
 RV_CW_FN(rv_cwp_f, float, WPF, 1.f, +)
 RV_CW_FN(rv_cwm_f, float, WPF, 1.f, -)
+/* (InfeKTIr 1.0.17: FULL on a float ring needs the radio's lent memory in a 16-bit build; the USB build has none, and
+ * its loop sat in the RAM code unused) */
+#if HYB_RV_BITS == 16 && RV_HALF_F && !defined(HYB_RV_LEND) && !RV_SLOT
+#define RV_NO_F 1
+#else
+#define RV_NO_F 0
 RV_NET_FN(rv_net_f, float, RDF, WRF, RPF, WPF, RV_NWF, 1.f, RV_LST, rv_cwp_f, rv_cwm_f)               /* FULL */
+#endif
 #if HYB_RV_BITS == 32 || RV_HALF_F
 RV_NET_FN(rv_net_fh, float, RDF, WRF, RPF, WPF, RV_NWH, 1.f, RV_LSTH, rv_cwp_f, rv_cwm_f)             /* HALF, a float ring */
 #endif
@@ -1726,6 +1733,8 @@ RVR static void rv_run(const rv_par *q, const float *x, float *yl, float *yr)
 {
 #if RV_SLOT
 #define RV_NET(a, b, c, n) ((rv_net_t *)(void *)rv_slot)(q, a, b, c, n)   /* (rv_path loaded the layout's variant) */
+#elif RV_NO_F
+#define RV_NET(a, b, c, n) (RV.w16 ? rv_net_hf : rv_net_fh)(q, a, b, c, n)
 #elif RV_HALF_F
 #define RV_NET(a, b, c, n) (RV.w16 ? rv_net_hf : RV.full ? rv_net_f : rv_net_fh)(q, a, b, c, n)   /* (HALF on its
                                          * float ring, FULL on the lent float ring or the 16-bit one) */

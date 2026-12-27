@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* InfeKTIr-FM1's look (1.0.17), after the owner's mockup and palette: a dark window, a joined row of tabs with the chosen
+   one in the cool white, silver panels with a dark title tab, dark wells and lists, a warm strip at the foot. make_page.py
+   --brand puts this after the page's own style. Drawn in CSS alone: no pictures. */
+:root { --p28: #282828; --p38: #383838; --p58: #585858; --p6f: #6f6f6f; --p88: #888888; --pa8: #a8a8a8; --pc8: #c8c8c8;
+        --pe8: #e8e8e8; --cool: #b8b8c8; --white: #e8e8f8; --warm: #585050; --radius: 9px; }
+body { background: #141414; font-family: "Noto Sans", "Open Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+/* the window */
+.wrap { max-width: 1120px; margin: 14px auto; padding: 0; border-radius: 12px; border: 1px solid #3a3a3a; overflow: clip;
+        background: linear-gradient(180deg, #4a4a4a, #3c3c3c); box-shadow: 0 0 0 1px #000, 0 24px 70px rgba(0, 0, 0, .7); }
+.rack { border: 0; border-bottom: 1px solid #101010; border-radius: 0; padding: 10px 22px; background: linear-gradient(180deg, #2c2c2c, #1e1e1e);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); }
+.rack::after, .screw { display: none; }
+/* the tabs */
+.tabbar { margin: 14px 14px 0; }
+.tabs { flex: 1; gap: 2px; padding: 4px; flex-wrap: nowrap; border-radius: 8px; background: #2a2a2a; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .7), 0 1px 0 rgba(255, 255, 255, .12); }
+.tab { flex: 1; padding: 8px 10px; text-align: center; letter-spacing: .06em; font-weight: 600; color: var(--pe8); border: 1px solid #1c1c1c; border-radius: 5px;
+       background: linear-gradient(180deg, #747474, #585858); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22); }
+.tab::before { display: none; }
+.tab[aria-selected="true"] { color: var(--p28); background: linear-gradient(180deg, #f2f2ff, #cfcfe4); box-shadow: inset 0 1px 0 #fff, 0 0 10px rgba(232, 232, 248, .25); }
+.tabpanel { padding: 14px; }
+.grid, .col { gap: 14px; }
+/* a silver panel: dark writing; what is dark inside it (wells, lists, displays, menus) takes the light writing back */
+.panel, dialog, .waitbox { --fg: #1e1e1e; --dim: #383838; --mute: #505050; --good: #14603a; --bad: #8c1f18; --red-hi: #585868; --red-lo: #888898; --edge-hi: #888888; }
+.panel { padding: 0 16px 14px !important; border: 1px solid #6a6a6a; color: var(--fg); overflow: visible;
+         background: linear-gradient(180deg, #d0d0d0, #b4b4b6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), 0 1px 3px rgba(0, 0, 0, .5); }
+.log, .lcd, .olist, .scroll, .drop, .pclog, textarea, select, input, button.plain, a.btn.plain, .tipt, .wave canvas, .seg, .tag {
+         --fg: #e8e8e8; --dim: #c8c8c8; --mute: #a8a8a8; --good: #8fe0b4; --bad: #f0a79f; --red-hi: #e8e8f8; --red-lo: #888888; }
+/* its title: a dark strip with a cut end, across the top */
+.panel h2 { position: relative; margin: 0 -16px 12px !important; padding: 7px 16px 6px; min-height: 33px; color: var(--pe8); font-size: 13px; font-weight: 600; letter-spacing: .08em;
+            border-radius: 8px 8px 0 0; background: linear-gradient(180deg, #4c4c4c, #383838); }
+.panel h2::before { display: none; }
+.panel h2 .hsub, .panel h2 .small, .panel h2 label { color: var(--pc8); --dim: #c8c8c8; --fg: #e8e8e8; }
+.panel h2 .num { color: var(--p28); background: var(--white); box-shadow: none; }
+.panel h3 { color: #1e1e1e; }
+.chead { display: block !important; } .chead .status { margin: 0 0 6px; }
+/* displays, wells, lists */
+.lcd { color: var(--white); border-radius: 6px; border: 1px solid #101010; text-shadow: none; letter-spacing: .04em; background: linear-gradient(180deg, #242426, #303034); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .8), 0 1px 0 rgba(255, 255, 255, .2); }
+.fwlcd { color: var(--p28); --lcd-dim: #383848; border: 2px solid #44444c; background: linear-gradient(180deg, #e8e8f8, #c4c4da); box-shadow: inset 0 1px 3px rgba(40, 40, 60, .4); }
+.log, .olist, .scroll, .pclog, textarea { background: #242424 !important; border: 1px solid #161616 !important; border-radius: 6px !important; color: var(--dim); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .55); }
+table.plist th { background: #383838; color: var(--pc8); border-bottom: 1px solid #161616; }
+table.plist td, .orow { color: var(--fg); border-bottom: 1px solid #4a4a4a; }
+.orow .onum { background: #484848; color: var(--pe8); border-radius: 3px; text-align: center; }
+.orow.sel { background: #4a4a56; } .orow.sel .onum { background: var(--white); color: var(--p28); }
+.drop { color: var(--fg); background: #2c2c2c; border: 1.5px dashed #888888; border-radius: 7px; }
+.wave { border-bottom-color: #888; }
+/* buttons, menus, fields */
+button, .btn { border-radius: 6px; font-weight: 600; border: 1px solid #44444c; color: var(--p28); background: linear-gradient(180deg, #f0f0ff, #b8b8cc);
+               box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, .5); }
+button.plain, a.btn.plain, button.play, .tipb, select, input[type=text], input[type=number], input[type=search] {
+               color: var(--pe8); border: 1px solid #242424; border-radius: 6px; background: linear-gradient(180deg, #5c5c5c, #404040); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 1px 2px rgba(0, 0, 0, .4); }
+select, input[type=text], input[type=number], input[type=search] { background: linear-gradient(180deg, #343434, #424242); }
+button:disabled { opacity: 1; color: #6a6a6e; background: #b2b2b6; border-color: #8e8e92; box-shadow: none; }
+button.plain:disabled { color: #9a9a9a; background: #505050; border-color: #444; }
+button:active { box-shadow: inset 0 2px 4px rgba(0, 0, 0, .35); }
+.btabs button[aria-pressed="true"], button.play.on { color: var(--p28); background: linear-gradient(180deg, #f2f2ff, #cfcfe4); box-shadow: inset 0 1px 0 #fff; }
+input[type=checkbox], input[type=radio] { accent-color: #585868; }
+.log input[type=checkbox], .scroll input[type=checkbox] { accent-color: #b8b8c8; }
+progress { height: 12px; border-color: #2a2a2a; background: #6f6f78; } progress::-webkit-progress-bar { background: #6f6f78; }
+progress::-webkit-progress-value { background: linear-gradient(180deg, #f2f2ff, #c8c8e0); box-shadow: none; } progress::-moz-progress-bar { background: #e8e8f8; }
+.note { border: 1px solid #6f6f7c; border-radius: 6px; color: #1e1e1e; background: linear-gradient(180deg, #dcdcec, #c4c4d6); } .note strong { color: #1e1e1e; }
+.panel a:not(.btn), dialog a:not(.btn) { color: #2c2c50; } .tipt a:not(.btn) { color: #e8e8f8 !important; }
+.tipt { background: #303030; color: var(--fg); } .tipt .th, .tipt .th2 { color: #fff; }
+.panel > .hwarn, .panel .row .hwarn, .panel .ounsaved { color: #6a3f00; } .panel h2 .hwarn { color: #f0c070; }
+.panel .wdanger, .panel .odanger { color: #f4b8ae; }
+dialog, .waitbox { color: var(--fg); border: 1px solid #2a2a2a; border-radius: 10px; background: linear-gradient(180deg, #d0d0d0, #b4b4b6); }
+.waith { color: #1e1e1e; } .waitt { color: #383848; } .waitsteps .wsi { border-color: #888; }
+/* the foot: the warm strip */
+footer { margin: 0; padding: 12px 22px 14px; border-top: 1px solid #2a2626; color: #e0dada; --dim: #d8d0d0; --mute: #d8d0d0; --fg: #f0ecec;
+         background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .05) 0 1px, transparent 1px 3px), linear-gradient(180deg, #625858, #4c4444); }
+footer a { color: #f0ecff; }
+@media (max-width: 620px) { .tabs { flex-wrap: nowrap !important; } .tab { min-width: 0; } .wrap { margin: 0; border-radius: 0; } .tab { font-size: 12px; padding: 8px 4px; letter-spacing: .02em; } .tabpanel { padding: 10px; } }
+.panel input[type=file] { color: #1e1e1e; }
+@media (min-width: 621px) { .wrap { width: calc(100vw - 44px); } }
+.orow { grid-template-columns: 20px 3.6em minmax(6.6em, 1fr) minmax(0, auto); } .orow .otags { min-width: 0; overflow: hidden; white-space: nowrap; }
+#live-frame { display: block; width: 100%; height: 640px; border: 0; background: transparent; } #live-frame[hidden] { display: block; height: 0; } .livenote { color: #e8e8e8; padding: 10px 4px; } .livenote a { color: #e8e8f8; }
+.sndopt { margin: 4px 0 10px; padding: 6px 12px 4px; border: 1px solid #888890; border-radius: 6px; } .sndopt legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: #282828; }
+.sndopt .opt { align-items: center; margin: 0 0 5px; flex-wrap: wrap; gap: 6px 10px; } .sndopt .opt input[type=radio] { margin: 0; } .sndopt > .small { margin: 0 0 6px; }
+.factwarn, .facthas { display: none !important; }

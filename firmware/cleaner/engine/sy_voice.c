@@ -1249,6 +1249,51 @@ static SY_HOT __attribute__((noinline)) void wt_run(sy_voice_t *v, const sy_vblk
 }
 #endif
 #ifdef SY_TI_HS
+/* HS_FAST (InfeKTIr 1.0.17): blep_in for the HyperSaw's saws: the same correction (the 2-point polyBLEP and the step's
+ * shape) from the phase as a signed number, so that both sides of the wrap are one line, tau samples from it: no call, no
+ * division, one test. Good while the two sides do not meet (10 samples in a period, HS_FAST_DT: up to 4.4 kHz); u: the phase
+ * from the window's start (HS_WIN), kx and x0: to the shape's 1 / 16 samples; its values differ from blep_in's by the
+ * rounding alone (t near 1 has 2^-24 steps there, tau has not here) */
+#define HS_FAST_DT 0.1f
+static inline __attribute__((always_inline)) float hs_corr(uint32_t u, float kx, float x0, float bk)
+{
+    const float x = (float)(int32_t)(u >> 1) * kx + x0;
+    float r = 0.f;
+    if (x > 0.f && x < (float)(BLEPX_N - 1)) {
+        const int i = (int)x;
+        const float a = BLEPX[i];
+        r = bk * (a + (x - (float)i) * (BLEPX[i + 1] - a));
+        if (x < 40.f && x > 8.f) { const float d = x - 24.f, w = 1.f - sy_absf(d) * (1.f / 16.f); r += d < 0.f ? w * w : -w * w; }
+    }
+    return r;
+}
+/* HS_TAB (InfeKTIr 1.0.17): from HS_FAST_DT on (a period of 10 samples and less) the correction is not 0 anywhere, and
+ * every saw asks for it at every sample. All saws of an oscillator have the same width, so the step's shape over a period
+ * is worked out once a block at HS_TN + 1 points (the shape's own points are 1 / 16
+ * sample apart, these 1 / 25 and closer) and read by a straight line. Pays from HS_TMIN saws on */
+#define HS_TB 8
+#define HS_TN (1 << HS_TB)
+#define HS_TMIN 4
+static SY_HOT __attribute__((noinline)) void hs_tab(float *T, float dt, float idt)
+{
+    int i;
+    const float bk = blepx_k, st = idt * (1.f / (float)HS_TN);
+    for (i = 0; i <= HS_TN; i++) {      /* (the step's shape alone, blep_in's second part: every jump whose shape reaches here) */
+        float tau = (float)i * st, c = 0.f;
+        if (tau - idt > -1.5f) c = blepx_at(tau - idt);
+        for (; tau < 8.f; tau += idt) c += blepx_at(tau);
+        T[i] = bk * c;
+    }
+    (void)dt;
+}
+static inline __attribute__((always_inline)) float hs_tat(const float *T, uint32_t p, float k)   /* (k: U2F / dt) */
+{
+    const uint32_t i = p >> (32 - HS_TB);
+    const float d = (float)(int32_t)p * k, w = 1.f - sy_absf(d);   /* (the 2-point polyBLEP as it is) */
+    float y = T[i] + (float)(int32_t)(p & ((1u << (32 - HS_TB)) - 1u)) * (1.f / (float)(1u << (32 - HS_TB))) * (T[i + 1] - T[i]);
+    if (w > 0.f) y += d < 0.f ? w * w : -w * w;
+    return y;
+}
 /* the HyperSaw (synth.c hs_setup): its saws, each with the oscillator's polyBLEP, free phases from the note's start */
 static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk_t *b, int o, float *out)
 {
@@ -1263,7 +1308,7 @@ static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk
     const uint32_t wh = dt >= 0.12f ? 0u : 0u - (uint32_t)(dt * 1.5625f * 4294967296.f);
     int i, j;
     if (v->fresh) { for (j = 0; j < SY_HS_N; j++) v->hs_ph[o][j] = sy_rand(&v->rng); v->hs_par[o] = (uint16_t)sy_rand(&v->rng); }
-    if (b->hs[o].sg == 0.f && n > 0) {
+    if (b->hs[o].sg == 0.f && n > 0 && dt < HS_FAST_DT) {
         /* HS_SUM (the same build's): without its sub, the saws but the newest have one level (synth.c hs_setup), so
          * their naive ramps are summed as integers (the phase's top 28 bits, signed: 1 - 2 t = -(ph - 2^31) / 2^31)
          * and scaled once a sample; the corrections near the wraps and the newest saw as before. Not the same
@@ -1272,21 +1317,63 @@ static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk
         const float am = wsaw * b->hs[o].a[0] * b->hs[o].wg, al = wsaw * b->hs[o].a[m] * b->hs[o].wg;
         uint32_t ph[SY_HS_N], inc[SY_HS_N];
         for (j = 0; j < n; j++) { ph[j] = v->hs_ph[o][j]; inc[j] = b->hs[o].inc[j]; }
-        for (i = 0; i < SY_BLOCK; i++) {
-            int32_t acc = 0;
-            float c = 0.f, t;
-            for (j = 0; j < m; j++) {
-                const uint32_t p = ph[j] + inc[j];
-                ph[j] = p;
-                acc += (int32_t)(p ^ 0x80000000u) >> 4;
-                if (p < wl || p > wh) c += blep((float)p * U2F, dt, idt);
+        {
+            const uint32_t pre = 0u - wh, win = pre + wl;
+            const float kx = 32.f * U2F * idt, x0 = 24.f - 0.5f * (float)pre * kx, bk = blepx_k;
+            for (i = 0; i < SY_BLOCK; i++) {
+                int32_t acc = 0;
+                float c = 0.f;
+                uint32_t p;
+                for (j = 0; j < m; j++) {
+                    p = ph[j] + inc[j];
+                    ph[j] = p;
+                    acc += (int32_t)(p ^ 0x80000000u) >> 4;
+                    if (p + pre < win) c += hs_corr(p + pre, kx, x0, bk);
+                }
+                p = ph[m] += inc[m];
+                out[i] = am * ((float)acc * (-1.f / 134217728.f) + c)
+                       + al * (1.f - 2.f * ((float)p * U2F) + (p + pre < win ? hs_corr(p + pre, kx, x0, bk) : 0.f));
             }
-            ph[m] += inc[m];
-            t = (float)ph[m] * U2F;
-            out[i] = am * ((float)acc * (-1.f / 134217728.f) + c)
-                   + al * (1.f - 2.f * t + (ph[m] < wl || ph[m] > wh ? blep(t, dt, idt) : 0.f));
         }
         for (j = 0; j < n; j++) v->hs_ph[o][j] = ph[j];
+        return;
+    }
+    if (n > 0 && (dt < HS_FAST_DT || n >= HS_TMIN)) {     /* with its sub: the ramps and the squares' signs summed as integers (HS_SUM), the
+                                         * corrections in two sums, the saws' and the squares' */
+        const int m = n - 1;
+        const float gm = b->hs[o].a[0], gl = b->hs[o].a[m], wg = wsaw * b->hs[o].wg, sg = b->hs[o].sg;
+        const uint32_t pre = 0u - wh, win = pre + wl;
+        const float kx = 32.f * U2F * idt, x0 = 24.f - 0.5f * (float)pre * kx, bk = blepx_k;
+        uint32_t ph[SY_HS_N], inc[SY_HS_N];
+        int32_t sq[SY_HS_N];
+        uint32_t par = 0;
+        const int tm = dt >= HS_FAST_DT;
+        float T[HS_TN + 1];
+        if (tm) hs_tab(T, dt, idt);
+        for (j = 0; j < n; j++) { ph[j] = v->hs_ph[o][j]; inc[j] = b->hs[o].inc[j]; sq[j] = v->hs_par[o] >> j & 1 ? 1 : -1; }
+        for (i = 0; i < SY_BLOCK; i++) {
+            int32_t acc = 0, sn = 0, q1;
+            float c = 0.f, d = 0.f, y;
+            uint32_t p;
+            for (j = 0; j < m; j++) {
+                p = ph[j] + inc[j];
+                q1 = sq[j];
+                if (p < ph[j]) sq[j] = q1 = -q1;
+                ph[j] = p;
+                acc += (int32_t)(p ^ 0x80000000u) >> 4;
+                sn += q1;
+                if (tm || p + pre < win) { const float bl = tm ? hs_tat(T, p, U2F * idt) : hs_corr(p + pre, kx, x0, bk); c += bl; d += (int32_t)p < 0 ? -(float)q1 * bl : (float)q1 * bl; }
+            }
+            y = gm * (wg * ((float)acc * (-1.f / 134217728.f) + c) + sg * ((float)sn + d));
+            p = ph[m] + inc[m];
+            q1 = sq[m];
+            if (p < ph[m]) sq[m] = q1 = -q1;
+            ph[m] = p;
+            c = tm ? hs_tat(T, p, U2F * idt) : p + pre < win ? hs_corr(p + pre, kx, x0, bk) : 0.f;
+            out[i] = y + gl * (wg * (1.f - 2.f * ((float)p * U2F) + c) + sg * (float)q1 * ((int32_t)p < 0 ? 1.f - c : 1.f + c));
+        }
+        for (j = 0; j < n; j++) { v->hs_ph[o][j] = ph[j]; if (sq[j] > 0) par |= 1u << j; }
+        v->hs_par[o] = (uint16_t)((v->hs_par[o] & ~((1u << n) - 1u)) | par);
         return;
     }
     for (i = 0; i < SY_BLOCK; i++) out[i] = 0.f;

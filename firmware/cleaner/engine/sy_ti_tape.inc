@@ -34,7 +34,11 @@
 #define TD_N SY_DELAY_FRAMES
 #define TD_BUF (td_s->dl_buf)
 #define TD_GET(i) ((float)TD_BUF[i] * (1.f / DL_SCALE))
+#ifdef SY_TI_TDR                        /* (1.0.17: in the RAM code, as SY_TI_FBR) */
+#define TD_FN SY_FXR static __attribute__((noinline))
+#else
 #define TD_FN static __attribute__((noinline))
+#endif
 #define TI_TD_CALL(s, l, r) SY_FAR(ti_tape)(s, l, r)
 static sy_synth *td_s;                  /* (part A: set by ti_tape) */
 #else
@@ -73,6 +77,9 @@ static int ti_tape_still(void)
 #endif
     return 1;
 }
+#ifdef SY_TI_TDR
+SY_FXR
+#endif
 static inline float td_rd(float d)      /* the loop d frames ago, by four points (Lagrange): a round of the loop keeps its top */
 {
     const int di = (int)d;
@@ -125,7 +132,7 @@ TD_FN void ti_tape(sy_synth *s, float *l, float *r)
         kq = 1.f / q;
         if (q < 0.5f) {                 /* two real corners, fc / rr and fc x rr (rr + 1 / rr = 1 / Q): one pole each, so
                                          * that a corner may lie above half the rate (the centre goes to 480 kHz) */
-            const float rr = 0.5f * (kq + sy_sqrt(kq * kq - 4.f)), fh = fc / rr * s->ifs, fl = fc * rr * s->ifs;
+            const float rr = 0.5f * (kq + SY_FAR(sy_sqrt)(kq * kq - 4.f)), fh = fc / rr * s->ifs, fl = fc * rr * s->ifs;
             wide = 1; ng = 1.f + 1.f / (rr * rr);
             if (fh > 0.2f) hd = 1.f / (6.2831853f * fh);                      /* far above: the slope alone */
             else hk = sy_tanpi(fh) / (1.f + sy_tanpi(fh));

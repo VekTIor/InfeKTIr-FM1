@@ -2363,21 +2363,21 @@ function synth(amp, phs, n = 2048, top = 64) {
   for (let h = 1; h <= top; h++) if (amp[h - 1]) for (let i = 0; i < n; i++) y[i] += amp[h - 1] * Math.sin(2 * Math.PI * (h * i / n + phs[h - 1]));
   return y;
 }
-function harmonics(x0) {                 // a cycle -> 64 harmonics (y = sum a sin 2 pi (n t + phase)), the peak at 1
+function harmonics(x0, H = 64) {                 // a cycle -> 64 harmonics (y = sum a sin 2 pi (n t + phase)), the peak at 1
   const N = x0.length;
   if (N < 4) throw new Error("a cycle of " + N + " samples is too short");
   const mean = x0.reduce((a, b) => a + b, 0) / N, x = x0.map((v) => v - mean);
   const cs = new Float64Array(N), sn = new Float64Array(N);
   for (let k = 0; k < N; k++) { cs[k] = Math.cos(2 * Math.PI * k / N); sn[k] = Math.sin(2 * Math.PI * k / N); }
-  const amp = new Float64Array(64), phs = new Float64Array(64);
-  const top = Math.min(64, Math.floor(N / 2) - (N % 2 === 0 ? 1 : 0));   // (an even length's last bin is no sine)
+  const amp = new Float64Array(H), phs = new Float64Array(H);
+  const top = Math.min(H, Math.floor(N / 2) - (N % 2 === 0 ? 1 : 0));   // (an even length's last bin is no sine)
   for (let n = 1; n <= top; n++) {     // the DFT's bins 1..64 over the whole cycle: exact at any length
     let re = 0, im = 0;
     for (let k = 0, j = 0; k < N; k++, j = (j + n) % N) { re += x[k] * cs[j]; im -= x[k] * sn[j]; }
     amp[n - 1] = 2 * Math.hypot(re, im) / N;
     phs[n - 1] = (((Math.atan2(im, re) / (2 * Math.PI) + 0.25) % 1) + 1) % 1;
   }
-  const pk = synth(amp, phs).reduce((a, v) => Math.max(a, Math.abs(v)), 0);
+  const pk = synth(amp, phs, 2048, H).reduce((a, v) => Math.max(a, Math.abs(v)), 0);
   if (!(pk > 1e-12)) throw new Error("the cycle is silent (or DC only)");
   return { amp: amp.map((v) => v / pk), phs, pk };   // (pk: the 64 harmonics' own peak, before that)
 }
@@ -4389,6 +4389,36 @@ const bk = (() => {
     }
     return r;
   }
+  // (1.0.16) the record of 127 harmonics in the same 140 bytes, byte 11 = C9 (sy_waves.c uw_harm): bits, the low ones
+  // first, through bytes 0-9 and 12-139: 8 and 8 for the ceilings of harmonics 33-64 and 65-127 (-0.5 dB a step), then a
+  // harmonic at a time its level (0 none) and phase: 1-32 in 7 bits (0.6 dB a step) and 5, 33-64 in 5 (1.5 dB) and 5,
+  // 65-127 in 4 (2.5 dB) and 2; 0 dB is an amplitude of 2. The trim: the peak of the wave as the FM-1 will sum it (256
+  // points, the values as packed) x the table's own
+  function wtlRec127(hm, peak) {
+    const r = new Uint8Array(WTL.REC), dB = Array.from(hm.amp, (a) => (a > 0 ? 20 * Math.log10(a / 2) : -999));
+    let acc = 0, nb = 0, at = 0;
+    const put = (v, w) => { acc |= v << nb; nb += w; while (nb >= 8) { r[at] = acc & 255; if (++at === 10) at = 12; acc >>= 8; nb -= 8; } };
+    const G = [[1, 32, 7, 0.6, 5, 0], [33, 64, 5, 1.5, 5, 0], [65, 127, 4, 2.5, 2, 0]];
+    for (const g of G.slice(1)) {
+      const c = Math.max(0, Math.min(255, Math.floor(-2 * Math.max(...dB.slice(g[0] - 1, g[1])))));
+      g[5] = -0.5 * c; put(c, 8);
+    }
+    const a = new Float64Array(127), q = new Float64Array(127);
+    for (const [n0, n1, lb, step, pb, top] of G) for (let n = n0; n <= n1; n++) {
+      const m = (1 << lb) - 1, l = Math.max(0, Math.min(m, Math.round(m + (dB[n - 1] - top) / step)));
+      const f = Math.round(hm.phs[n - 1] * (1 << pb)) & ((1 << pb) - 1);
+      put(l, lb); put(f, pb);
+      a[n - 1] = l ? 2 * 10 ** ((top - step * (m - l)) / 20) : 0; q[n - 1] = f / (1 << pb);
+    }
+    if (nb) put(0, 8 - nb);
+    const pk = WV.synth(a, q, 256, 127).reduce((x, v) => Math.max(x, Math.abs(v)), 0);
+    const trim = wtlTrim({ pk: pk * hm.pk }, peak);
+    r[10] = (trim < -10.5 ? Math.max(-128, -100 + Math.round((trim + 10) / 2)) : Math.round(Math.max(-10, Math.min(12.7, trim)) * 10)) & 0xFF;   // (under -10 dB: steps of 2)
+    r[11] = 0xC9;
+    return r;
+  }
+  // whether the FM-1 connected takes them: InfeKTIr-FM1 1.0.16 on (its identity FM-1_2005 XXYYZZ)
+  const wtl127 = () => { const m = /FM-1_2005(\d{6})/.exec(DEV.id && DEV.id.text || ""); return !!m && +m[1] >= 10016; };
   const wtlMsg = (cmd, fi, body = []) => {
     const b = [cmd, fi >> 7, fi & 0x7F, ...body];
     return Uint8Array.from([0xF0, 0x7D, 0x49, 0x58, ...b, ...(cmd === 3 ? [b.reduce((x, y) => x + y, 0) & 0x7F] : []), 0xF7]);
@@ -4409,16 +4439,19 @@ const bk = (() => {
     });
     try { const r = await L.ask(wtlMsg(4, fi), wtlAck(fi), ACK_MS); return r && r.args[2] === 0 ? got : null; } finally { off(); }
   }
-  function wtlDirParse(r) {                // (r: the three list records, one after another)
+  function wtlDirParse(r, hi = true) {                // (r: the three list records, one after another)
     const d = new Map();
     // ("D2" from 1.0.15: the frames' levels are the tables' own, wtlTrim. An older list, "D1", counts as empty: its
     // tables all have the same peak, so the next upload sends them again from the start)
-    if (r && r[0] === 0x44 && r[1] === 0x32) for (let k = 0; k < r[2] && 6 + 4 * k < r.length; k++) d.set(r[3 + 4 * k], { base: r[4 + 4 * k] | r[5 + 4 * k] << 8, n: r[6 + 4 * k] });
+    // ("D3" from 1.0.16: frames of 127 harmonics. A firmware from then on finds an older "D2" and has its tables written
+    // again where they are, wtlFresh; an older firmware cannot play a "D3": empty)
+    if (r && r[0] === 0x44 && (r[1] === 0x32 || (r[1] === 0x33 && hi))) for (let k = 0; k < r[2] && 6 + 4 * k < r.length; k++) d.set(r[3 + 4 * k], { base: r[4 + 4 * k] | r[5 + 4 * k] << 8, n: r[6 + 4 * k] });
+    d.old = !!hi && d.size > 0 && r[1] === 0x32;
     return d;
   }
-  function wtlDirBuild(d) {
+  function wtlDirBuild(d, hi = false) {
     const r = new Uint8Array(3 * WTL.REC);
-    r[0] = 0x44; r[1] = 0x32; r[2] = d.size;
+    r[0] = 0x44; r[1] = hi ? 0x33 : 0x32; r[2] = d.size;
     [...d].forEach(([t, v], k) => { r[3 + 4 * k] = t; r[4 + 4 * k] = v.base & 0xFF; r[5 + 4 * k] = v.base >> 8; r[6 + 4 * k] = v.n; });
     return r;
   }
@@ -4429,11 +4462,11 @@ const bk = (() => {
       if (!p) { WTL.dir = null; return null; }
       r.set(p, k * WTL.REC);
     }
-    WTL.dir = wtlDirParse(r); WTL.link = L;
+    WTL.dir = wtlDirParse(r, wtl127()); WTL.link = L;
     return WTL.dir;
   }
   async function wtlDirWrite(L, d) {
-    const r = wtlDirBuild(d);
+    const r = wtlDirBuild(d, wtl127() && !d.old);
     let ok = true;
     for (let k = 0; k < 3; k++) ok = (await wtlWrite(L, WTL.DIR + k, r.subarray(k * WTL.REC, (k + 1) * WTL.REC))) && ok;
     return (await sendTix(L, null, 0x7E, 0)) && ok;
@@ -4445,13 +4478,41 @@ const bk = (() => {
     const s = new Int16Array(buf);
     return Array.from({ length: Math.min(e.n, Math.floor(s.length / e.len)) }, (_, k) => s.subarray(k * e.len, (k + 1) * e.len));
   }
+  async function wtlPut(L, t, base, n, fr) {   // n frames of table t from frame base on: false when one is not taken
+    for (let j = 0; j < n; j++) {
+      const k = fr.length === 1 ? 0 : Math.round(j * (fr.length - 1) / (n - 1)), x = Array.from(fr[k], (v) => v / 32768);
+      let rec;
+      try {
+        if (wtl127()) rec = wtlRec127(WV.harmonics(x, 127), WTL.pack.t[t].peak);
+        else { const hm = WV.harmonics(x); rec = wtlRec(hm.amp, hm.phs, "T" + t + " " + (j + 1) + "/" + n, wtlTrim(hm, WTL.pack.t[t].peak)); }
+      } catch (_) { rec = new Uint8Array(WTL.REC); rec[11] = 0xC8; }       // (a silent frame: none, the FM-1 plays a sine there)
+      if (!(await wtlWrite(L, base + j, rec))) { log("Wavetables: the FM-1 did not take a frame of table " + t); return false; }
+    }
+    return true;
+  }
+  async function wtlFresh(L) {             // the tables there from before 1.0.16 written again in place: the patches on them stay right
+    const dir = WTL.dir;
+    if (!dir || !dir.old || !WTL.pack) return;
+    const has = [...dir].filter(([t]) => WTL.pack.t[t]);
+    if (has.length < dir.size) return;     // (some are of another file: all stay as they are)
+    let k = 0;
+    for (const [t, v] of has) {
+      st.say("b_ext_sending", { k: ++k, n: has.length });
+      const fr = await wtlFrames(WTL.pack.t[t]);
+      if (!fr.length || !(await wtlPut(L, t, v.base, v.n, fr))) return;
+    }
+    dir.old = false;
+    if (!(await wtlDirWrite(L, dir))) { dir.old = true; return; }
+    log("Wavetables: " + has.length + " table(s) on the FM-1 written again with 127 harmonics");
+  }
   async function wtlEnsure(L, list) {      // the tables of these singles on the FM-1, as far as there is room
     const want = [...new Set(list.map((s) => s.wtl).filter((t) => t != null))];   // (s.wtl: the table osc 1 plays, or else osc 2: tiMap)
     if (!want.length) return;
     if ((!WTL.dir || WTL.link !== L) && !(await wtlDirRead(L))) return;   // (none: this firmware has no table oscillator)
     const dir = WTL.dir;
-    if (!WTL.pack && want.some((t) => !dir.has(t))) { log("Wavetables: loading the example set"); await wtlExample(); }
+    if (!WTL.pack && (dir.old || want.some((t) => !dir.has(t)))) { log("Wavetables: loading the example set"); await wtlExample(); }
     if (!WTL.pack) { if (want.some((t) => !dir.has(t))) log("Wavetables: no file loaded, " + want.filter((t) => !dir.has(t)).length + " table(s) not on the FM-1: those patches play the classic oscillator"); return; }
+    await wtlFresh(L);
     const add = want.filter((t) => !dir.has(t) && WTL.pack.t[t]);
     if (!add.length) return;
     let used = wtlUsed(dir), wrote = 0;
@@ -4461,15 +4522,7 @@ const bk = (() => {
       if (!fr.length) continue;
       if (used + n > WTL.DIR) { log("Wavetables: no room left on the FM-1 for table " + t + " and those after it"); break; }
       st.say("b_ext_sending", { k: wrote + 1, n: add.length });
-      for (let j = 0; j < n; j++) {
-        const k = fr.length === 1 ? 0 : Math.round(j * (fr.length - 1) / (n - 1));
-        let rec;
-        try {
-          const hm = WV.harmonics(Array.from(fr[k], (v) => v / 32768));
-          rec = wtlRec(hm.amp, hm.phs, "T" + t + " " + (j + 1) + "/" + n, wtlTrim(hm, WTL.pack.t[t].peak));
-        } catch (_) { rec = new Uint8Array(WTL.REC); }       // (a silent frame: none, the FM-1 plays a sine there)
-        if (!(await wtlWrite(L, used + j, rec))) { log("Wavetables: the FM-1 did not take a frame of table " + t); return; }
-      }
+      if (!(await wtlPut(L, t, used, n, fr))) return;
       dir.set(t, { base: used, n }); used += n; wrote++;
     }
     if (wrote) {
@@ -4506,7 +4559,7 @@ const bk = (() => {
     WTL.dir = ok ? new Map() : null; WTL.link = self.link;
     if (ok) wtlShow(); else $w("wtdev").textContent = "the FM-1 did not take it";
   };
-  self.wtl = { WTL, wtlEnsure, wtlData, wtlDirParse, wtlDirBuild, wtlMsg };
+  self.wtl = { WTL, wtlEnsure, wtlData, wtlDirParse, wtlDirBuild, wtlMsg, wtlRec, wtlRec127, wtlTrim };
   // (1.0.15) the example set, wavetables/example.json beside the page: by its button, or by an upload whose patches need
   // tables with no file loaded (wtlEnsure). A page opened from the disk cannot read a file beside it: the site's then
   const EXAMPLE = "wavetables/example.json", EXAMPLE_SITE = "https://vektior.github.io/InfeKTIr-FM1/" + EXAMPLE;
@@ -4532,7 +4585,13 @@ const bk = (() => {
     })().finally(() => { exRun = null; $w("wtexample").disabled = false; });
     return exRun;
   }
-  $w("wtexample").onclick = () => { wtlExample(); };
+  $w("wtexample").onclick = async () => {
+    if (!(await wtlExample()) || busy || !self.link || !wtl127()) return;
+    busy = true;                           // (tables on the FM-1 from before 1.0.16: written again at once)
+    try { if ((WTL.dir && WTL.link === self.link) || (await wtlDirRead(self.link))) { await wtlFresh(self.link); wtlShow(); } }
+    catch (e) { log("Wavetables: " + (e && e.message || e)); }
+    finally { busy = false; }
+  };
   self.wtl.wtlExample = wtlExample;
   $w("wtpack").onchange = async (e) => {
     const f = e.target.files[0];
@@ -5119,7 +5178,8 @@ const org = (() => {
     }
     return out;
   }
-  const itemOf = (s, file) => item(s.data, s.x, { conv: !!s.conv, notes: s.notes || null, src: file, tix: s.tix || null, tags: s.tags || null });
+  const itemOf = (s, file) => item(s.data, s.x, { conv: !!s.conv, notes: s.notes || null, src: file, tix: s.tix || null, tags: s.tags || null,
+                                                       wtl: s.wtl == null ? null : s.wtl, wtlo: s.wtlo | 0, wtlm: s.wtlm | 0, wtls: s.wtls | 0 });   // (its table: bk.wtl)
   function groups(singles) {             // by bank byte when the same program comes in more than one bank
     const by = new Map();
     for (const s of singles) { if (!by.has(s.bank)) by.set(s.bank, []); by.get(s.bank).push(s); }
@@ -5328,6 +5388,11 @@ const org = (() => {
     let failed = null, written = 0;
     const total = banks.reduce((n, b) => n + DB.banks[b].pending.size, 0);
     prog(0, total);
+    // (2026-12-24) the tables these patches play first, as a bank upload in the panel above does; a patch whose table is
+    // there goes out pointed at it. One read from the FM-1 names no table (wtl none): its bytes point at its frames already
+    try { await bk.wtl.wtlEnsure(L, banks.flatMap((b) => changesOf(b).map(([, it]) => it).filter((it) => it && it.wtl != null))); }
+    catch (e) { log("Wavetables: " + (e && e.message || e)); }      // (a table file that cannot be read: those patches play the classic oscillator)
+    const bytesOf = (it) => (it.wtl == null ? it.data : bk.wtl.wtlData(it));
     for (const b of banks) {
       const ops = changesOf(b), B = dLetter(b), done = [];
       const armed = await L.ask(BK.buMsg(BU.ARM, b, ops.length >> 7, ops.length), (r) => r.cmd === BU.R_ARM, ACK_MS);
@@ -5339,8 +5404,8 @@ const org = (() => {
         let r;
         if (it) {
           const want = (r) => r.cmd === BU.R_ACK && r.args[0] === s;
-          r = await L.ask(BK.buildSingle(it.data, s), want, ACK_MS);
-          if (!r) r = await L.ask(BK.buildSingle(it.data, s), want, ACK_MS);
+          r = await L.ask(BK.buildSingle(bytesOf(it), s), want, ACK_MS);
+          if (!r) r = await L.ask(BK.buildSingle(bytesOf(it), s), want, ACK_MS);
         } else {
           const want = (r) => r.cmd === OP.R_CLEAR && r.args[0] === s;
           r = await L.ask(BK.buMsg(OP.CLEAR, s), want, ACK_MS);
@@ -5366,7 +5431,7 @@ const org = (() => {
       if (!e) { failed = failed || t("b_noend"); break; }
       if (e.args[3] === 3) { failed = failed || t("b_flashfail"); break; }
       for (const [s, it] of done) {      // (written: what the FM-1 holds now)
-        DB.banks[b].slots[s] = it ? { name: it.name, data: it.data, x: it.x, tix: it.tix || null } : null;
+        DB.banks[b].slots[s] = it ? { name: it.name, data: bytesOf(it), x: it.x, tix: it.tix || null } : null;
         DB.banks[b].pending.delete(s);
       }
       log(t("org_log_written", { bank: B, n: done.length }));

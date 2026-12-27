@@ -93,7 +93,12 @@ typedef struct {
 typedef struct {
     float tab[SY_WAVE_LEVELS][SY_WAVE_N + 1];
     int16_t id;                         /* the wave in it, -1 none */
+#ifdef SY_TI_WTL
+    int8_t stale;                       /* 1: its wave's bank record changed, to build again (sy_waves_stale) */
+    uint8_t hi;                         /* 1: its levels hold SY_WT_LVL harmonics (a frame of 127) */
+#else
     int16_t stale;                      /* 1: its wave's bank record changed, to build again (sy_waves_stale) */
+#endif
 #ifdef SY_TI_WTL
     uint16_t xk;                        /* the table oscillator's model the wave was made for (synth.c WTL_XK), 0 the wave itself */
 #endif

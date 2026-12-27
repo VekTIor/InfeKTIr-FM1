@@ -92,8 +92,7 @@ def version_of(product):
 
 def brand(html, logo):
     """InfeKTIr-FM1's look on the page as made: every colour written in it (#rgb, #rrggbb, rgb()/rgba() with
-    numbers) whose hue is the original's red goes to the fork's blue (hue 205 degrees, its lightness and saturation
-    kept), every near-grey takes a navy cast (the logo's ground); the header's logo and the title are the fork's.
+    numbers) goes to the owner's palette (below); the header's logo and the title are the fork's.
     Ambers and greens (warnings, the good state) stay. The texts keep the firmware's USB name: the page finds the
     port by it."""
     import base64
@@ -101,13 +100,24 @@ def brand(html, logo):
     import io
     import re
 
+    # (1.0.17) the owner's palette: 282828 383838 585858 6F6F6F 888888 A8A8A8 C8C8C8 E8E8E8, B8B8C8 E8E8F8 (cool), 585050.
+    # The original's greys by their lightness onto its greys, its reds onto the cool ones (dark reds: the dark greys)
+    GREY = ((0, 0x08), (.03, 0x12), (.07, 0x18), (.086, 0x20), (.123, 0x28), (.16, 0x30), (.19, 0x38), (.285, 0x58),
+            (.47, 0x90), (.66, 0xA8), (.86, 0xC8), (.93, 0xE8), (1, 0xFF))
+    ACC = ((0, (0x12, 0x12, 0x12)), (.07, (0x1C, 0x1C, 0x1C)), (.14, (0x38, 0x38, 0x38)), (.2, (0x58, 0x58, 0x58)),
+           (.3, (0x88, 0x88, 0x88)), (.38, (0xB8, 0xB8, 0xC8)), (.42, (0xB8, 0xB8, 0xC8)), (.57, (0xE8, 0xE8, 0xF8)), (1, (0xF8, 0xF8, 0xFF)))
+
+    def ramp(t, x, f):
+        for (x0, y0), (x1, y1) in zip(t, t[1:]):
+            if x <= x1:
+                return f(y0, y1, (x - x0) / (x1 - x0))
+
     def turn(r, g, b):
         h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
         if s > 0.25 and (h < 0.06 or h > 0.94):          # the reds
-            r2, g2, b2 = colorsys.hls_to_rgb(205 / 360, l, min(s, 0.95))
-            return round(r2 * 255), round(g2 * 255), round(b2 * 255)
-        if s <= 0.25 and l < 0.5:                         # the dark greys: navy
-            return round(r * 0.62), round(g * 0.92), min(255, round(b * 1.45 + 4))
+            return ramp(ACC, l, lambda p, q, k: tuple(round(u + (v - u) * k) for u, v in zip(p, q)))
+        if s <= 0.25 and 0 < l < 1:                       # the greys (black and white, the shadows and lights, stay)
+            return (ramp(GREY, l, lambda p, q, k: round(p + (q - p) * k)),) * 3
         return r, g, b
 
     def hexc(m):
@@ -129,6 +139,15 @@ def brand(html, logo):
     im.save(buf, 'PNG', optimize=True)
     img = (f'<img class="logo" width="{im.width}" height="{im.height}" alt="InfeKTIr-FM1" style="mix-blend-mode: lighten" '
            f'src="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}">')
+    # writing on the accent is dark now that the accent is light; what says "wrong" keeps a colour of its own (soft red)
+    KEEP = '#e79a92'
+    for old, new, n in (('--on-red: #fff;', '--on-red: #282828;', 1), ('--bad: #ff5d52;', '--bad: @KEEP@;', 1),
+                        ('color: #fff; background: linear-gradient(180deg, #f2333a, #b30d14)',
+                         'color: #282828; background: linear-gradient(180deg, #f2333a, #b30d14)', 2)):
+        assert html.count(old) == n, (old, html.count(old))
+        html = html.replace(old, new)
+    cut = html.index('<img class="logo"')
+    end = html.index('>', cut) + 1
     parts = [html[:cut], html[end:]]
     for k in (0, 1):                                      # (colours only outside the embedded data: none has a '#', but
         p = parts[k]                                      # the firmware's base64 has no "rgb(" either; kept apart anyway)
@@ -136,6 +155,12 @@ def brand(html, logo):
         p = re.sub(r'\b(rgba?)\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})', rgbc, p)
         parts[k] = p
     html = parts[0] + img + parts[1]
+    html = html.replace('@KEEP@', KEEP)
+    kofi = 'href="https://ko-fi.com/j0kerpack"'            # (the fork's own page; the original's is in the README)
+    assert html.count(kofi) == 1
+    html = html.replace(kofi, 'href="https://ko-fi.com/vektior"')
+    i = html.index('</style>')                             # (the page's own style: the first)
+    html = html[:i] + (HERE / 'infektir_theme.css').read_text() + html[i:]
     by = '<span class="byline" aria-hidden="true">j0kerpack\'s</span>'      # (the original's byline over its logo: the
     assert html.count(by) == 1                                              # fork's logo has its own; the credit
     html = html.replace(by, '')                                             # goes to the footer instead)
@@ -153,20 +178,49 @@ def brand(html, logo):
                         ('  if (v.family) return NAME + " " + (v.version || t("d_dev"));',
                          '  if (v.family) return id.text.startsWith(FW.ID_PREFIX) ? NAME + " " + (v.version || t("d_dev")) : v.version ? "InfeKt-FM1 " + v.version : NAME + " (before 1.0.10)";', 1),
                         ('<h1 class="sr">InfeKt-FM1</h1>', '<h1 class="sr">InfeKTIr-FM1</h1>', 1),
-                        ('kofiwhy: "Want to support this project? Want more synths?"', 'kofiwhy: "Want to support these projects?"', 1),
+                        ('kofiwhy: "Want to support this project? Want more synths?"', 'kofiwhy: "Want to support InfeKTIr-FM1?"', 1),
                         ('kofiwhy: "Du m\u00f6chtest dieses Projekt unterst\u00fctzen? Mehr Synths?"', 'kofiwhy: "Du m\u00f6chtest diese Projekte unterst\u00fctzen?"', 1),
                         ('"InfeKt_', '"InfeKTIr_', 0)):                         # (the files it saves)
         assert not n or html.count(old) == n, old
         html = html.replace(old, new)
     # (the owner's page: no Editor tab, no Guide tab, English alone. The elements stay, hidden, for the code that
     # names them; the tabs' list is the three left, so nothing shows the two panels)
-    for old, new in (('const TABS = ["install", "waves", "patches", "editor", "guide"];', 'const TABS = ["install", "waves", "patches"];'),
+    for old, new in (('const TABS = ["install", "waves", "patches", "editor", "guide"];', 'const TABS = ["install", "waves", "patches", "live"];'),
                      ('class="tab" id="tab-editor"', 'class="tab" id="tab-editor" hidden'),
                      ('class="tab" id="tab-guide"', 'class="tab" id="tab-guide" hidden'),
                      ('class="plain small lang" id="lang"', 'class="plain small lang" id="lang" hidden'),
                      ('let lang = store.get("infekt.lang") === "de" ? "de" : "en";', 'let lang = "en";')):
         assert html.count(old) == 1, old
         html = html.replace(old, new)
+    # (1.0.17) the Live tab: live.html beside the page (fm1/build_live.sh), loaded when the tab is first opened; its sound
+    # pauses while another tab is shown. Without the file (the page alone on a disk) a word and the site's address
+    m = re.search(r'    <button type="button" role="tab" class="tab" id="tab-patches"[^\n]*\n', html)
+    html = html[:m.end()] + '    <button type="button" role="tab" class="tab" id="tab-live" aria-controls="panel-live">Live</button>\n' + html[m.end():]
+    live = '''<section class="tabpanel" role="tabpanel" id="panel-live" aria-labelledby="tab-live" tabindex="0" hidden>
+  <p class="livenote" id="live-wait" role="status">Loading the live demo \u2026</p>
+  <iframe id="live-frame" title="InfeKTIr-FM1 live demo" allow="autoplay" hidden></iframe>
+</section>
+<script>
+(() => {
+  const p = document.getElementById("panel-live"), f = document.getElementById("live-frame"), w = document.getElementById("live-wait");
+  const post = (m) => { if (f.src) f.contentWindow.postMessage({ infektirLive: m }, "*"); };
+  let up = false;
+  new MutationObserver(() => {
+    if (p.hidden) { post("hide"); return; }
+    if (f.src) { post("show"); return; }
+    f.src = "live.html";
+    setTimeout(() => { if (!up) w.innerHTML = 'The live demo needs live.html beside this page. <a href="https://vektior.github.io/InfeKTIr-FM1/#live" target="_blank" rel="noopener">Open it on the site</a>.'; }, 8000);
+  }).observe(p, { attributes: true, attributeFilter: ["hidden"] });
+  addEventListener("message", (e) => {
+    if (e.source !== f.contentWindow || !e.data || e.data.infektirLive !== "size") return;
+    if (!up) { up = true; w.hidden = true; f.hidden = false; post("show"); }
+    if (e.data.h > 100) f.style.height = e.data.h + 4 + "px";
+  });
+})();
+</script>
+'''
+    m = html.index('<section class="tabpanel" role="tabpanel" id="panel-patches"')
+    html = html[:m] + live + html[m:]
     html = html.replace('A\u2013F', 'A\u2013D')              # (four banks: the texts' "A-F")
     # (the fork's own words where the original's name its versions, its shimmer or what this firmware does not have:
     # the English text of a key, the second of its two, de then en)
@@ -185,12 +239,96 @@ def brand(html, logo):
             ('x_help_compat', 'Compatible: the classic single format (256 bytes) alone \u00b7 the extra TI settings '
                               '(Envelope 3 and 4, the further modulation slots) are not saved.'),
             ('x_compatwarn', 'Compatible: without the extra TI settings (Envelope 3 and 4, the further modulation slots).'),
+            # (the sounds put on after an install: sounds_js below)
+            ('factwarn', ''), ('facthas', ''),
+            ('factgo', 'Put sounds on the FM-1'), ('factask', 'Put these sounds in the first empty bank of the FM-1? Nothing stored is overwritten.'),
+            ('fact_prog', 'Sounds: bank {bank} {k}/{n}'), ('fact_done', 'Done.'), ('fact_doneonly', 'Done.'),
+            ('fact_fail', 'Firmware installed, the sounds not ({why}). Later: \\"Put sounds on the FM-1\\".'),
+            ('fact_failonly', 'The sounds were not put on ({why}).'), ('w_banks', 'Sounds'),
             ('x_tag_drop', 'no TI extras')):
         ms = list(re.finditer(r'\b' + key + r': "((?:[^"\\]|\\.)*)"', html))
         assert len(ms) == 2, (key, len(ms))
         html = html[:ms[1].start(1)] + new + html[ms[1].end(1):]
+    html = sounds(html)
     assert html.count('<title>InfeKt-FM1</title>') == 1
     return html.replace('<title>InfeKt-FM1</title>', '<title>InfeKTIr-FM1</title>')
+
+
+def sounds(html):
+    """(1.0.17) After an install: the demo sounds (the default), the player's own file, or nothing. In place of the original's
+    factory banks, which replaced banks A and B: only empty banks are written here. An FM-1 that holds patches is left as
+    it is after an update; the button puts the sounds in its first empty bank."""
+    def cut(a, b, new):
+        nonlocal html
+        assert html.count(a) == 1, a
+        i = html.index(a)
+        html = html[:i] + new + html[html.index(b, i):]
+
+    def one(a, b):
+        nonlocal html
+        assert html.count(a) == 1, (a, html.count(a))
+        html = html.replace(a, b)
+    cut('      <div id="i-factopt" hidden>', '      <div id="i-wavesopt" hidden>', '''      <div id="i-factopt" hidden>
+        <fieldset class="sndopt"><legend>Sounds after installing</legend>
+          <p class="opt"><input type="radio" name="i-snd" id="i-fact" value="demo" checked><label for="i-fact">8 demo sounds (the ones in the Live tab)</label></p>
+          <p class="opt"><input type="radio" name="i-snd" id="i-sndown" value="own"><label for="i-sndown">My own patches</label>
+            <button type="button" class="plain small" id="i-sndpick">Choose .syx / .mid</button><input type="file" id="i-sndfile" accept=".syx,.mid,.midi,.bin" hidden> <span class="small" id="i-sndname"></span></p>
+          <p class="opt"><input type="radio" name="i-snd" id="i-sndno" value="no"><label for="i-sndno">Nothing</label></p>
+          <p class="small">Only empty banks are filled. Patches already on your FM-1 are never overwritten.</p>
+        </fieldset>
+      </div>
+''')
+    one('const factOn = () => !!FACT && !$i("factopt").hidden && $i("fact").checked;', '''let sndOwn = null;                       /* the player's own file: { name, list } */
+const sndWhat = () => ($i("sndno").checked ? "no" : $i("sndown").checked && sndOwn ? "own" : "demo");
+const sndDemo = () => FACT[0].slots.filter((s) => s);
+$i("sndpick").addEventListener("click", () => $i("sndfile").click());
+$i("sndown").addEventListener("change", () => { if (!sndOwn) $i("sndfile").click(); });
+$i("sndfile").addEventListener("cancel", () => { if (!sndOwn) $i("fact").checked = true; });
+$i("sndfile").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) { if (!sndOwn) $i("fact").checked = true; return; }
+  let list = [];
+  try { list = BK.parseFile(new Uint8Array(await f.arrayBuffer()), f.name).singles.filter((s) => s.ok); } catch (_) { /* said below */ }
+  sndOwn = list.length ? { name: f.name, list } : null;
+  $i("sndname").textContent = list.length ? `${f.name}: ${list.length} patches` : `${f.name}: no patches found`;
+  (list.length ? $i("sndown") : $i("fact")).checked = true;
+});
+const factOn = () => !!FACT && !$i("factopt").hidden && sndWhat() !== "no";''')
+    # the run: what it says at its end comes from the write
+    one('    const total = FACT.reduce((n, B) => n + B.slots.filter((x) => x).length, 0);\n', '''    const own = sndWhat() === "own", list = own ? sndOwn.list : sndDemo(), total = Math.max(1, list.length);
+''')
+    one('org.writeFactory(FACT, (b, k, n) => {', 'org.writeSounds(list, { own, after, name: own ? sndOwn.name : "InfeKTIr_demo.syx" }, (b, k, n) => {')
+    one('    sayFn(() => t(after ? "fact_done" : "fact_doneonly"));\n    iLog("factory banks: written and read back");\n',
+        '    sayFn(() => (after ? "Firmware installed. " : "") + r.said);\n    iLog("sounds: " + r.said);\n')
+    html = html.replace('iLog(`factory banks: bank ', 'iLog(`sounds: bank ').replace('iLog("factory banks: " + ', 'iLog("sounds: " + ')
+    one('  // the factory banks (FACT: [{bank, name, file, slots}]) into the FM-1', '''  // (InfeKTIr 1.0.17) singles into the FM-1's empty banks, in order from slot 1, by the write above; nothing stored is touched.
+  // o.own: the player's file, more than 128 go on in the next empty bank; else the demo sounds: after an install only onto an
+  // FM-1 without any patch, by the button into the first empty bank, and not twice
+  async function writeSounds(list, o, onSlot) {
+    if (busy) return { ok: false };
+    const L = await link();
+    if (!L) return { ok: false };
+    if (!(await readBanks())) return { ok: false };
+    const nb = nbanks(), has = (b) => DB.banks[b].slots.some((x) => x) || DB.banks[b].pending.size > 0;
+    const all = [...Array(nb).keys()], free = all.filter((b) => !has(b)), abc = (l) => l.map(dLetter).join(", ");
+    if (!o.own) {
+      const names = new Set(all.flatMap((b) => DB.banks[b].slots.filter((x) => x).map((x) => x.name.trim())));
+      if (list.every((s) => names.has(s.name.trim()))) return { ok: true, said: "The demo sounds are on your FM-1 already." };
+      if (o.after && free.length < nb) return { ok: true, said: `Your FM-1 has patches in bank ${abc(all.filter(has))}: left as they are, no demo sounds added.` };
+    }
+    if (!free.length) return { ok: false, why: "no empty bank left: use the Patches tab to choose the place" };
+    const put = list.slice(0, free.length * 128), used = free.slice(0, Math.ceil(put.length / 128));
+    put.forEach((s, i) => DB.banks[used[i >> 7]].pending.set(i & 127, itemOf(s, o.name)));
+    render();
+    const r = await write({ banks: used, quiet: true, onSlot });
+    if (!r.ok) { used.forEach((b) => DB.banks[b].pending.clear()); render(); return r; }
+    const left = list.length - put.length;
+    return { ...r, said: `${o.own ? put.length + " of your patches" : "The " + put.length + " demo sounds"} are in bank ${abc(used)}` + (put.length <= 128 ? ` (${dLetter(used[0])}001 to ${dLetter(used[0])}${String(put.length).padStart(3, "0")}).` : ".")
+                         + (left ? ` No room for the other ${left}.` : "") };
+  }
+  // the factory banks (FACT: [{bank, name, file, slots}]) into the FM-1''')
+    one('rename, write, writeFactory,', 'rename, write, writeFactory, writeSounds,')
+    return html
 
 
 def main():
@@ -201,6 +339,7 @@ def main():
     ap.add_argument('--boot', help="m-bootloader's package (an FM-1_099 package)")
     ap.add_argument('--boot-license', help="m-bootloader's licence text, shown on the page when it is embedded")
     ap.add_argument('--template', default=str(HERE / 'infekt-fm1.html'))
+    ap.add_argument('--demo', metavar='live_demo.json', help='the demo sounds (make_demo.mjs) offered with the install (--brand infektir)')
     ap.add_argument('--factory', nargs=2, metavar=('A.syx', 'B.syx'), help='the factory banks for banks A and B')
     ap.add_argument('--waves', metavar='DIR', help="Sete's wavetables: a folder of 'Wave NN.wav' (and 'Read me.txt')")
     ap.add_argument('--synth', action='store_true', help='the sound in the browser (the engine as WebAssembly)')
@@ -208,7 +347,7 @@ def main():
     ap.add_argument('--lang', choices=('de', 'en'), default='de', help='the language the page starts in')
     ap.add_argument('--brand', choices=('infektir',), help="the fork's look: the reds turned to its blue, the greys to its "
                     "navy, its logo (--logo) and its name in the title")
-    ap.add_argument('--logo', help='--brand: the logo picture (default: ../splash/boot_logo_infektir_crop.png)')
+    ap.add_argument('--logo', help='--brand: the logo picture (default: ../splash/boot_logo_infektir2_crop.png)')
     a = ap.parse_args()
     html = pathlib.Path(a.template).read_text(encoding='utf-8')
     if a.lang == 'en':                   # (the template starts in German; a stored choice still wins)
@@ -257,6 +396,9 @@ def main():
     if html.count(FACTSLOT) != 1:
         raise SystemExit(f'{a.template}: the factdata slot is not there')
     fact = None
+    if a.demo:                                             # (one bank file, the sounds at 1, 2 ..: their program numbers)
+        raw = b''.join(base64.b64decode(d['b64']) for d in json.loads(pathlib.Path(a.demo).read_text()))
+        fact = {'banks': [{'name': 'Demo sounds', 'file': 'InfeKTIr_demo.syx', 'syx': base64.b64encode(raw).decode('ascii')}]}
     if a.factory:
         fact = {'banks': []}
         for k, f in enumerate(a.factory):
@@ -326,7 +468,7 @@ def main():
             raise SystemExit(f'the {lang} guide would end its template early')
         html = html.replace(slot, f'<template id="guide-{lang}">{g}</template>')
     if a.brand:
-        html = brand(html, a.logo or str(HERE.parent / 'splash' / 'boot_logo_infektir_crop.png'))
+        html = brand(html, a.logo or str(HERE.parent / 'splash' / 'boot_logo_infektir2_crop.png'))
     pathlib.Path(a.out).write_text(html, encoding='utf-8')
     what = f"{data['product']} ({data['version']}){' + m-bootloader' if 'boot' in data else ''}" if data else 'no firmware'
     if fact:

@@ -18,7 +18,7 @@ cp "$P/infektir-build/live.html" "$O/live.html"      # (the Live tab: fm1/build_
 cp "$P/infektir-build/screens/home-ti.png" "$O/docs/img/screen-home.png"
 cp "$P/firmware/cleaner/tools/splash/boot_logo_infektir2_crop.png" "$O/docs/img/logo.png"
 ( cd "$P" && find firmware -type d \( -name build -o -name __pycache__ \) -prune -o -type f -print ) |
-    grep -v -E "fm1/build_infekti\.sh$|docs/infekti-fm1-plan\.md$|boot_logo_infektior|\.pyc$" |
+    grep -v -E "fm1/build_infekti\.sh$|tools/bench/|tools/web/fm1-bench\.html$|docs/infekti-fm1-plan\.md$|boot_logo_infektior|\.pyc$" |
     while IFS= read -r f; do mkdir -p "$O/$(dirname "$f")"; cp "$P/$f" "$O/$f"; done
 sed "s/@VERSION@/$V/" "$HERE/README.md" > "$O/README.md"
 sed "s/@VERSION@/$V/" "$HERE/SOURCE.txt" > "$O/downloads/SOURCE.txt"

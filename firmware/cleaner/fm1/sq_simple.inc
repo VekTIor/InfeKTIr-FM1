@@ -7,6 +7,7 @@
  * (the owner's order). SELECT the
  * pattern (OFF, 1 .. 64), PRESET the patch, OCT- / OCT+ the octave, SAVE the pattern, SHIFT + HOME undo */
 static UI_LATE int sg_play(void);
+static UI_LATE int sg_pg2(void);
 static UI_LATE void sg_page(void);
 static UI_LATE void sg_lcd(char *a, char *v);
 static UI_LATE uint32_t sg_look(void);
@@ -215,7 +216,8 @@ static UI_LATE void sq_button(int shift) /* SEQ: part A's page, part B's, HOME; 
         else { overlay_off(); sg_page(); }
         return;
     }
-    if (ui.view == V_SONG) { overlay_off(); qa_go(0); return; }
+    if (ui.view == V_SONG && !sg_pg2()) { overlay_off(); qa_go(0); return; }
+    if (ui.view == V_SONG) return;       /* (1.0.29: its second page) */
     if (ui.view == V_GLO && ui.gch == G_SEARCH) gd_close();
     overlay_off();
     pl_n = 0;

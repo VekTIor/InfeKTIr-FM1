@@ -17,6 +17,14 @@ static UI_LATE void sg_line(uint32_t m, uint32_t ix)     /* audio interrupt, a s
     if (sg_rt.rdy) {
         sq_all_off();
         sqpa[ix] = sg_nx[ix];
+        {   /* (1.0.29) the row's patch, loaded ahead (sg_stage), and its settings, before its first notes */
+            sy_synth *const sy = ix ? &SB : &S;
+            if (sg_st.on >> ix & 1u) { patch_take(sy, sg_st.pb[ix], sg_st.tx[ix]); sg_st.on &= (uint8_t)~(1u << ix); }
+            sg_fx[0].t[ix][0] = sg_fx[1].t[ix][0]; sg_fx[0].t[ix][1] = sg_fx[1].t[ix][1];
+            sg_fx[0].d[ix][0] = sg_fx[1].d[ix][0]; sg_fx[0].d[ix][1] = sg_fx[1].d[ix][1];
+            sg_fx[0].semi[ix] = sg_fx[1].semi[ix];
+            sy_song_off(sy, sg_fx[0].t[ix], sg_fx[0].d[ix], sg_fx[1].n);
+        }
         ss_a[ix].org = m;
         ss_a[ix].gp = ss_a[ix].fst = 1;
         ss_a[ix].pend = 0;
@@ -58,6 +66,7 @@ static UI_LATE void ss_fire(const sq_step_t *p, uint32_t sl)   /* audio interrup
     const uint32_t ev = p->ev & 15u, all = SQ_STEPS(SQPI.lc) * sl;
     int32_t b = SS_BASE;
     if (!(p->ev & SQ_ON) || !p->vel) return;
+    if (sg_rt.run) b += sg_fx[0].semi[SQ_IIX];   /* (1.0.29: a song row's SEMI) */
     if (!sg_rt.run && sq_input(in)) b = (int32_t)in[0] - ss_root(&SQPI);
     if (ev == SQ_CHORD) n = sq_chord(&SQPI, p, o);
     else o[0] = p->off;                  /* (the events of the sequencer before, FING, POLY: as a note) */

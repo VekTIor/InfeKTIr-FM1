@@ -4,6 +4,9 @@
  * voices take. In scope: s, in_l, in_r, in_mode, insel (sy_work.in), in, i */
 #if START_SPREAD
 #ifdef HYB_MULTI
+#ifdef INFEKTIR
+    if (!s->pidx && spr_used && spr_cold) spr_cold--;
+#endif
     if (!s->pidx) spr_used = 0;         /* (a block's starts: both parts', A's head first) */
 #else
     spr_used = 0;
@@ -95,6 +98,7 @@
     }
     if (s->fs_act) s->fs_act = (uint8_t)flt_glide(s);   /* (CLEANER: FILT KNOBS SMOOTH, synth.c; the smooth mode's
                                          * own glide takes over when it is on) */
+    if (s->sg_on) SY_FAR(sg_in)(s);     /* (InfeKTIr 1.0.29: a song row's amounts, till the block's end) */
     if ((s->patch[B_SMOOTH] & 1u) && s->bend != s->bend_t) {
         /* the bend glides at a fixed speed (read on the pitch: the centre to either end in 2000 frames) */
         float st = s->bdt * (REF_FS / 2000.f);
@@ -108,6 +112,9 @@
         }
     }
 
+#ifdef SY_NO_IN
+    in = insel;                         /* (InfeKTIr 1.0.29: no audio input in this firmware, all 0) */
+#else
     /* the input: select, the input ring modulator (B 99), the route's latency */
     {
         int sel = s->patch[IN_SEL], rm = s->patch[PB + 99];
@@ -145,4 +152,5 @@
     }
 #ifdef HYB_MULTI
 #undef insel_z
+#endif
 #endif

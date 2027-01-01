@@ -818,9 +818,9 @@
       <input id="w-file" type="file" accept=".wav,audio/wav" multiple hidden>
       <div style="margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px">
         <b>TI wavetables</b> &middot; for patches that play a wavetable<br>
-        <button type="button" id="w-wtexample" style="margin: 8px 0 4px">Load example wavetables</button><br>
-        <span style="opacity: .75; font-size: 13px">or your own table file:</span> <input id="w-wtpack" type="file" accept=".json,application/json" style="margin-top: 6px"> <span id="w-wtinfo">none loaded yet: the example set is fetched when patches need it</span><br>
-        <span style="opacity: .75; font-size: 13px">Then upload patches in the Patches tab: the tables they need go to the FM-1 with them. The whole set does not fit at once (375 frames on the device, shared by all banks).</span><br>
+        <span style="display: block; margin: 8px 0 4px">The 100 standard wavetables are part of the firmware: nothing to load or to send.</span><button type="button" id="w-wtexample" hidden>Load example wavetables</button>
+        <span style="opacity: .75; font-size: 13px">Your own wavetables (optional, at your own risk):</span> <input id="w-wtpack" type="file" accept=".json,application/json" style="margin-top: 6px"> <span id="w-wtinfo">no file: the standard tables play</span><br>
+        <span style="opacity: .75; font-size: 13px">With a file of your own, upload patches in the Patches tab: the tables in the file that these patches use go to the FM-1 with them and play in place of the standard ones. There is room for 375 waves, about 23 tables of 16, shared by all banks.</span><br>
         <button type="button" class="plain small" id="w-wtread" style="margin-top: 8px">Read from FM-1</button> <button type="button" class="plain small" id="w-wtclear">Clear wavetables on FM-1</button> <span id="w-wtdev">the FM-1's tables: not read</span>
       </div>
       <p class="legend small" id="w-legend" hidden><span data-t="w_legend0"></span><span class="sw" style="background:#8d8d96"></span><span data-t="w_legend1"></span>
@@ -2070,6 +2070,32 @@ function chMsg(status, ch, a, b) { return Uint8Array.from([status | (ch & 15), a
 // S3 variant's emulator all (setTiCaps)
 let TI_CAPS = { fb: 1, tape: 1, rv: 1, wtl: 1 };   // (InfeKTIr-FM1: the filter bank from 1.0.8, the tape delay and the reverb from 1.0.9; not wt: its tables are WTL's)
 function setTiCaps(c) { TI_CAPS = c; }
+// (1.0.29) a single's bytes with its wavetables from the firmware's own 100: the table's number in the wave byte, no frames
+// counted (synth.c WTL_BASE). at(t): where a custom table t lies on the FM-1 instead ({base, n}), or null
+function wtlRom(s, at = () => null) {
+  if (s.wtl == null) return s.data;
+  const o = Uint8Array.from(s.data), row = (t, wb, cb) => {
+    const v = at(t), id = v ? 64 + v.base : t;
+    o[wb] = id & 0x7F; o[cb] = v ? v.n | (id >> 7) << 5 : 0;
+  };
+  if (s.wtl > 99 && !at(s.wtl)) return s.data;               // (no such table: the classic oscillator, as before)
+  if (s.wtlo) { o[128 + 63] |= 64; row(s.wtl, 24, 128 + 24); }   // (osc 2 plays it)
+  else { o[128 + 62] |= 32; row(s.wtl, 19, 128 + 23); }
+  o[14 + s.wtlo] = s.wtli ? s.wtli[s.wtlo] & 0x7F : 0;
+  // (1.0.11) its model 3 .. 7 (wave PWM, the grains, the formants; else the wavetable) in the other oscillator's
+  // table byte, the Formant Shift of 4 .. 7 in its own pulse-width byte (synth.c WTL_XK)
+  o[128 + (s.wtlo ? 23 : 24)] = s.wtlm >= 3 && s.wtlm <= 7 ? s.wtlm : 0;
+  if (s.wtlm >= 4 && s.wtlm <= 7) o[s.wtlo ? 23 : 18] = s.wtls;
+  if (s.wtlm === 5 || s.wtlm === 7) { o[1] = s.wtlp | 0; o[128 + (s.wtlo ? 23 : 24)] |= Math.min(s.wtld | 0, 15) << 3; }   // (1.0.29: their Formant Spread and Local Detune, synth.c WTL_XK2)
+  const w = s.wtl2;
+  if (w && !s.wtlo && (w.t <= 99 || at(w.t))) {              // (both oscillators on tables: synth.c WTL_BOTH)
+    o[128 + 63] |= 64; row(w.t, 24, 12); o[13] = (w.m >= 3 ? w.m : 0) | w.d << 3; o[2] = w.p;
+    if (w.m >= 4) o[23] = w.s;
+    o[15] = s.wtli ? s.wtli[1] & 0x7F : 0;
+    o[28] = 0;   // (MEASURED, set fm: osc 2 a table takes no sync from osc 1 when that plays one too)
+  }
+  return o;
+}
 // a single's page C for the engine (app.c tix_frame): F0 7D 49 58 02 bb pp <28 bytes> cs F7; bb 7F the edit buffer
 function tixFrame(tix, bank, slot) {
   const b = [0x02, bank, slot, ...(tix && tix.length === 28 ? tix : new Array(28).fill(0))];
@@ -2083,15 +2109,18 @@ function tiMap(r, bytes, caps = {}) {
   // may hold anything there: cleared, so that none of them is played by accident; and its boost's tune is held
   // to 111 (112 and up with an intensity is the Character types' code here: sy_fx.c ti_chr)
   r.singles.filter((s) => !s.conv && !s.ours && s.data).forEach((s) => {
-    for (const k of [1, 2, 103, 128 + 29, 128 + 59, 128 + 62, 128 + 63]) s.data[k] = 0;
+    for (const k of [1, 2, 3, 4, 6, 8, 12, 13, 14, 15, 103, 128 + 29, 128 + 59, 128 + 62, 128 + 63]) s.data[k] = 0;
     if (s.data[128 + 98] > 111) s.data[128 + 98] = 111;
   });
   if (big.length !== conv.length) return 0;                  // (a multi dump's repeats left out: not matched up)
   let n = 0;
   conv.forEach((s, k) => {
     const d = big[k].subarray(266 + 248, 266 + 252);
-    for (let i = 0; i < 4; i++) s.data[97 + i] = d[i];
-    if (d[0]) { s.notes.push(`unison from the second block: ${d[0] + 1} voices`); n++; }
+    // (1.0.29) the older format, version byte A 0 up to 10, keeps its unison in block 1 (MEASURED: three such singles
+    // play it, 5 to 6 dB louder than with A 97 = 0; from 11 on A 97 does nothing). Before: lost, 232 of 3,722 singles
+    if (big[k][9] > 10) for (let i = 0; i < 4; i++) s.data[97 + i] = d[i];
+    else if (s.data[97]) s.notes.push(`unison: ${s.data[97] + 1} voices`);
+    if (big[k][9] > 10 && d[0]) { s.notes.push(`unison from the second block: ${d[0] + 1} voices`); n++; }
     // Page B 99 is the classic model's input ring modulator, which fades the patch itself out as it rises. The
     // bigger model has a "Ring Modulator Mix" there that does nothing by itself (measured: a sine at 32, 64, 127
     // comes out unchanged, with its filter bank off and on), so it is cleared: 38 of a 128-single set were silent
@@ -2107,7 +2136,11 @@ function tiMap(r, bytes, caps = {}) {
     // those models do not use). Played once the table is in the emulator (s.wt: the tables)
     s.wt = [];
     s.wtl = m1 >= 2 && m1 <= 7 ? big[k][9 + 19] : m2 >= 2 && m2 <= 7 ? big[k][9 + 24] : null; s.wtlo = s.wtl != null && !(m1 >= 2 && m1 <= 7) ? 1 : 0;
-    s.wtlm = s.wtl == null ? 0 : s.wtlo ? m2 : m1; s.wtls = c[s.wtlo ? 62 : 42];   // (its model 2 .. 7 and Formant Shift: wtlData)   // (osc 1's table, for the FM-1's small table oscillator: the page's wtlData)
+    s.wtlm = s.wtl == null ? 0 : s.wtlo ? m2 : m1; s.wtls = c[s.wtlo ? 62 : 42]; s.wtlp = s.wtlm === 5 || s.wtlm === 7 ? c[s.wtlo ? 57 : 37] : 0; s.wtld = s.wtlm === 5 || s.wtlm === 7 ? Math.ceil(c[s.wtlo ? 63 : 43] / 8) & 31 : 0;
+    // (1.0.29) osc 2's table beside osc 1's: table, model, Formant Shift, Spread, Local Detune (wtlData)
+    s.wtl2 = m1 >= 2 && m1 <= 7 && m2 >= 2 && m2 <= 7 ? { t: big[k][9 + 24], m: m2, s: c[62], p: m2 === 5 || m2 === 7 ? c[57] : 0, d: m2 === 5 || m2 === 7 ? Math.min(Math.ceil(c[63] / 8), 15) : 0 } : null;   // (its model 2 .. 7 and Formant Shift: wtlData)   // (osc 1's table, for the FM-1's small table oscillator: the page's wtlData)
+    s.wtli = [c[44], c[64]];                  // (1.0.29: their Interpolation, wtlRom)
+    s.data[14] = s.data[15] = 0;
     const MODEL = ["", "", "wavetable", "wave PWM", "grain simple", "grain complex", "formant simple", "formant complex"];
     // (the table numbers from the dump itself: the conversion holds a wave byte to the classic 0 .. 64)
     if (caps.wt && m1 >= 2 && m1 <= 7) { s.data[128 + 62] |= 32; s.data[128 + 23] = (m1 - 2) << 4 | Math.min(c[44] >> 3, 15); s.data[19] = Math.min(big[k][9 + 19], 99);
@@ -2120,7 +2153,7 @@ function tiMap(r, bytes, caps = {}) {
                               if ((m2 === 5 || m2 === 7) && c[63]) s.notes.push(`osc 2 local detune ${c[63]} not played`); }
     if (!caps.wt) [m1, m2].forEach((m, o) => {
       if (m < 2 || m > 7) return;
-      if (caps.wtl && o === s.wtlo) s.notes.push(`osc ${o + 1} ${MODEL[m]}` + (m >= 6 ? ": its formants for the newest note" : ""));   // (the FM-1's small table oscillator)
+      if (caps.wtl && (o === s.wtlo || s.wtl2)) s.notes.push(`osc ${o + 1} ${MODEL[m]}` + (m >= 6 ? ": its formants for the newest note" : ""));   // (the FM-1's small table oscillator)
       else s.notes.push(`osc ${o + 1} ${MODEL[m]}: played as the classic oscillator`);
     });
     if (s.wt.length) s.notes.push([m1, m2].map((m, o) => m >= 2 && m <= 7 ? `osc ${o + 1} ${MODEL[m]} (table ${o ? s.data[24] : s.data[19]})` : "").filter((x) => x).join(", "));
@@ -2152,11 +2185,11 @@ function tiMap(r, bytes, caps = {}) {
     {
       // (types 5 to 11, the filters: their type or poles byte C23 in B29's bits 4-6, seven steps; 9 to 11's slope
       // C24 in the stereo phase's byte, which does nothing to them)
-      const ft = c[19], on = !!caps.fb && ft >= 1 && ft <= 11 && c[20] > 0, flt = ft >= 5;
-      s.data[128 + 29] = on ? ft | (ft === 2 ? (c[24] >> 4) << 4 : flt ? Math.round(c[23] * 6 / 127) << 4 : 0) : 0;
-      s.data[128 + 37] = on ? c[20] : 0; s.data[128 + 38] = on ? c[21] : 0; s.data[128 + 39] = on ? (ft >= 9 ? c[24] : c[22]) : 64;
+      const ft = c[19], flt = ft >= 5, on = !!caps.fb && big[k][9] > 8 && ft >= 1 && ft <= 11 && (flt || c[20] > 0);   // (1.0.29, MEASURED p8: the filters play at a Mix of 0 too)
+      s.data[128 + 29] = on ? ft | (ft === 2 ? (c[24] >> 4) << 4 : flt ? (ft <= 8 ? 7 : Math.round(c[23] * 6 / 127)) << 4 : 0) : 0;   // (5 .. 8: the shape byte whole, in B 39: sy_ti_fbank.inc)
+      s.data[128 + 37] = on ? c[20] || 1 : 0; s.data[128 + 38] = on ? c[21] : 0; s.data[128 + 39] = on ? (ft >= 9 ? c[24] : ft >= 5 ? c[23] : c[22]) : 64;
       s.data[128 + 40] = on ? (ft === 2 ? c[23] : c[25]) : 0;
-      if (on) s.notes.push("filter bank: " + ["", "ring modulator", "frequency shifter", "vowel filter", "comb filter", "1 pole filter (played as 2 pole)", "2 pole filter",
+      if (on) s.notes.push("filter bank: " + ["", "ring modulator", "frequency shifter", "vowel filter", "comb filter", "1 pole filter", "2 pole filter",
                                                "4 pole filter", "6 pole filter", "low pass, variable slope", "high pass, variable slope", "band pass, variable slope"][ft]);
     }
     {
@@ -2164,40 +2197,45 @@ function tiMap(r, bytes, caps = {}) {
       // fixed responses, given as B98 = 112 with the type in B97; 7, the stereo widener, as B98 = 113 + its tune in
       // eight steps with its intensity in B97; 8, the speaker cabinet, as B98 = 121 + its tune in five steps with its
       // intensity in B97 (sy_fx.c SY_TI_CHR)
+      s.data[8] = Math.min(s.data[128 + 98], 127);   // (1.0.29: the tune of 7 and 8 whole; B 98 names the type)
       const ct = big[k][266 + 26], CN = ["", "vintage 1", "vintage 2", "vintage 3", "pad", "lead", "bass", "stereo widener", "speaker cabinet"];
       if (ct >= 1 && ct <= 6) { s.data[128 + 97] = ct; s.data[128 + 98] = 112; s.notes.push("character: " + CN[ct]); }
       else if (ct === 7) { if (s.data[128 + 97]) s.notes.push("character: stereo widener"); s.data[128 + 98] = 113 + Math.round(Math.min(s.data[128 + 98], 127) * 7 / 127); }
-      else if (ct === 8) { if (s.data[128 + 97]) s.notes.push("character: speaker cabinet (from a table: rough)"); s.data[128 + 98] = 121 + Math.round(Math.min(s.data[128 + 98], 127) * 4 / 127); }
+      else if (ct === 8) { s.notes.push("character: speaker cabinet"); s.data[128 + 97] = Math.max(s.data[128 + 97], 1);   // (MEASURED: it plays at an intensity of 0 too)
+        s.data[128 + 98] = 121 + Math.round(Math.min(s.data[128 + 98], 127) * 4 / 127); }
       else if (ct > 8) { s.data[128 + 97] = 0; s.data[128 + 98] = 32; }
       else if (s.data[128 + 98] > 111) s.data[128 + 98] = 111;
     }
     {
-      // its chorus type (A103): 1 is the classic chorus; 0 is none whatever the mix says (MEASURED, cho1); 3 to 6
-      // (hyper, air, vibrato, rotary) are other effects, which the engine plays by that byte (sy_fx.c ti_cho2) with
-      // the mix that switches each of them in A105: Mix 2 (A104) for hyper and rotary, always on for vibrato
+      // its chorus type (A103): 1 is the classic chorus; 0 is none whatever the mix says (MEASURED, cho1); 2 to 6
+      // (vintage, hyper, air, vibrato, rotary) are other effects, which the engine plays by that byte (sy_fx.c ti_cho2) with
+      // the mix that switches each of them in A105: Mix 2 (A104) for vintage, hyper and rotary, always on for vibrato
       // (MEASURED, cho4, cho5, cho8)
+      if (big[k][9] <= 10) s.data[103] = 1;   // (1.0.29) the older format holds no type: the classic chorus, by its mix (MEASURED, tv: version 9, type byte 0 or 1 the same). Before: off, 225 of 3,722 singles
       const cy = s.data[103], YN = ["", "", "vintage", "hyper", "air", "vibrato", "rotary"];
-      if (cy === 2 && s.data[105]) {
-        // the vintage chorus through the classic one. MEASURED (cho2, cho3): standing still it is a comb of 3.05 ms
-        // and a gain of 0.7 at Mix 2 = 127, whatever its Mix says; none at Mix 2 = 0 or with the cross-over at 127;
-        // the classic chorus gives that comb at a delay of 18 and a mix of 56. ASSUMPTION: its rate, depth and
-        // shape as the classic one's, the two bytes between their ends along a line
-        const m = Math.round(56 * s.data[104] / 127 * (1 - s.data[111] / 127));
-        s.data[105] = m; s.data[108] = 18; s.data[109] = 64;
-        if (m) s.notes.push("chorus: vintage, played through the classic chorus");
-      } else if (cy >= 3 && cy <= 6) {
+      if (cy >= 2 && cy <= 6) {
         if (cy !== 4) s.data[105] = cy === 5 ? 127 : s.data[104];
         if (cy === 6 && s.data[105]) s.notes.push("chorus: rotary, approximate");
       } else if (cy !== 1) s.data[105] = 0;
-      if (cy < 3 || cy > 6) s.data[103] = 0;
+      if (cy < 2 || cy > 6) s.data[103] = 0;
     }
     // its ring modulator's volume is A50, where the classic model has it at A38 (MEASURED, rm1: on the bigger model
     // A38 does nothing, A50 at 127 adds the ring modulator; the engine reads A38)
-    s.data[38] = s.data[50]; s.data[50] = 0;
+    // The older format (A 0 up to 10) has it at A38 still (1.0.29, MEASURED: z, five such singles; it had none of A50): lost before, 178 of 3,722 singles
+    if (big[k][9] > 10) s.data[38] = s.data[50];
+    s.data[50] = 0;
     if (s.data[38]) s.notes.push(`ring modulator volume ${s.data[38]}`);
     // the bytes of its page C that the engine reads by themselves (synth.h SY_TI_X: Envelope 3 and 4, C80-C89, and
     // the matrix's further destinations and amounts, C90-C107): kept with the single and sent after it (tixFrame)
     s.tix = Array.from(c.subarray(80, 108));
+    // (1.0.29, MEASURED: ve, vf, vh, vi, every destination against a plain patch) the bigger model's numbers that are not the
+    // classic model's: 73 / 74 the velocity on osc 1's and osc 2's shape, 96 / 78 / 79 the filter bank's frequency, resonance
+    // and shape (120 .. 122 here); the ones that do nothing there are 0, 62 (the chorus's mix) from format 11 on
+    const TD = { 73: 72, 74: 73, 96: 120, 78: 121, 79: 122 }, NO = [2, 10, 19, 31, 72, 75, 76, 77, 80, 81, 93, 94, 113, 120, 121, 122],
+          td = (q) => TD[q] || (NO.includes(q) || (q === 62 && big[k][9] > 10) ? 0 : q);
+    for (const q of [65, 68, 70, 73, 75, 77, 79, 81, 104, 107, 110]) s.data[128 + q] = td(s.data[128 + q]);
+    for (let q = 10; q <= 26; q += 2) s.tix[q] = td(s.tix[q]);
+    for (const q of [64, 67, 72, 103, 106, 109]) if (s.data[128 + q] > 39) s.data[128 + q] = 39;   // (MEASURED, vk: a source past the list is its last, Envelope 4)
     {
       const used = [64, 67, 72, 103, 106, 109].some((b) => s.data[128 + b] === 38 || s.data[128 + b] === 39);
       let more = 0;
@@ -2205,8 +2243,12 @@ function tiMap(r, bytes, caps = {}) {
       if (used) s.notes.push("modulation from Envelope 3 or 4");
       if (more) s.notes.push(`${more} further modulation destination${more > 1 ? "s" : ""}`);
     }
+    if (s.data[128 + 100] > 25) s.data[128 + 100] = 25;   // (1.0.29, MEASURED p8: 26 and up play as 25)
     // its Distortion Mix (C72; sy_fx.c SY_TI_DMIX reads 127 - mix in B59)
     s.data[128 + 59] = s.data[128 + 100] ? 127 - big[k][266 + 72] : 0;
+    // (1.0.29) its High Cut (C71) in A 3, its Tone (C74, less 64) in A 4 (sy_fx.c ti_dpost)
+    s.data[6] = s.data[128 + 100] ? big[k][266 + 70] & 127 : 0;   // (1.0.29: its Treble Booster, sy_fx.c ti_dpre)
+    s.data[3] = s.data[128 + 100] ? big[k][266 + 71] & 127 : 0; s.data[4] = s.data[128 + 100] ? (big[k][266 + 74] & 127) ^ 64 : 0;
     if (s.data[128 + 59] && s.data[128 + 100]) s.notes.push(`distortion mix ${big[k][266 + 72]}`);
     if (m1 === 1 || m2 === 1) s.notes.push("HyperSaw: osc " + [m1 === 1 ? "1" : "", m2 === 1 ? "2" : ""].filter((x) => x).join(" and "));
     // (1.0.11) the bigger model's things this single uses, as short tags for the page's lists; "partly": something
@@ -2229,7 +2271,7 @@ function tiMap(r, bytes, caps = {}) {
 
 return { SX, BU, sxSum, isSingle, nameOf, buildSingle, framesOfSyx, framesOfMid, parseFile, plan, slotName, buMsg, buReply,
          EXT, isDefaultExt, buildExt, parseExt, compatData, exportFrames, syxOf, midOf, fileSafe, dumpLetter, bankByte, backupBanks, banksOf, parseSlots,
-         BIG, isBigSingle, bigConvert, BIG_SPEC, pyRound, noteName, previewNotes, chMsg, tixFrame, tixOf, tiMap, setTiCaps };
+         BIG, isBigSingle, bigConvert, BIG_SPEC, pyRound, noteName, previewNotes, chMsg, tixFrame, tixOf, tiMap, setTiCaps, wtlRom };
 })();
 if (typeof module !== "undefined") module.exports = BK;
 </script>
@@ -4447,11 +4489,13 @@ const bk = (() => {
     // again where they are, wtlFresh; an older firmware cannot play a "D3": empty)
     if (r && r[0] === 0x44 && (r[1] === 0x32 || (r[1] === 0x33 && hi))) for (let k = 0; k < r[2] && 6 + 4 * k < r.length; k++) d.set(r[3 + 4 * k], { base: r[4 + 4 * k] | r[5 + 4 * k] << 8, n: r[6 + 4 * k] });
     d.old = !!hi && d.size > 0 && r[1] === 0x32;
+    d.mark = r ? r[r.length - 4] | r[r.length - 3] << 7 | r[r.length - 2] << 14 | r[r.length - 1] << 21 : 0;
     return d;
   }
   function wtlDirBuild(d, hi = false) {
     const r = new Uint8Array(3 * WTL.REC);
     r[0] = 0x44; r[1] = hi ? 0x33 : 0x32; r[2] = d.size;
+    if (d.mark) for (let k = 0; k < 4; k++) r[3 * WTL.REC - 4 + k] = d.mark >>> 7 * k & 127;   // (1.0.29: the file they are of)
     [...d].forEach(([t, v], k) => { r[3 + 4 * k] = t; r[4 + 4 * k] = v.base & 0xFF; r[5 + 4 * k] = v.base >> 8; r[6 + 4 * k] = v.n; });
     return r;
   }
@@ -4471,8 +4515,19 @@ const bk = (() => {
     for (let k = 0; k < 3; k++) ok = (await wtlWrite(L, WTL.DIR + k, r.subarray(k * WTL.REC, (k + 1) * WTL.REC))) && ok;
     return (await sendTix(L, null, 0x7E, 0)) && ok;
   }
+  const wtlMark = (p) => {                 // a table file's own number (28 bits of a hash over its tables), never 0
+    if (!p.mark) { let h = 2166136261; for (const [t, e] of Object.entries(p.t)) for (const c of t + ":" + e.n + ":" + (e.b64 || "").slice(0, 4000) + (e.b64 || "").length) h = Math.imul(h ^ c.charCodeAt(0), 16777619); p.mark = (h >>> 4) || 1; }
+    return p.mark;
+  };
   const wtlUsed = (d) => { let u = 0; for (const v of d.values()) u = Math.max(u, v.base + v.n); return u; };
+  // (1.0.29) table 0 of the bigger model is a sine, which no file has (they start at 1): made here. Without it a patch on
+  // table 0 played the classic oscillator, its Index read as the Shape: a saw at 64, a pulse at 127
+  const wtlPack = (p) => {
+    if (p && p.t && !p.t[0]) p.t[0] = { n: 1, len: 2048, peak: 1, sine: true };
+    return p;
+  };
   async function wtlFrames(e) {            // a table of the file: its frames as Int16Array
+    if (e.sine) return [Int16Array.from({ length: e.len }, (_, i) => Math.round(32767 * Math.sin(2 * Math.PI * i / e.len)))];
     const bin = Uint8Array.from(atob(e.b64), (c) => c.charCodeAt(0));
     const buf = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
     const s = new Int16Array(buf);
@@ -4506,13 +4561,16 @@ const bk = (() => {
     log("Wavetables: " + has.length + " table(s) on the FM-1 written again with 127 harmonics");
   }
   async function wtlEnsure(L, list) {      // the tables of these singles on the FM-1, as far as there is room
-    const want = [...new Set(list.map((s) => s.wtl).filter((t) => t != null))];   // (s.wtl: the table osc 1 plays, or else osc 2: tiMap)
+    const want = [...new Set(list.flatMap((s) => [s.wtl, s.wtl2 ? s.wtl2.t : null]).filter((t) => t != null))].filter((t) => !wtlHas() || (WTL.pack && WTL.pack.t[t]));   // (s.wtl: the table osc 1 plays, or else osc 2: tiMap; 1.0.29: the standard ones are in the firmware)
     if (!want.length) return;
     if ((!WTL.dir || WTL.link !== L) && !(await wtlDirRead(L))) return;   // (none: this firmware has no table oscillator)
     const dir = WTL.dir;
     if (!WTL.pack && (dir.old || want.some((t) => !dir.has(t)))) { log("Wavetables: loading the example set"); await wtlExample(); }
     if (!WTL.pack) { if (want.some((t) => !dir.has(t))) log("Wavetables: no file loaded, " + want.filter((t) => !dir.has(t)).length + " table(s) not on the FM-1: those patches play the classic oscillator"); return; }
     await wtlFresh(L);
+    const mark = wtlMark(WTL.pack);        // (1.0.29: the store holds the tables of one file; another file's, or an old list's, start it anew)
+    if (wtlHas() && dir.size && dir.mark !== mark) { log("Wavetables: the FM-1 held tables of another file: they are replaced; patches that played them have to be uploaded again"); dir.clear(); dir.old = false; }
+    dir.mark = mark;
     const add = want.filter((t) => !dir.has(t) && WTL.pack.t[t]);
     if (!add.length) return;
     let used = wtlUsed(dir), wrote = 0;
@@ -4520,7 +4578,10 @@ const bk = (() => {
     for (const t of add) {
       const fr = await wtlFrames(WTL.pack.t[t]), n = Math.max(2, Math.min(per, fr.length));
       if (!fr.length) continue;
-      if (used + n > WTL.DIR) { log("Wavetables: no room left on the FM-1 for table " + t + " and those after it"); break; }
+      if (used + n > WTL.DIR) {
+        const left = add.slice(add.indexOf(t)), txt = "No room left on the FM-1 for " + left.length + " of your own wavetables (" + left.join(", ") + "): patches that use them play " + (wtlHas() ? "the standard tables of these numbers" : "the classic oscillator") + ". \"Clear wavetables on FM-1\" in the Wavetables tab makes room.";
+        log("Wavetables: " + txt); alert(txt); break;
+      }
       st.say("b_ext_sending", { k: wrote + 1, n: add.length });
       if (!(await wtlPut(L, t, used, n, fr))) return;
       dir.set(t, { base: used, n }); used += n; wrote++;
@@ -4531,21 +4592,17 @@ const bk = (() => {
       log("Wavetables: " + wrote + " table(s) sent, " + used + " of " + WTL.DIR + " frames used on the FM-1");
     }
   }
-  function wtlData(s) {                    // the single's bytes as they go out: osc 1 on its table's frames, if there
-    const d = WTL.dir && s.wtl != null ? WTL.dir.get(s.wtl) : null;
-    if (!d) return s.data;
-    const o = Uint8Array.from(s.data), id = 64 + d.base;
-    if (s.wtlo) { o[128 + 63] |= 64; o[24] = id & 0x7F; o[128 + 24] = d.n | (id >> 7) << 5; }   // (osc 2 plays it)
-    else { o[128 + 62] |= 32; o[19] = id & 0x7F; o[128 + 23] = d.n | (id >> 7) << 5; }
-    // (1.0.11) its model 3 .. 7 (wave PWM, the grains, the formants; else the wavetable) in the other oscillator's
-    // table byte, the Formant Shift of 4 .. 7 in its own pulse-width byte (synth.c WTL_XK)
-    o[128 + (s.wtlo ? 23 : 24)] = s.wtlm >= 3 && s.wtlm <= 7 ? s.wtlm : 0;
-    if (s.wtlm >= 4 && s.wtlm <= 7) o[s.wtlo ? 23 : 18] = s.wtls;
-    return o;
+  // (1.0.29) the firmware has the 100 tables itself: only a file of the player's own (WTL.pack) is sent, and only its tables played from there
+  const wtlHas = () => { const m = /FM-1_2005(\d{6})/.exec(DEV.id && DEV.id.text || ""); return !m || +m[1] >= 10029; };
+  function wtlData(s) {                    // the single's bytes as they go out: on the firmware's tables, or a custom one's frames
+    if (s.wtl == null) return s.data;
+    const at = (t) => (WTL.dir && WTL.dir.get(t) && (WTL.pack ? WTL.pack.t[t] : !wtlHas()) ? WTL.dir.get(t) : null);
+    if (!wtlHas() && !at(s.wtl)) return s.data;
+    return BK.wtlRom(s, at);
   }
   function wtlShow() {                     // the Wavetables tab's line on what the FM-1 holds
     const d = WTL.dir;
-    $w("wtdev").textContent = d ? d.size + " table(s) on the FM-1, " + wtlUsed(d) + " of " + WTL.DIR + " frames used" : "the FM-1's tables: not read";
+    $w("wtdev").textContent = d ? d.size + " of your own table(s) on the FM-1, " + wtlUsed(d) + " of " + WTL.DIR + " waves used" : "the FM-1's tables: not read";
   }
   $w("wtread").onclick = async () => {
     if (busy || !(await ensureLink())) return;
@@ -4554,7 +4611,7 @@ const bk = (() => {
   };
   $w("wtclear").onclick = async () => {
     if (busy || !(await ensureLink())) return;
-    if (!confirm("Remove all TI wavetables from the FM-1? Patches that use one play the classic oscillator until they are uploaded again.")) return;
+    if (!confirm("Remove your own wavetables from the FM-1? The 100 standard ones stay. Patches that use your own have to be uploaded again afterwards.")) return;
     const ok = await wtlDirWrite(self.link, new Map());
     WTL.dir = ok ? new Map() : null; WTL.link = self.link;
     if (ok) wtlShow(); else $w("wtdev").textContent = "the FM-1 did not take it";
@@ -4575,7 +4632,7 @@ const bk = (() => {
         if (!r.ok) continue;
         const p = await r.json();
         if (!p || !p.t) continue;
-        WTL.pack = p;
+        WTL.pack = wtlPack(p);
         $w("wtpack").value = "";
         $w("wtinfo").textContent = "example set, " + Object.keys(p.t).length + " tables loaded (sent to the FM-1 as patches need them)";
         return true;
@@ -4599,7 +4656,7 @@ const bk = (() => {
     try {
       const p = JSON.parse(await f.text());
       if (!p || !p.t) throw new Error("no tables in it");
-      WTL.pack = p;
+      WTL.pack = wtlPack(p);
       $w("wtinfo").textContent = Object.keys(p.t).length + " tables loaded (sent to the FM-1 as patches need them)";
     } catch (err) { WTL.pack = null; $w("wtinfo").textContent = "not a wavetable file: " + (err && err.message || err); }
   };
@@ -5179,7 +5236,7 @@ const org = (() => {
     return out;
   }
   const itemOf = (s, file) => item(s.data, s.x, { conv: !!s.conv, notes: s.notes || null, src: file, tix: s.tix || null, tags: s.tags || null,
-                                                       wtl: s.wtl == null ? null : s.wtl, wtlo: s.wtlo | 0, wtlm: s.wtlm | 0, wtls: s.wtls | 0 });   // (its table: bk.wtl)
+                                                       wtl: s.wtl == null ? null : s.wtl, wtlo: s.wtlo | 0, wtlm: s.wtlm | 0, wtls: s.wtls | 0, wtlp: s.wtlp | 0, wtld: s.wtld | 0, wtl2: s.wtl2 || null });   // (its table: bk.wtl)
   function groups(singles) {             // by bank byte when the same program comes in more than one bank
     const by = new Map();
     for (const s of singles) { if (!by.has(s.bank)) by.set(s.bank, []); by.get(s.bank).push(s); }

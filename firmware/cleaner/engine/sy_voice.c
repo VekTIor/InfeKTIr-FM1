@@ -4,6 +4,11 @@
  * Every value that is constant over the block comes in sy_vblk_t (synth.c); gains and the cutoff are interpolated
  * from the last block's values to this block's. */
 #include "sy_int.h"
+#if defined(SY_TI_WTL) && defined(SY_TI_HS)
+#define SPLIT_RING(b) ((b)->hs[0].n || (b)->hs[1].n || (b)->gr[0].tab || (b)->gr[1].tab)
+#else
+#define SPLIT_RING(b) 0
+#endif
 /* the voice's hot code in RAM on the FM-1 (SY_HOT_RAM: out of the flash cache's way); elsewhere nothing */
 #ifdef SY_HOT_RAM
 #define SY_HOT __attribute__((section(".ram_text")))
@@ -38,14 +43,34 @@ static inline __attribute__((always_inline)) float softc(float x, float L, float
 #ifdef HYB_MULTI
 #define sy_sat_lut (s->sat_lut)         /* (two parts: the part's own curve) */
 #endif
-void sy_sat_build(sy_synth *s, int type, float d)   /* d = drive 0..1 */
+static SY_COLD __attribute__((noinline)) void sat_q(float *q, int type, float d)   /* the curve's L, L, k, p, p at a drive */
 {
     int i, seg = d > 0.508f;
-    float q[5], t = seg ? (d - 0.508f) / 0.492f : d / 0.508f;
+    float t = seg ? (d - 0.508f) / 0.492f : d / 0.508f;
     const float *P0 = SAT_P[type - 1][seg], *P1 = SAT_P[type - 1][seg + 1];
-    (void)s;
     for (i = 0; i < 5; i++)
         q[i] = i < 3 ? FEXP2(FLOG2(P0[i]) + t * (FLOG2(P1[i]) - FLOG2(P0[i]))) : P0[i] + t * (P1[i] - P0[i]);
+}
+#ifdef INFEKTIR
+/* (1.0.29) a voice whose drive moves (an LFO, an envelope or the velocity on the oscillators' volume: 24 patches of
+ * 3,722): the curve itself a sample, no table. The table is one a part: such voices built it again in every block,
+ * each its own drive, 513 points (AXS2 055: 129 % of a block), and all of them played the last one's */
+static __attribute__((noinline)) void sat_dir(float *ys, const float *q)   /* (in the flash, as the logarithm and
+                                         * the power it calls) */
+{
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float x = sy_clampf(ys[i], -SAT_RANGE, SAT_RANGE);
+        ys[i] = SAT_TRIM * (x >= 0.f ? softc(x, q[0], q[2], q[3]) : -softc(-x, q[1], q[2], q[4]));
+    }
+}
+#endif
+void sy_sat_build(sy_synth *s, int type, float d)   /* d = drive 0..1 */
+{
+    int i;
+    float q[5];
+    (void)s;
+    sat_q(q, type, d);
     for (i = 0; i <= SAT_N; i++) {
         float x = ((float)i / SAT_N * 2.f - 1.f) * SAT_RANGE;
         sy_sat_lut[i] = SAT_TRIM * (x >= 0.f ? softc(x, q[0], q[2], q[3]) : -softc(-x, q[1], q[2], q[4]));
@@ -553,9 +578,21 @@ static inline __attribute__((always_inline)) void saw_span(const sy_osc_t *o, ui
 #endif
 
 
+/* (InfeKTIr 1.0.29) two speed-ups of InfeKt-FM1 1.31.9 (J0KERPACK), bit-identical: 0 the code before */
+#ifndef CYC_TR
+#define CYC_TR 1                        /* cyc2ph: the fraction by truncation (the FM modes) */
+#endif
+#ifndef VR_TKMIX
+#define VR_TKMIX 1                      /* the tick path's mix (the sub's low pass, the ticks, osc 3): a loop with osc 3, one without */
+#endif
 static inline __attribute__((always_inline)) uint32_t cyc2ph(float c)  /* a phase offset in cycles -> a phase step, wrapped */
 {
+#if CYC_TR
+    c -= (float)(int32_t)c;             /* (InfeKt-FM1 1.31.9: from the truncation; the same bits, one conversion fewer) */
+    if (c < 0.f) c += 1.f;
+#else
     c -= (float)sy_floori(c);
+#endif
     return (uint32_t)(c * 4294967040.f);
 }
 static inline __attribute__((always_inline)) uint32_t rad2ph(float r) { return cyc2ph(r * 0.159154943f); }
@@ -588,7 +625,7 @@ static inline __attribute__((always_inline)) float wave_at(const sy_osc_t *o, ui
         return y * 0.803f;              /* RMS 10 dB under the sine (rest.json osc3 mode 68) */
     }
     default: {
-        float x = t * (float)SY_WAVE_N, f;
+        float x = t * o->wn, f;
         int i = (int)x;
         f = x - (float)i;
 #ifdef SY_TI_WTL
@@ -1008,7 +1045,13 @@ static SY_HOT __attribute__((noinline)) void ph2_tri(ph2_st_t *st, const uint32_
             shold = st->shold; slag = st->slag;
         }
         u = (float)old * U2F;
+#ifdef INFEKTIR
+        c = fk * (fo != 0.f ? u + u : u < 0.5f ? 1.f - 4.f * u : 4.f * u - 3.f);   /* (1.0.29: under sync mode 0 is a ramp, from osc 2's
+                                         * pitch at the restart up to 1 + index times it: MEASURED, sm, by the cycle's shape: 0.999
+                                         * at 14 settings; the triangle 0.7) */
+#else
         c = fk * ((u < 0.5f ? 1.f - 4.f * u : 4.f * u - 3.f) + fo);
+#endif
         ph2 += c >= 0.f && c < 1.f ? (uint32_t)(c * 4294967040.f) : cyc2ph(c);
         put_ph(pf, i, ph2);
         put_ph(pfl, i, ph2 - slag);
@@ -1243,6 +1286,31 @@ static __attribute__((noinline)) void sub_ring(const sy_vblk_t *b, sy_vwork_t *w
     for (i = 0; i < SY_BLOCK; i++) xs[i] *= gb - rs * o2[i];
 }
 
+#if VR_TKMIX
+/* (VR_TKMIX) the tick path's mix: the sub through the mix's low pass, osc 1 and 2 from the ticks (w->xt), osc 3 after the low
+ * pass (O3_POST); the low pass' state from v and back into it */
+static inline __attribute__((always_inline)) void tk_mix_k(sy_voice_t *v, const sy_vblk_t *b, const float *xs, sy_vwork_t *w,
+                                                          const int O3)
+{
+    float *restrict xo = w->xo;
+    const float *xt = w->xt, *o3b = w->o3b;
+    const float oa = b->olp_a, ob = b->olp_b, g3 = b->g3;
+    float lp = v->lp_osc, xp = v->lp_x;
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float x = xs[i];
+        lp = oa * (x + xp) - ob * lp;
+        xp = x;
+        xo[i] = O3 ? lp + xt[i] + g3 * o3b[i] : lp + xt[i];
+    }
+    v->lp_osc = lp; v->lp_x = xp;
+}
+static SY_HOT __attribute__((noinline)) void tk_mix(sy_voice_t *v, const sy_vblk_t *b, const float *xs, sy_vwork_t *w)
+{
+    if (b->o3_on) tk_mix_k(v, b, xs, w, 1);
+    else tk_mix_k(v, b, xs, w, 0);
+}
+#endif
 #if P3_MIX2
 /* (P3_MIX2) the plain path's mix with osc 3 or the ring, its sum (the low pass after it in vr_osc): k = gb, rs, g1, g2,
  * g3, rg, r1, r2 (gb 1, rs 0 without RING_SUB: xs[i] x 1, exact); f: 1 osc 3, 2 the ring. A function of its own, one
@@ -1413,6 +1481,151 @@ static SY_HOT __attribute__((noinline)) void wt_run(sy_voice_t *v, const sy_vblk
     v->wt_par[o] = (uint8_t)par;
 }
 #endif
+#ifdef SY_TI_WTL
+/* the grains of a table (InfeKTIr 1.0.29; synth.c gr_setup): the window h h (3 - 2 h), h a raised cosine; the complex models' two add
+ * up to 1. The wave's place in 32 bits, set anew where a grain starts */
+static inline __attribute__((always_inline)) uint32_t gr_at(float x)   /* x turns, any */
+{
+    const int k = (int)x;
+    x -= (float)k;                      /* (-1 .. 1; the half turns in 32 signed bits) */
+    if (x >= 0.5f) x -= 1.f; else if (x < -0.5f) x += 1.f;
+    return (uint32_t)(int32_t)(x * 4294967040.f);
+}
+/* ea, eb: the frames' jumps (synth.h SY_WF_ED): in a step with one the wave goes its way without it and jumps at its place, over one
+ * sample's way (iw: steps the other way up) */
+static inline __attribute__((always_inline)) float gr_jmp(float f, const uint8_t *e, uint32_t k, float iw)
+{
+    const float *const q = (const float *)(const void *)(e + 256 + 8 * k);
+    const float x = (f - q[0]) * iw + 0.5f;
+    return q[1] * ((x < 0.f ? 0.f : x > 1.f ? 1.f : x) - f);
+}
+static inline __attribute__((always_inline)) float gr_rd(const float *A, const float *B, float w, uint32_t p, uint32_t sh, float fk,
+                                                         const uint8_t *ea, const uint8_t *eb, float iw)
+{
+    const uint32_t i = p >> sh;
+    const float f = (float)(int32_t)(p & ((1u << sh) - 1u)) * fk;
+    float a = A[i] + f * (A[i + 1] - A[i]), c;
+    if (ea && ea[i]) a += gr_jmp(f, ea, ea[i], iw);
+    if (!B) return a;
+    c = B[i] + f * (B[i + 1] - B[i]);
+    if (eb && eb[i]) c += gr_jmp(f, eb, eb[i], iw);
+    return a + w * (c - a);
+}
+static inline __attribute__((always_inline)) void gr_k(sy_voice_t *v, const sy_vblk_t *b, int o, uint32_t ph, float *restrict out,
+                                                       const float *B0, const float *B1, const int kind)
+{
+    const uint32_t inc = o ? b->o2.inc : b->o1.inc;
+    const float *A0 = b->gr[o].a[0], *A1 = b->gr[o].a[1];
+    const float w = b->gr[o].wx, r0 = b->gr[o].rho[0], r1 = b->gr[o].rho[1], g0 = b->gr[o].g[0], g1 = b->gr[o].g[1];
+    const float c0 = 0.5f + v->gr_off[o][0], c1 = 0.5f + v->gr_off[o][1];
+    uint32_t s0 = 32, s1 = 32, p0, p1 = 0, d0, d1;
+    float f0, f1, u = (float)ph * U2F, w0, w1;
+    const uint8_t *const e0 = b->gr[o].ea[0], *const e1 = b->gr[o].ea[1], *const h0 = b->gr[o].eb[0], *const h1 = b->gr[o].eb[1];
+    int i, par = v->wt_par[o];
+    for (i = (int)b->gr[o].n[0]; i > 1; i >>= 1) s0--;
+    for (i = (int)b->gr[o].n[1]; i > 1; i >>= 1) s1--;
+    f0 = 1.f / (float)(1u << s0); f1 = 1.f / (float)(1u << s1);
+    if (kind == 0) { d0 = d1 = inc; p0 = ph; p1 = ph + gr_at(r0); }
+    else {
+        d0 = gr_at((float)inc * U2F * r0 + b->gr[o].off[0] * (1.f / SY_BLOCK)); d1 = gr_at((float)inc * U2F * r1 + b->gr[o].off[1] * (1.f / SY_BLOCK));
+        if (kind == 1) p0 = gr_at(0.5f + (u - 0.5f) * r0);
+        else { p0 = gr_at(c0 + (u + (float)par - 1.f) * r0); p1 = gr_at(c1 + (u + (float)(par ^ 1) - 1.f) * r1); }
+    }
+    w0 = (float)(int32_t)(d0 >> 1) * (256.f / 2147483648.f); w1 = (float)(int32_t)(d1 >> 1) * (256.f / 2147483648.f);
+    w0 = w0 > 1e-4f ? 1.f / w0 : 1e4f; w1 = w1 > 1e-4f ? 1.f / w1 : 1e4f;
+    for (i = 0; i < SY_BLOCK; i++) {
+        float h;
+        ph += inc; p0 += d0; p1 += d1;
+        if (kind == 0) { out[i] = 0.70710678f * (gr_rd(A0, B0, w, p0, s0, f0, e0, h0, w0) - gr_rd(A0, B0, w, p1, s0, f0, e0, h0, w0)); continue; }
+        u = (float)ph * U2F;
+        if (ph < inc) {                 /* (a new period: a grain starts) */
+            if (kind == 1) p0 = gr_at(0.5f + (u - 0.5f) * r0);
+            else {
+                par ^= 1;
+                if (par) p1 = gr_at(c1 + (u - 1.f) * r1); else p0 = gr_at(c0 + (u - 1.f) * r0);
+            }
+        }
+        if (kind == 1) { h = 0.5f - 0.5f * sy_cos2pi(u); out[i] = g0 * h * h * (3.f - 2.f * h) * gr_rd(A0, B0, w, p0, s0, f0, e0, h0, w0); continue; }
+        h = 0.5f - 0.5f * sy_cos2pi(0.5f * u + (par ? 0.5f : 0.f));
+        h = h * h * (3.f - 2.f * h);
+        out[i] = h * g0 * gr_rd(A0, B0, w, p0, s0, f0, e0, h0, w0) + (1.f - h) * g1 * gr_rd(A1, B1, w, p1, s1, f1, e1, h1, w1);
+    }
+    v->wt_par[o] = (uint8_t)par;
+}
+static __attribute__((noinline)) void gr_new(sy_voice_t *v, const sy_vblk_t *b, int o)   /* (flash) a note: the grains' places */
+{
+    int k;
+    v->wt_par[o] = 0;
+    for (k = 0; k < 2; k++) v->gr_off[o][k] = b->gr[o].ld ? 0.5f + 0.5f * sy_randf(&v->rng) : 0.f;
+}
+static SY_HOT void gr_drift(sy_voice_t *v, const sy_vblk_t *b, int o)
+{
+    int k;
+    for (k = 0; k < 2; k++) {
+        float x = v->gr_off[o][k] + b->gr[o].off[k];
+        v->gr_off[o][k] = x >= 1.f ? x - 1.f : x < 0.f ? x + 1.f : x;
+    }
+}
+/* (flash) osc 2's table, itself or its grains, under FM: a sine at osc 1's phase q; the phase may run backwards, a wrap either
+ * way starts the other grain. Returns osc 2's phase */
+/* (modes 1 to 3: osc 2's phase moved by osc 1's output as it sounds, o1, 0.0109 turns an amount step at a sine's peak, the complex
+ * grains twice that: MEASURED, fv: a sine table at equal pitch and a fifth up, osc 1 a sine and a saw) */
+#ifndef GR_FMT
+#define GR_FMT 2.02f
+#endif
+#ifndef GR_PM
+#define GR_PM 0.1592f                    /* 1 / (2 pi), osc 1's sine at a peak of 1 */
+#endif
+static __attribute__((noinline)) uint32_t gr_fm(sy_voice_t *v, const sy_vblk_t *b, uint32_t ph, uint32_t q, const float *o1, float *restrict out)
+{
+    const int m = b->gr[1].model;
+    const uint32_t inc = b->o2.inc, iq = b->o1.inc;
+    const float fk = (float)inc * U2F * b->fm_i, w = b->gr[1].wx, r0 = b->gr[1].rho[0], r1 = b->gr[1].rho[1];
+    const float c0 = 0.5f + v->gr_off[1][0], c1 = 0.5f + v->gr_off[1][1], *A = b->gr[1].a[0], *B = b->gr[1].b[0];
+    uint32_t s0 = 32, s1 = 32;
+    int i, par = v->wt_par[1];
+    float f0, f1, pm = v->fresh ? 0.f : v->gr_pm;
+    const float os = b->gr[0].tab ? GR_FMT : b->hs[0].n ? -1.f : 1.f;   /* (osc 1's sound, a sine's peak 1: a table's louder than it plays) */
+    const float pk = -os * b->fm_i * GR_PM, fk0 = os * fk, fkd = fk0 * b->gr[0].dc;
+    if (v->fresh && b->fm_mode) ph += 0x80000000u;     /* (a table starts half a turn on: MEASURED, fv, by two lines that meet) */
+    for (i = (int)b->gr[1].n[0]; i > 1; i >>= 1) s0--;
+    for (i = (int)b->gr[1].n[1]; i > 1; i >>= 1) s1--;
+    f0 = 1.f / (float)(1u << s0); f1 = 1.f / (float)(1u << s1);
+    for (i = 0; i < SY_BLOCK; i++) {
+        float d = (float)inc * U2F;     /* the step, turns */
+        if (b->fm_mode) { const float x = pk * o1[i]; d += x - pm; pm = x; }
+        else d += fk0 * o1[i] + fkd;
+        const float t = (float)ph * U2F + d;
+        float u, h;
+        q += iq;
+        if ((sy_floori(t) & 1) != 0) par ^= 1;
+        ph += gr_at(d);
+        u = (float)ph * U2F;
+        if (m == 2) out[i] = gr_rd(A, B, w, ph, s0, f0, 0, 0, 1.f);
+        else if (m == 3) out[i] = 0.70710678f * (gr_rd(A, B, w, ph, s0, f0, 0, 0, 1.f) - gr_rd(A, B, w, ph + gr_at(r0), s0, f0, 0, 0, 1.f));
+        else if (!(m & 1)) {
+            h = 0.5f - 0.5f * sy_cos2pi(u);
+            out[i] = b->gr[1].g[0] * h * h * (3.f - 2.f * h) * gr_rd(A, B, w, gr_at(0.5f + (u - 0.5f) * r0), s0, f0, 0, 0, 1.f);
+        } else {
+            h = 0.5f - 0.5f * sy_cos2pi(0.5f * u + (par ? 0.5f : 0.f));
+            h = h * h * (3.f - 2.f * h);
+            out[i] = h * b->gr[1].g[0] * gr_rd(A, B, w, gr_at(c0 + (u + (float)par - 1.f) * r0), s0, f0, 0, 0, 1.f)
+                   + (1.f - h) * b->gr[1].g[1] * gr_rd(b->gr[1].a[1], b->gr[1].b[1], w, gr_at(c1 + (u + (float)(par ^ 1) - 1.f) * r1), s1, f1, 0, 0, 1.f);
+        }
+    }
+    v->gr_pm = pm;
+    v->wt_par[1] = (uint8_t)par;
+    return ph;
+}
+static SY_HOT __attribute__((noinline)) void gr_run(sy_voice_t *v, const sy_vblk_t *b, int o, uint32_t ph, float *restrict out)
+{
+    const int m = b->gr[o].model, kind = m == 3 ? 0 : m & 1 ? 2 : 1;
+    const float *B0 = b->gr[o].b[0], *B1 = b->gr[o].b[1];
+    if (kind == 2) { if (B0) gr_k(v, b, o, ph, out, B0, B1, 2); else gr_k(v, b, o, ph, out, 0, 0, 2); }
+    else if (kind == 1) gr_k(v, b, o, ph, out, B0, B1, 1);
+    else gr_k(v, b, o, ph, out, B0, B1, 0);
+}
+#endif
 #ifdef SY_TI_HS
 /* HS_FAST (InfeKTIr 1.0.17): blep_in for the HyperSaw's saws: the same correction (the 2-point polyBLEP and the step's
  * shape) from the phase as a signed number, so that both sides of the wrap are one line, tau samples from it: no call, no
@@ -1439,7 +1652,7 @@ static inline __attribute__((always_inline)) float hs_corr(uint32_t u, float kx,
 #define HS_TB 8
 #define HS_TN (1 << HS_TB)
 #define HS_TMIN 4
-static SY_HOT __attribute__((noinline)) void hs_tab(float *T, float dt, float idt)
+SY_COLD __attribute__((noinline)) static void hs_tab(float *T, float dt, float idt)
 {
     int i;
     const float bk = blepx_k, st = idt * (1.f / (float)HS_TN);
@@ -1459,8 +1672,83 @@ static inline __attribute__((always_inline)) float hs_tat(const float *T, uint32
     if (w > 0.f) y += d < 0.f ? w * w : -w * w;
     return y;
 }
+#ifndef HS_JUMP
+#define HS_JUMP 1                       /* 0: the loops before it */
+#endif
+#if HS_JUMP
+/* HS_JUMP (InfeKTIr 1.0.29): below HS_FAST_DT a saw's correction lies within ~10 samples of its wrap, the rest of its period
+ * is a ramp. So each saw goes from window to window (the samples between them by a multiplication), its corrections
+ * into the block; the ramps are one: their sum's step is the same at every sample, a wrap takes 2^32 off (64 bits: exact,
+ * HS_SUM's four bits a saw no longer dropped). With the sub: its square turns at the wraps, its corrections the same */
+static SY_HOT __attribute__((noinline)) void hs_jump(sy_voice_t *v, const sy_vblk_t *b, int o, float *restrict out, uint32_t pre,
+                                                     uint32_t win, float idt)
+{
+    const int n = b->hs[o].n, m = n - 1;
+    const float wg = b->hs[o].wg, sg = b->hs[o].sg, gm = b->hs[o].a[0], gl = b->hs[o].a[m];
+    const float kx = 32.f * U2F * idt, x0 = 24.f - 0.5f * (float)pre * kx, bk = blepx_k;
+    float d[SY_BLOCK];
+    int8_t ds[SY_BLOCK], w[SY_BLOCK];    /* a sample's wraps: the squares' turn (the saws but the newest), their number, the newest's 16 */
+    uint32_t pl = v->hs_ph[o][m], par = 0;
+    int64_t acc = 0, st = 0;
+    int32_t sn = 0, ql = v->hs_par[o] >> m & 1 ? 1 : -1;
+    int i, j;
+    for (i = 0; i < SY_BLOCK; i++) { out[i] = 0.f; d[i] = 0.f; ds[i] = w[i] = 0; }
+    for (j = 0; j < n; j++) {
+        const uint32_t p0 = v->hs_ph[o][j], inc = b->hs[o].inc[j];
+        const float g = j == m ? gl : gm, r = 1.f / (float)inc;
+        uint32_t u = p0 + pre;
+        int32_t q = v->hs_par[o] >> j & 1 ? 1 : -1;
+        if (j < m) { acc += (int32_t)(p0 ^ 0x80000000u); st += inc; sn += q; }
+        for (i = 0; i < SY_BLOCK;) {
+            const uint32_t un = u + inc;
+            if (un >= win) {             /* (on the ramp: to just before the next window) */
+                int k = (int)((float)(0u - u) * r) - 1;
+                if (k < 1) k = 1;
+                u += (uint32_t)k * inc;
+                i += k;
+                continue;
+            }
+            u = un;
+            {
+                const float bl = g * hs_corr(u, kx, x0, bk);
+                const uint32_t p = u - pre;
+                if (p < inc) {
+                    q = -q;
+                    if (j < m) { w[i]++; ds[i] = (int8_t)(ds[i] + 2 * q); }
+                    else w[i] |= 16;
+                }
+                out[i] += bl;
+                d[i] += ((int32_t)p < 0) == (q < 0) ? bl : -bl;
+            }
+            i++;
+        }
+        v->hs_ph[o][j] = p0 + inc * (uint32_t)SY_BLOCK;
+        if (q > 0) par |= 1u << j;
+    }
+    v->hs_par[o] = (uint16_t)((v->hs_par[o] & ~((1u << n) - 1u)) | par);
+    for (i = 0; i < SY_BLOCK; i++) {
+        float y;
+        acc += st - ((int64_t)(w[i] & 15) << 32);
+        pl += b->hs[o].inc[m];
+        y = wg * (gm * ((float)(int32_t)(acc >> 4) * (-1.f / 134217728.f)) + gl * (1.f - 2.f * ((float)pl * U2F)) + out[i]);
+        if (sg != 0.f) {
+            sn += ds[i];
+            if (w[i] & 16) ql = -ql;
+            y += sg * (gm * (float)sn + gl * (float)ql + d[i]);
+        }
+        out[i] = y;
+    }
+}
+#endif
 /* the HyperSaw (synth.c hs_setup): its saws, each with the oscillator's polyBLEP, free phases from the note's start */
+#if HS_JUMP
+#define HS_BLEP SY_FAR(blep)            /* (hs_high is in the flash, blep in the RAM code) */
+/* (hs_run's notes from HS_FAST_DT on, 4.4 kHz: above every key of a piano; in the flash, HS_JUMP has the others) */
+SY_COLD __attribute__((noinline)) static void hs_high(sy_voice_t *v, const sy_vblk_t *b, int o, float *out)
+#else
+#define HS_BLEP blep
 static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk_t *b, int o, float *out)
+#endif
 {
     const sy_osc_t *q = o ? &b->o2 : &b->o1;
     const float dt = q->dtw, idt = q->idtw, wsaw = 1.f;
@@ -1472,7 +1760,10 @@ static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk
     const uint32_t wl = dt >= 0.12f ? 0xFFFFFFFFu : (uint32_t)(dt * 8.125f * 4294967296.f);
     const uint32_t wh = dt >= 0.12f ? 0u : 0u - (uint32_t)(dt * 1.5625f * 4294967296.f);
     int i, j;
+#if !HS_JUMP
     if (v->fresh) { for (j = 0; j < SY_HS_N; j++) v->hs_ph[o][j] = sy_rand(&v->rng); v->hs_par[o] = (uint16_t)sy_rand(&v->rng); }
+#endif
+#if !HS_JUMP
     if (b->hs[o].sg == 0.f && n > 0 && dt < HS_FAST_DT) {
         /* HS_SUM (the same build's): without its sub, the saws but the newest have one level (synth.c hs_setup), so
          * their naive ramps are summed as integers (the phase's top 28 bits, signed: 1 - 2 t = -(ph - 2^31) / 2^31)
@@ -1503,6 +1794,7 @@ static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk
         for (j = 0; j < n; j++) v->hs_ph[o][j] = ph[j];
         return;
     }
+#endif
     if (n > 0 && (dt < HS_FAST_DT || n >= HS_TMIN)) {     /* with its sub: the ramps and the squares' signs summed as integers (HS_SUM), the
                                          * corrections in two sums, the saws' and the squares' */
         const int m = n - 1;
@@ -1554,7 +1846,7 @@ static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk
                 if (ph < inc) sq = -sq;
                 t = (float)ph * U2F;
                 if (ph < wl || ph > wh) {   /* (near the wrap alone: HS_WIN) */
-                    const float bl = blep(t, dt, idt);
+                    const float bl = SY_FAR(blep)(t, dt, idt);
                     out[i] += a * (1.f - 2.f * t + bl) + as * (sq + (t < 0.5f ? sq : -sq) * bl);
                 } else out[i] += a * (1.f - 2.f * t + 0.f) + as * (sq + (t < 0.5f ? sq : -sq) * 0.f);
             }
@@ -1564,11 +1856,94 @@ static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk
             float t;
             ph += inc;
             t = (float)ph * U2F;
-            out[i] += a * (1.f - 2.f * t + (ph < wl || ph > wh ? blep(t, dt, idt) : 0.f));   /* (HS_WIN) */
+            out[i] += a * (1.f - 2.f * t + (ph < wl || ph > wh ? HS_BLEP(t, dt, idt) : 0.f));   /* (HS_WIN) */
         }
         v->hs_ph[o][j] = ph;
     }
 }
+#if HS_JUMP
+/* the saws under their own sync (hs[o].r > 1): the saw r times as fast as its phase, back at its start with every wrap of it. A jump
+ * of the saw is 2 high, the restart's as high as the saw has fallen since its last one; both sides' corrections from their
+ * distance in samples (hs_corr's) */
+static inline __attribute__((always_inline)) float hs_ctau(float x, float bk)   /* x: the shape's 1 / 16 samples, 24 the jump */
+{
+    float r = 0.f;
+    if (x > 0.f && x < (float)(BLEPX_N - 1)) {
+        const int i = (int)x;
+        const float a = BLEPX[i];
+        r = bk * (a + (x - (float)i) * (BLEPX[i + 1] - a));
+        if (x < 40.f && x > 8.f) { const float d = x - 24.f, w = 1.f - sy_absf(d) * (1.f / 16.f); r += d < 0.f ? w * w : -w * w; }
+    }
+    return r;
+}
+static SY_HOT __attribute__((noinline)) void hs_sync(sy_voice_t *v, const sy_vblk_t *b, int o, float *restrict out)
+{
+    const int n = b->hs[o].n;
+    const float R = b->hs[o].r, iR = 1.f / R, bk = blepx_k, wg = b->hs[o].wg, sg = b->hs[o].sg;
+    const uint32_t Rq = (uint32_t)(int32_t)(R * 16777216.f);    /* (1 .. 16 in 24 bits behind the point) */
+    int32_t w[SY_BLOCK], u[SY_BLOCK];   /* the saws of one level summed as integers (HS_SUM), their subs' signs */
+    int k = (int)R, i, j;
+    float h = R - (float)k;             /* the last jump before the restart is number k; the restart's height */
+    if (h < 1e-4f) { k--; h = 1.f; }
+    for (i = 0; i < SY_BLOCK; i++) { out[i] = 0.f; w[i] = u[i] = 0; }
+    for (j = 0; j < n; j++) {
+        const uint32_t inc = b->hs[o].inc[j], is = (uint32_t)(((uint64_t)inc * Rq) >> 24), p0 = v->hs_ph[o][j];
+        const float dt = (float)inc * U2F, idt = 1.f / dt, t0 = (float)p0 * U2F, g = b->hs[o].a[j];
+        uint32_t ph = p0, ps = (uint32_t)(((uint64_t)p0 * Rq) >> 24);
+        int q = (int)(t0 * R), s0 = v->hs_par[o] >> j & 1 ? 1 : -1, sz = q & 1 ? -s0 : s0;
+        if (q > k) q = k;
+        if (j == n - 1 && n > 1) {      /* (the newest saw has a level of its own: the others' sum out first) */
+            const float ga = b->hs[o].a[0] * wg * (-1.f / 134217728.f), gs = b->hs[o].a[0] * sg;
+            for (i = 0; i < SY_BLOCK; i++) { out[i] += ga * (float)w[i] + gs * (float)u[i]; w[i] = u[i] = 0; }
+        }
+        for (i = 0; i < SY_BLOCK; i++) {
+            const uint32_t ol = ps;
+            ph += inc; ps += is;
+            if (ph < inc) { ps = (uint32_t)(((uint64_t)ph * Rq) >> 24); q = 0; s0 = -s0; sz = s0; }
+            else if (ps < ol) { if (q < k) { q++; sz = -sz; } else ps = 0xFFFFFFFFu; }   /* (a whole R: the restart's own jump, a rounding early) */
+            w[i] += (int32_t)(ps ^ 0x80000000u) >> 4;
+            u[i] += sz;
+        }
+        {   /* the jumps whose correction reaches into the block, by the phase they lie at: cycle c's restart, then its k others */
+            const float lo = t0 - 7.f * dt, hi = t0 + ((float)SY_BLOCK + 1.5f) * dt;
+            const int s1 = v->hs_par[o] >> j & 1 ? 1 : -1;
+            int c = lo < 0.f ? -1 : 0, e;
+            for (;; c++) {
+                e = lo > (float)c ? (int)((lo - (float)c) * R) + 1 : 0;
+                for (; e <= k; e++) {
+                    const float x = (float)c + (float)e * iR, tau = (x - t0) * idt - 1.f;
+                    const float sa = ((c + e) & 1 ? -1.f : 1.f) * (float)s1;
+                    const float a = g * (e ? wg + sg * sa : wg * h + (k & 1 ? 0.f : sg * sa));
+                    int a0, a1;
+                    if (x >= hi) goto done;
+                    a0 = (int)(tau + 6.5f) - 7; if (a0 < 0) a0 = 0;      /* (from 1.5 before) */
+                    a1 = (int)(tau + 17.f) - 8; if (a1 > SY_BLOCK) a1 = SY_BLOCK;
+                    for (i = a0; i < a1; i++) out[i] += a * hs_ctau(((float)i - tau) * 16.f + 24.f, bk);
+                }
+            }
+done:;
+        }
+        v->hs_ph[o][j] = ph;
+        v->hs_par[o] = (uint16_t)((v->hs_par[o] & ~(1u << j)) | (s0 > 0 ? 1u << j : 0u));
+    }
+    {
+        const float ga = b->hs[o].a[n - 1] * wg * (-1.f / 134217728.f), gs = b->hs[o].a[n - 1] * sg;
+        for (i = 0; i < SY_BLOCK; i++) out[i] += ga * (float)w[i] + gs * (float)u[i];
+    }
+}
+static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk_t *b, int o, float *out)
+{
+    const sy_osc_t *q = o ? &b->o2 : &b->o1;
+    const float dt = q->dtw;
+    int j;
+    if (v->fresh) { for (j = 0; j < SY_HS_N; j++) v->hs_ph[o][j] = sy_rand(&v->rng); v->hs_par[o] = (uint16_t)sy_rand(&v->rng); }
+    if (b->hs[o].r > 1.f) { hs_sync(v, b, o, out); return; }
+    if (b->hs[o].n > 0 && dt < HS_FAST_DT) {
+        const uint32_t pre = (uint32_t)(dt * 1.5625f * 4294967296.f);   /* (hs_high's HS_WIN) */
+        hs_jump(v, b, o, out, pre, pre + (uint32_t)(dt * 8.125f * 4294967296.f), q->idtw);
+    } else SY_FAR(hs_high)(v, b, o, out);
+}
+#endif
 #endif
 static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk_t *b, const float *in, sy_vwork_t *w, int nzpost,
                                              int split)
@@ -1605,6 +1980,14 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
         } else {
 #ifdef SY_TI_WT
         if (need_o1 && b->wt[0].tab) wt_run(v, b, 0, ph1, o1b);
+        else
+#endif
+#ifdef SY_TI_WTL
+        if (need_o1 && b->gr[0].model) {
+            if (v->fresh) SY_FAR(gr_new)(v, b, 0);
+            gr_run(v, b, 0, ph1, o1b);
+            if (b->gr[0].ld) gr_drift(v, b, 0);
+        }
         else
 #endif
 #ifdef SY_TI_HS
@@ -1758,6 +2141,14 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
         else if (on2 && b->wt[1].tab) { /* (a wavetable oscillator: no sync, no FM from osc 1 yet) */
             wt_run(v, b, 1, ph2, o2b);
             ph2 += b->o2.inc * (uint32_t)SY_BLOCK;
+        }
+#endif
+#ifdef SY_TI_WTL
+        else if (on2 && b->gr[1].model) {   /* (the grains, a table under FM: no sync) */
+            if (v->fresh) SY_FAR(gr_new)(v, b, 1);
+            if (b->fm_i > 0.f) ph2 = SY_FAR(gr_fm)(v, b, ph2, ph1 - b->o1.inc * (uint32_t)SY_BLOCK, o1b, o2b);
+            else { gr_run(v, b, 1, ph2, o2b); ph2 += b->o2.inc * (uint32_t)SY_BLOCK; }
+            if (b->gr[1].ld) gr_drift(v, b, 1);
         }
 #endif
 #ifdef SY_TI_HS
@@ -1963,8 +2354,11 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
             if (split) {                /* (read: each oscillator on its own side at its balance gain; the ring
                                          * modulator heard on neither; osc 3 with osc 2) */
                 float lp2 = v->lp_osc2, xp2 = v->lp_x2;
+                const float rs = SPLIT_RING(b) ? 0.89f * rg * r1 * r2 : 0.f;   /* (1.0.29: with a HyperSaw, a table or grains on either
+                                         * oscillator it is heard, on both sides alike, MEASURED, vd) */
                 for (i = 0; i < SY_BLOCK; i++) {
-                    float x = xs[i] + g1 * o1b[i], x2 = g2 * o2b[i], y;
+                    const float q = rs * o1b[i] * o2b[i];
+                    float x = xs[i] + g1 * o1b[i] - q, x2 = g2 * o2b[i] - q, y;
                     y = oa * (x + xp) - ob * lp; xp = x; lp = y; xo[i] = lp;
                     y = oa * (x2 + xp2) - ob * lp2; xp2 = x2; lp2 = y; xo2[i] = o3 ? lp2 + g3 * o3b[i] : lp2;
                 }
@@ -1972,6 +2366,12 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
             } else
             if (tk_only) ;
             else
+#if VR_TKMIX
+            if (b->tk) {
+                tk_mix(v, b, xs, w);
+                lp = v->lp_osc; xp = v->lp_x;
+            } else
+#else
             if (b->tk) for (i = 0; i < SY_BLOCK; i++) {    /* the sub as before, osc 1 and 2 from the ticks, osc 3
                                          * after the low pass (O3_POST) */
                 float x = xs[i], y;
@@ -1980,6 +2380,7 @@ static SY_HOT __attribute__((noinline)) void vr_osc(sy_voice_t *v, const sy_vblk
                 lp = y;
                 xo[i] = o3 ? lp + xt[i] + g3 * o3b[i] : lp + xt[i];
             } else
+#endif
             if (!o3 && rg == 0.f)       /* (the common mix: no osc 3, no ring; the same sums) */
             for (i = 0; i < SY_BLOCK; i++) {
                 float x = xs[i], y;
@@ -2526,6 +2927,10 @@ static SY_HOT __attribute__((noinline)) void vr_filt(sy_voice_t *v, const sy_vbl
         switch (sat) {                  /* the saturation stage, right after filter 1 */
         case 1: case 2: case 3: case 4:
 #if FILT_PASS
+#ifdef INFEKTIR
+        if (!b->sat_lut) { float q[5]; SY_FAR(sat_q)(q, sat, b->sat_w); SY_FAR(sat_dir)(ys, q); }   /* (synth.c sat_pick) */
+        else
+#endif
         {   /* sat_curve: t = (x / R + 1) N / 2 as x (N / 2R) + N / 2 (R and N powers of 2: the scalings are exact and
              * commute with the rounding of the add: the same t); the point's two values through two bases (no
              * address add) */

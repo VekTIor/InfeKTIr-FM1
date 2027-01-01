@@ -773,6 +773,18 @@ static struct {                          /* (InfeKTIr 1.0.27) a song playing: sq
     volatile uint32_t end, len, nlen;    /* the row's end, its length, the next's: the shared clock's ticks */
 } sg_rt PLAT_POOL;
 #endif
+#ifdef SQ_SIMPLE
+static struct { uint8_t t[2][2]; int8_t d[2][2], semi[2]; uint16_t n; } sg_fx[2] PLAT_POOL;   /* (1.0.29) the song's settings a part: the row
+                                          * playing's, the next one's (sq_song.inc sg_fxrow; taken at the line: sg_line) */
+static struct {                          /* (1.0.29) the next row's patches, loaded ahead, taken at the line (sg_stage) */
+    volatile uint8_t on, hold;           /* a bit a part: ready; patch_req not to be taken now */
+    uint16_t slot[2];
+    uint8_t pb[2][256], tx[2][28];
+} sg_st PLAT_POOL;
+#define PATCH_HELD sg_st.hold
+#else
+#define PATCH_HELD 0
+#endif
 static sq_pat_t sqpa[SQ_NI] PLAT_POOL;   /* the current patterns (set.sq_pat, set.sqb_pat) */
 static uint8_t sq_mi PLAT_POOL;                  /* main loop: the arp sequencer shown and edited (0 A, 1 B) */
 static uint8_t sq_ii PLAT_POOL;                  /* audio interrupt: the one being played (sq_block) */
@@ -819,9 +831,11 @@ _Static_assert(DR_XPER * DR_XREC <= PLAT_STORE_MAX && DR_PATS <= DR_XPER * (OBJ_
                "the drum patterns' objects");
 _Static_assert(DR_PATS * DR_REC <= PLAT_STORE_MAX, "the drum patterns' heads: one store object");
 static dr_pat_t drp PLAT_POOL;           /* the current drum pattern (set.dr_pat) */
+#ifndef SQ_SIMPLE                        /* (InfeKTIr 1.0.29: the drums' last buffer, not in the memory) */
 static dr_pat_t un_shd PLAT_POOL;        /* the undo's copy of drp as last seen (un_*); after 0.99 also the drums'
                                           * spare (dr_sp): the pattern chosen while they run, loaded ahead into it and
                                           * swapped with drp by the audio interrupt on the line (dr_clk) */
+#endif
 static uint8_t dr_sp PLAT_POOL, dr_spn PLAT_POOL;   /* (after 0.99) the spare holds a pattern (1; 0: the undo's
                                           * copy), its number */
 #define DR_V1 1u
@@ -1856,7 +1870,8 @@ static UI_LATE void sq_load(uint32_t n)  /* pattern n from the store into sqp (s
 /* (InfeKTIr 1.0.27) a song (sq_song.inc) */
 #define SG_ROWS 16u
 #define SG_N 16u
-typedef struct { uint8_t a, b, t; } sg_row_t;   /* part A's, part B's pattern + 1 (0 none), the times (1 .. 8; 0 to go) */
+typedef struct { uint8_t a, b, t, g; uint16_t x[4]; } sg_row_t;   /* part A's, part B's pattern + 1 (0 none), the times (1 .. 8; 0 to go);
+                                          * 1.0.29: the settings A 1, A 2, B 1, B 2 (patstore.inc SGX_*), g their slide (0 short .. 7) */
 typedef struct { uint8_t n, tempo, two, vol[2]; uint16_t pt[2]; sg_row_t r[SG_ROWS]; } sg_song_t;   /* the rows; the
                                           * tempo's byte + 1 (0 none); GLO > MULTI's mode with a part B, 0 without; the
                                           * parts' volumes, patches */
@@ -2267,8 +2282,11 @@ static uint32_t evq[EVQ];
 static volatile uint32_t ev_w, ev_r;
 static volatile int32_t patch_req = -1;  /* a patch to load */
 #ifdef SY_TI_X
+#define TIX_PB tix_pb
 static uint8_t tix_pb[TIX_N];           /* (pbuf's: the page C bytes of the patch the engine loads next) */
-static void tix_apply(sy_synth *pp);    /* (the patch's page C after it: below, at load_patch) */
+static void tix_apply(sy_synth *pp, const uint8_t *t);    /* (the patch's page C after it: below, at load_patch) */
+#else
+#define TIX_PB 0
 #endif
 static uint8_t pbuf[256] PLAT_POOL;      /* the patch the engine loads next (the bank's with its edits) */
 /* the user wave bank (waves.c, 0.90): a slot written or cleared moves uw_seq; the audio interrupt then builds the
@@ -3936,12 +3954,14 @@ static UI_LATE void dr_tick(uint32_t t, uint32_t fl)   /* audio interrupt: the d
     }
     if (h) dr.hit = (uint16_t)(dr.hit | h);
 }
+#ifndef SQ_SIMPLE
 static UI_LATE void dr_swap(void)        /* audio interrupt, a line: the pattern in the spare (un_shd) and drp swapped */
 {
     uint16_t *a = (uint16_t *)(void *)&drp, *b = (uint16_t *)(void *)&un_shd;
     uint32_t i;
     for (i = 0; i < (uint32_t)sizeof drp / 2u; i++) { const uint16_t t = a[i]; a[i] = b[i]; b[i] = t; }
 }
+#endif
 _Static_assert(sizeof(dr_pat_t) % 2u == 0u, "dr_swap: in halfwords");
 static UI_LATE void dr_clk(uint32_t m, uint32_t sh)   /* audio interrupt: the drums' clock tick m (on their grid,
                                           * >> sh their tick), from their origin (dr_org); 0.96: a pattern waiting, its
@@ -3960,7 +3980,9 @@ static UI_LATE void dr_clk(uint32_t m, uint32_t sh)   /* audio interrupt: the dr
     if (!(r & 7u)) dr_jst++;             /* (drjit: a step passed, played or not) */
 #endif
     if (rq && (s == SQ_QS_OFF || s == SQ_QS_LOAD) && !(r & (p8 - 1u)) && (rq != SQ_QR_SWAP || s == SQ_QS_LOAD)) {
+#ifndef SQ_SIMPLE
         if (s == SQ_QS_LOAD) dr_swap();
+#endif
         dr_org = m;
         r = 0;
         line = 2u;
@@ -3980,6 +4002,9 @@ static UI_LATE void dr_clk(uint32_t m, uint32_t sh)   /* audio interrupt: the dr
         sq_qs[2] = SQ_QS_LOAD;
     }
 }
+#ifdef HYB_MULTI
+static UI_LATE void patch_take(sy_synth *pp, const uint8_t *b, const uint8_t *t);   /* (below, before app_render) */
+#endif
 #ifdef SQ_SIMPLE
 #include "sq_simple_a.inc"
 #endif
@@ -5123,6 +5148,7 @@ static UI_LATE int sq_midi_in(uint32_t st, uint32_t d1, uint32_t d2)   /* audio 
 extern uint32_t (*sy_prof_clock)(void);
 extern uint32_t sy_prof[7], sy_prof_v[3], sy_split[2];
 static float prof_avg[10];
+static volatile uint16_t prof_ext;       /* (1.0.29) blocks left of it asked for over USB (remote.c re_fig) */
 static volatile uint8_t prof_shown;      /* HOME held: the times are smoothed (else not: nothing reads them) */
 
 #ifndef HYB_ONE_CORE
@@ -5135,13 +5161,27 @@ static volatile uint8_t prof_shown;      /* HOME held: the times are smoothed (e
                                           * device CX Nexus clipped and crackled at 90 %, CX SH-200 crackled. The
                                           * voices held lower, the budget (BUD_ON, BUD_PCT) acting sooner: the
                                           * reference itself plays about 12 voices on such a single */
+#ifdef GOV_TUNE                          /* (a test build: over USB, remote.c 0F) */
+#define GOV_LIM tn[10]
+static volatile uint8_t tn[11] = {82, 72, 84, 60, 30, 95, 1, 60, 1, 1, 1};   /* (8 no voice over the limit ever, 9 the fade's blocks, 10 the
+                                          * limit never over the model's count) */
+                                            /* BUD_ON, BUD_PCT, GOV_PCT, a dropout's penalty (0.1 %),
+                                          * its most, GRD_PK, GOV_MEM's limit kept, the calm's load */
+#define GOV_PCT ((float)tn[2])
+#else
 #define GOV_PCT 84.f
+#define GOV_LIM 1
+#endif
 #else
 #define GOV_PCT 95.f                     /* (A013, one key, three voices: about 94 % on the device, played clean) */
 #endif
 #define GOV_XR_BLOCKS 69u                /* the governor: one step for the xruns of ~200 ms at most (128-frame blocks) */
 #define GOV_SLOT_MIN 4u                  /* the voices sounding for a voice's cost to be taken */
+#ifdef GOV_TUNE
+#define GOV_CALM_PCT tn[7]
+#else
 #define GOV_CALM_PCT 60u                 /* calm: the load under this, */
+#endif
 #define GOV_CALM_PK 75u                  /* no block over this (% of its time; the render in the audio interrupt: !GOV_FIX
                                           * and the host's own clock; GOV_CALM_PKF in every LATENCY since 1.19.42), */
 #define GOV_CALM_BLOCKS 690u             /* and no dropout, for ~2 s */
@@ -5190,10 +5230,16 @@ static volatile uint8_t prof_shown;      /* HOME held: the times are smoothed (e
                                           * 1.18C48 */
 #endif
 #if GOV_BUD
-#ifdef INFEKTIR
-#define BUD_ON 76u
+#ifdef INFEKTIR                          /* (1.0.29: 76 and 62 before, from 1.0.12; a HyperSaw chord of CX Estiva2 stood
+                                          * at 61 % and six voices by them) */
 #define BUD_ONN 32u
-#define BUD_PCT 62.f
+#ifdef GOV_TUNE
+#define BUD_ON tn[0]
+#define BUD_PCT ((float)tn[1])
+#else
+#define BUD_ON 82u
+#define BUD_PCT 72.f
+#endif
 #else
 #define BUD_ON 88u                       /* (% of a block, the average) the budget acts from this, */
 #define BUD_ONN 32u                      /* for this many blocks in a row (~90 ms: a chord's onset alone never) */
@@ -5225,6 +5271,11 @@ static uint8_t gm_val[GM_N], gm_at, gm_lim;  /* (gm_lim: the patch's limit, 0 no
 static uint8_t gm_uni;                   /* a note's voices of the patch, 0 none: what the overload guard left of a note
                                           * held alone. The guard acts before the budget and goes under GOV_FLOOR
                                           * (a unison-5 patch whose 4 voices are still over the block) */
+#ifdef GOV_TUNE
+#define GM_LIM (tn[6] ? gm_lim : 0u)
+#else
+#define GM_LIM gm_lim
+#endif
 static uint16_t gm_cur, gm_up;           /* the patch's key; the blocks in a row with room */
 __attribute__((noinline)) static void gm_store(void)
 {
@@ -5268,6 +5319,8 @@ static int host_gov[4] = {-1, 0, 0, 0};  /* (the host simulator, hostcmd.c "hgov
 static int host_pk = -1;                 /* (hostcmd.c "hpk": a block's own time the governor's calm sees, %; -1 none) */
 #endif
 static float gov_rest = 30.f, gov_slot;
+static float gov_pen;                    /* (the governor's, app_render) */
+static uint32_t pk_prof[12];             /* (1.0.29) the longest block's parts, its split (remote.c re_fig) */
 static uint32_t gov_busy;                /* the last block that was not calm (app_render) */
 static uint32_t gov_xr;                  /* the xruns it has seen */
 
@@ -5293,7 +5346,11 @@ static uint32_t gov_xr;                  /* the xruns it has seen */
 #define RVA_DOWN 55u                     /* FULL again: the load under this */
 #define RVA_CALM 345u                    /* for ~1 s in a row (blocks), */
 #define RVA_HOLD 1035u                   /* and HALF held ~3 s at least */
+#ifdef GOV_TUNE
+#define GRD_PK tn[5]
+#else
 #define GRD_PK 95u                       /* the guard: a block over this (% of its time) */
+#endif
 #define GRD_N 2                          /* the voices it sheds at a time (a voice a core) */
 #define GRD_FADE 2                       /* over these blocks (~6 ms: straight in power, no click) */
 #define GRD_GAP 4u                       /* blocks before it sheds again */
@@ -5599,6 +5656,24 @@ static void rvq_tick(uint32_t p, uint32_t pct, int xr)
     rvq_apply();
 }
 
+#ifdef HYB_MULTI
+static UI_LATE void patch_take(sy_synth *pp, const uint8_t *b, const uint8_t *t)   /* audio interrupt: a part's patch, b with its page
+                                          * C bytes t, now (a patch change; 1.0.29 also a song's at its line: sg_line) */
+{
+    const uint32_t tb = S.patch[TP_BYTE];   /* (the tempo running) */
+    sy_all_off(pp);
+    sy_all_off(pp);                      /* (twice, as before 1.0.29: the voices sounding then go at once) */
+    sy_load_patch(pp, b);
+#ifdef SY_TI_X
+    tix_apply(pp, t);
+#else
+    (void)t;
+#endif
+    if (sqr[pp == &SB].hold) sy_set_param(pp, 129, 0);   /* (the part's sequencer has a pattern: its
+                                          * arpeggiator off) */
+    tp_set(tb);                          /* (1.18: the global tempo kept, no patch sets it, either part's) */
+}
+#endif
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i, pkt, pct, t_in = plat_ticks24(), nz = 0u;   /* (nz: the blocks not known to be zeros) */
@@ -5611,19 +5686,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #ifdef CX_TEST_LOG
     tl_blk++;
 #endif
-    if (patch_req >= 0) {                /* a patch change: between two blocks */
+    if (patch_req >= 0 && !PATCH_HELD) {                /* a patch change: between two blocks */
 #ifdef HYB_MULTI
-        sy_synth *pp = patch_req & PATCH_REQ_B ? &SB : &S;   /* (two parts: PATCH_REQ_B, part B's) */
-        sy_all_off(pp);
-        const uint32_t tb = S.patch[TP_BYTE];   /* (the tempo running) */
-        sy_all_off(pp);
-        sy_load_patch(pp, pbuf);
-#ifdef SY_TI_X
-        tix_apply(pp);
-#endif
-        if (sqr[pp == &SB].hold) sy_set_param(pp, 129, 0);   /* (the part's sequencer has a pattern: its
-                                          * arpeggiator off) */
-        tp_set(tb);                      /* (1.18: the global tempo kept, no patch sets it, either part's) */
+        patch_take(patch_req & PATCH_REQ_B ? &SB : &S, pbuf, TIX_PB);   /* (two parts: PATCH_REQ_B, part B's) */
 #else
         const uint32_t tb = S.patch[TP_BYTE];
         sy_all_off(&S);
@@ -5644,14 +5709,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
     } else if (uw_seq != uw_seen)
         uw_render();                     /* (a user wave changed: a table holding it built again, as a patch load does) */
-#ifdef SY_TI_WTL
-    if (!sy_wtl_service(&S))            /* (a table oscillator's next frame: one table built a block) */
-#ifdef HYB_MULTI
-        (void)sy_wtl_service(&SB);
-#else
-        { }
-#endif
-#endif
 #ifdef HYB_SHIMMER
     {   /* FX > SHIMMER: part A's values to the reverb (shx_sync) */
         static uint8_t seen;
@@ -5803,7 +5860,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             z = (uint32_t)sy_render_i24(&S, lr + 2u * i, g * vg);   /* (the clip and the scaling in one pass) */
 #endif
             if (eng.fade && eng.to == EN_DRUMS) eng_ramp(lr + 2u * i);   /* (ENGINE: the synth alone fading) */
-            if (prof_shown)              /* the parts' times, smoothed (the engine's SY_PROF; while HOME is held) */
+            if (prof_ext) prof_ext--;
+            if (prof_shown || prof_ext)  /* the parts' times, smoothed (the engine's SY_PROF; while HOME is held) */
                 for (k = 0; k < 10u; k++) prof_avg[k] += ((float)(k < 7u ? sy_prof[k] : sy_prof_v[k - 7u]) - prof_avg[k]) * (1.f / 32.f);
         }
 #if RVA_FIX
@@ -5866,6 +5924,24 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             out_pk = ((q & 0x1FFFFu) > (o & 0x1FFFFu) ? q & 0x1FFFFu : o & 0x1FFFFu) | ((q | o) & 0x80000000u);
         }
     }
+#ifdef SY_TI_WTL
+    {   /* a table oscillator's next frame, a slice of it a block, from the time this block has left (1.0.29; before, 8192
+         * points of sums ahead of every block whatever it had to do: half a block more under a chord, MEASURED: the longest
+         * blocks 106 % with the voices at 55 %). No room: a small slice every 6th block all the same */
+        static uint8_t wait;
+        const uint32_t e = (plat_ticks24() - t_in) * 100u / (uint32_t)(128.f * 1000000.f / 44100.f * (float)PLAT_TICKS_PER_US);
+        const int room = (int)((e < 80u ? 80u - e : 0u) * 160u);
+        if (room >= 1600 || ++wait >= 6u) {
+            wait = 0;
+            sy_wj_pts = room > 8192 ? 8192 : room < 1600 ? 1600 : room;
+            if (!sy_wtl_service(&S)) {
+#ifdef HYB_MULTI
+                (void)sy_wtl_service(&SB);
+#endif
+            }
+        }
+    }
+#endif
     /* the governor: as many voices as fit in GOV_PCT of the block, from what a voice costs now and what the rest
      * costs. The voices' share (their control blocks, the first core's voices, the wait for the second) goes by
      * the first core's slots, half the voices rounded up (the second core takes the other half beside it); the
@@ -5879,7 +5955,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         const uint32_t p = (plat_ticks24() - t_in) * 100u / (uint32_t)(128.f * 1000000.f / 44100.f * (float)PLAT_TICKS_PER_US);
         static uint32_t xr_seen;         /* (the xruns rvq_tick has seen) */
         const uint32_t xr = plat_xruns();
-        if (p > blk_peak) blk_peak = p;
+        if (p > blk_peak) {
+            uint32_t k;
+            blk_peak = p;
+            for (k = 0; k < 7u; k++) pk_prof[k] = sy_prof[k];
+            for (k = 0; k < 3u; k++) pk_prof[7u + k] = sy_prof_v[k];
+            pk_prof[10] = sy_split[0]; pk_prof[11] = sy_split[1];
+        }
 #if GOV_FIX
 #ifdef PLAT_HOST
         if (host_pk >= 0 ? (uint32_t)host_pk >= GOV_CALM_PKF : p >= GOV_CALM_PK)
@@ -5939,7 +6021,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
         int want = voice_cap(), vfloor = gov_floor();
         static uint32_t xr_blk;
-        static float gov_pen;            /* % below GOV_PCT after dropouts: each one a voice less at once and 6 % more
+                                         /* gov_pen: % below GOV_PCT after dropouts: each one a voice less at once and 6 % more
                                           * room, given back over ~10 s (the load figure is an average; a chord's
                                           * onset or a voice's attack can still run a block over). A burst of xruns
                                           * is one dropout (one step per GOV_XR_BLOCKS at most); those just after a
@@ -5948,7 +6030,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             gov_xr = plat_xruns();
             if (!store_recent() && blocks - xr_blk >= GOV_XR_BLOCKS) {
                 xr_blk = gov_busy = blocks;
+                #ifdef GOV_TUNE
+                gov_pen = gov_pen + 0.1f * (float)tn[3] > (float)tn[4] ? (float)tn[4] : gov_pen + 0.1f * (float)tn[3];
+#else
                 gov_pen = gov_pen + 6.f > 30.f ? 30.f : gov_pen + 6.f;
+#endif
                 if (GOV_MAX > vfloor) GOV_MAX--;
             }
         } else if (gov_pen > 0.f)
@@ -5985,7 +6071,17 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             bud_on = 0;
 #endif
 #if GOV_MEM
-            if (GOV_MAX < (gm_lim ? gm_lim : voice_cap()) && (blocks & 63u) == 0u) GOV_MAX++;
+            int m = GM_LIM ? GM_LIM : voice_cap();
+#ifdef INFEKTIR
+            if (GOV_LIM && gov_c > 0.25f) {   /* (1.0.29: calm, but no more than the model says fit) */
+                const float room = GOV_PCT - gov_pen - gov_f;
+                const int n = (int)((plat_cpu2_on() ? 2.f * room - gov_x : room) / gov_c);
+                if (n < m) m = n;
+                if (m < vfloor) m = vfloor;
+                if (GOV_MAX > m) GOV_MAX = m;
+            }
+#endif
+            if (GOV_MAX < m && (blocks & 63u) == 0u) GOV_MAX++;
 #else
             if (GOV_MAX < voice_cap() && (blocks & 63u) == 0u) GOV_MAX++;
 #endif
@@ -6012,7 +6108,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
             if (want < GOV_MAX) GOV_MAX = want;
 #if GOV_MEM
-            else if (want > GOV_MAX && (!gm_lim || GOV_MAX < gm_lim) && (blocks & 63u) == 0u) GOV_MAX++;
+            else if (want > GOV_MAX && (!GM_LIM || GOV_MAX < GM_LIM) && (blocks & 63u) == 0u) GOV_MAX++;
 #else
             else if (want > GOV_MAX && (blocks & 63u) == 0u) GOV_MAX++;
 #endif
@@ -6027,6 +6123,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             sy_uni_lim = gm_uni;
 #endif
         }
+#endif
+#ifdef INFEKTIR
+        sy_start_budget = GOV_MAX <= 7 ? 2 : 4;   /* (1.0.29: dear voices: two starts a block, a chord's last notes 3 ms on) */
 #endif
 #if GOV_BUD && GOV_FIX
         if (bud_on && blocks - bud_blk >= BUD_GAP) {   /* the voices over the limit (those fading not counted) */
@@ -6048,7 +6147,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 }
             }
         }
+#ifdef GOV_TUNE
+        sy_bud = bud_on | tn[8]; sy_fade_nb = tn[9];
+#elif defined(INFEKTIR)                  /* (1.0.29: always: a chord on a ringing one ran up to twice the limit's voices, their
+                                          * fades of 15 ms: dropouts, and after each a lower limit. MEASURED, four patches of
+                                          * HyperSaws, chord on chord: 42 dropouts -> 4, 4 .. 8 voices -> 7 .. 12) */
+        sy_bud = 1; sy_fade_nb = 1;
+#else
         sy_bud = bud_on;                 /* (the engine: no voice over the limit while it acts) */
+#endif
 #endif
     }
 }
@@ -6103,12 +6210,12 @@ static void tix_pb_from(const uint8_t *sh)   /* (beside pbuf's fill, patch_req a
     uint32_t k;
     for (k = 0; k < TIX_N; k++) tix_pb[k] = sh[SH_TIX + k];
 }
-static void tix_apply(sy_synth *pp)
+static void tix_apply(sy_synth *pp, const uint8_t *t)
 {
     uint8_t c[128];
     uint32_t k;
     for (k = 0; k < 128u; k++) c[k] = 0;
-    for (k = 0; k < TIX_N; k++) c[80u + k] = tix_pb[k];
+    for (k = 0; k < TIX_N; k++) c[80u + k] = t[k];
     sy_ti_page_c(pp, c);
 }
 #endif
@@ -6640,7 +6747,7 @@ void app_init(void)
             shadow[k] = b[k];
         sy_load_patch(&S, shadow);       /* (before the audio starts) */
 #ifdef SY_TI_X
-        tix_read(set.patch, shadow + SH_TIX); tix_pb_from(shadow); tix_apply(&S);
+        tix_read(set.patch, shadow + SH_TIX); tix_pb_from(shadow); tix_apply(&S, tix_pb);
 #endif
 #ifdef HYB_SHIMMER
         shx_put(patch_ext(set.patch), shadow);
@@ -6657,7 +6764,7 @@ void app_init(void)
             shadow_o[k] = b[k];
         sy_load_patch(&SB, shadow_o);
 #ifdef SY_TI_X
-        tix_read(patch_o, shadow_o + SH_TIX); tix_pb_from(shadow_o); tix_apply(&SB);
+        tix_read(patch_o, shadow_o + SH_TIX); tix_pb_from(shadow_o); tix_apply(&SB, tix_pb);
 #endif
 #ifdef HYB_SHIMMER
         shx_put(patch_ext(patch_o), shadow_o);
@@ -9217,12 +9324,16 @@ static UI_SMALL UI_LATE void gv_set(uint32_t g, uint32_t i)
  * RV_HALF_F), FULL16 (FULL on the 16-bit ring: the Bluetooth two-part build with Bluetooth's memory not lent, i.e.
  * Bluetooth on at power-on) or FULL32 (the float ring: that build after a power-on with Bluetooth off, and the other
  * builds). The name is the state's now: a Bluetooth change takes the ring at the next power-on, the name with it */
-#if defined(RV_HALF_F) && !RV_HALF_F && defined(HYB_MULTI) && FM1B_BLE
+#ifdef INFEKTIR                          /* (1.0.29: FULL runs on 16 bits here, HALF on 32: the names alone) */
+#define RVQ_HNAME "HALF"
+#elif defined(RV_HALF_F) && !RV_HALF_F && defined(HYB_MULTI) && FM1B_BLE
 #define RVQ_HNAME "HALF16"
 #else
 #define RVQ_HNAME "HALF32"
 #endif
-#if defined(HYB_MULTI) && FM1B_BLE && defined(HYB_RV_LEND)
+#ifdef INFEKTIR
+#define RVQ_FNAME "FULL"
+#elif defined(HYB_MULTI) && FM1B_BLE && defined(HYB_RV_LEND)
 #define RVQ_FNAME (bt_lent ? "FULL32" : "FULL16")
 #elif defined(HYB_MULTI) && FM1B_BLE
 #define RVQ_FNAME "FULL16"
@@ -10547,7 +10658,7 @@ static UI_LATE uint32_t tv_get(uint32_t i)
     case TV_CHI: return a;
     case TV_CHU: return c < 112u ? c : c < 113u ? 0u : c <= 120u ? c - 113u : c <= 125u ? c - 121u : 4u;
     case TV_DMX: return 127u - (TB_(59) & 127u);
-    case TV_CHY: return shadow[103] >= 3u && shadow[103] <= 6u ? shadow[103] - 2u : 0u;
+    case TV_CHY: return shadow[103] >= 2u && shadow[103] <= 6u ? shadow[103] - 1u : 0u;
     case TV_OM1: case TV_OM2: return osc_model(i - TV_OM1);
     default: return i < TV_MAX ? shadow[SH_TIX + i - TV_E3] : 0u;
     }
@@ -10619,7 +10730,7 @@ static UI_LATE void tv_put(uint32_t i, uint32_t v, uint32_t now)
     case TV_CHI: TW_(97, v); break;
     case TV_CHU: TW_(98, TB_(98) >= 121u ? 121u + v : TB_(98) >= 113u ? 113u + v : v); break;
     case TV_DMX: TW_(59, 127u - v); break;
-    case TV_CHY: tv_w(103u, v ? v + 2u : 0u, now); break;
+    case TV_CHY: tv_w(103u, v ? v + 1u : 0u, now); break;
     case TV_OM1: case TV_OM2:            /* (a table: the site's to change, its frames sent from there) */
         if (was == 2u) { app_say("Wavetable", "KEPT"); break; }
         k = i == TV_OM1 ? 62u : 63u;
@@ -12250,10 +12361,13 @@ static UI_LATE uint8_t *pk_where(uint32_t k, const uint8_t *nt)   /* marked patt
     uint32_t h;
     for (h = 0; h < PK_NH; h++) {
         uint8_t *p = un_cur(h);
+#ifndef SQ_SIMPLE
         if (!h && pk_line()) {           /* (drp: the spare's pattern now, the spare the one left) */
             if (dr_spn == k && p != nt) return p;
             if (pk.hk[0] == k + 1u && (pk.ha & 1u) && (uint8_t *)&un_shd != nt) return (uint8_t *)&un_shd;
-        } else if (pk.hk[h] == k + 1u && (pk.ha >> h & 1u) && p != nt) return p;
+        } else
+#endif
+        if (pk.hk[h] == k + 1u && (pk.ha >> h & 1u) && p != nt) return p;
     }
     for (h = 0; h < PK_NC; h++)
         if (pk.ck[h] == k + 1u) return (uint8_t *)&pk_c[h];
@@ -12412,10 +12526,14 @@ static UI_LATE void pk_dfree(void)       /* (dr_spfree) the copy kept for the li
 static UI_LATE void pk_dleft(void)       /* (dr_qidle, swapped on the line) the drums' pattern left, in the spare: kept */
 {
     const uint32_t o = pk.hk[0];
+#ifndef SQ_SIMPLE
     if (o && pk_on(o - 1u) && (pk.ha & 1u)) {
         if (pk.dres) { pk_copy(&pk_c[pk.dres - 1u], &un_shd, o - 1u); pk.ck[pk.dres - 1u] = (uint8_t)o; pk.dres = 0; }
         else pk_park(o - 1u, (const uint8_t *)&un_shd);
     }
+#else
+    (void)o;
+#endif
     pk_dfree();
     pk.ha = (uint8_t)((pk.ha & ~1u) | (uint32_t)pk_on(dr_spn));   /* (drp: the spare's, from its copy if marked) */
 }
@@ -14060,7 +14178,9 @@ static UI_LATE void dr_qidle(uint32_t st, uint32_t run)   /* sq_qidle, the drums
                                           * nowhere: not changed, asked) */
         dr_sp = 1;
         dr_spn = (uint8_t)(t - 1u);
+#ifndef SQ_SIMPLE
         dr_load_to(&un_shd, t - 1u);
+#endif
     }
     sq_qm[2] = 1;                        /* (offered: the line takes it) */
 }

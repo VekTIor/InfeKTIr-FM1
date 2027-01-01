@@ -858,7 +858,11 @@ static void co_setup(co_blk *S, sy_voice_t *v, const sy_vblk_t *b, float *x0)
                                          * products through the tables' filter) */
     S->rf = o1->ia >= 40.f && o2->ia >= 40.f;   /* (the smooth parts' cross products filtered: cycles of 40 ticks or
                                          * more) */
+#ifdef SY_TK_PLAIN
+    S->tab = S->rsm;                    /* (no table comes here: synth.c TK_SLOW) */
+#else
     S->tab = o1->tab || o2->tab || S->rsm;
+#endif
     S->qs = (o1->fast || !o1->on) && (o2->fast || !S->on2) && !S->rsm && !S->tab && (o1->on || S->on2) && !o1->sin
         && !o2->sin;                    /* (the quiet stretches: the naive waves alone, the ring their product) */
 #if CO_PTRI
@@ -2226,7 +2230,7 @@ static SY_HOT __attribute__((noinline)) void cln_osc(sy_voice_t *v, const sy_vbl
         return;
     }
 #endif
-#if CO_PTAB
+#if CO_PTAB && !defined(SY_TK_PLAIN)
     if (Z->S.qp && Z->S.tab) {          /* (with table waves: their filter after, co_tabr) */
         const co_lst L0 = L;
         float tv[8];
@@ -2240,7 +2244,15 @@ static SY_HOT __attribute__((noinline)) void cln_osc(sy_voice_t *v, const sy_vbl
 #if CO_PSIN
     else if (Z->S.qs2) co_runs(Z, out, &L);   /* (with sines) */
 #endif
+#ifdef TK_TRAP                          /* (host only) */
+    else { extern void abort(void); extern int printf(const char *, ...); printf("TKTRAP o1 %d%d%d%d%d%d ia %f o2 %d%d%d%d%d%d ia %f ring %d v6 %d\n",
+        Z->S.o1.on, Z->S.o1.sin, Z->S.o1.tab, Z->S.o1.saw, Z->S.o1.pul, Z->S.o1.npl, (double)Z->S.o1.ia, Z->S.o2.on, Z->S.o2.sin, Z->S.o2.tab,
+        Z->S.o2.saw, Z->S.o2.pul, Z->S.o2.pul0, (double)Z->S.o2.ia, Z->S.ring, b->co_v6); co_rung(Z, out, &L); }
+#elif defined(SY_TK_PLAIN)              /* (never reached: synth.c TK_SLOW; co_rung is left out) */
+    else { int i; for (i = 0; i < SY_BLOCK; i++) out[i] = 0.f; }
+#else
     else co_rung(Z, out, &L);
+#endif
     SY_FAR(co_save)(&Z->S.o1, &Z->S.o2, v, b, L.p1, L.p2, L.D);
     v->tk_c = L.c; v->tk_em = L.em; v->tk_D1 = L.D;
     v->ph1 = L.p1; v->ph2 = L.p2; v->tk_pe1 = L.p1; v->tk_pe2 = L.p2;

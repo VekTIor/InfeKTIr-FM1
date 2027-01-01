@@ -287,6 +287,40 @@ static UI_LATE void re_pats(const uint8_t *a, uint32_t n)   /* 0A, 0B */
     re_out(m + 3u);
 }
 #endif
+/* (InfeKTIr 1.0.29) 0E: the figures of HOME held and of DIAGNOSIS, for a test page on the computer (no editor by it:
+ * re.t not set). 52 STAT, the patch's name (10), T, the longest block since the last ask (2, %), the voices sounding,
+ * their limit, the budget acts, the first core's voices and all of the split, the dropouts since power-on (3), the
+ * voices the guard and the budget faded early (2 and 2), then the ten times of prof_avg in 0.1 % of a block (2 each) */
+static UI_LATE void re_fig(void)
+{
+    uint8_t *f = re_fr;
+    uint32_t k, m, x = plat_xruns(), p = blk_peak;
+    const float pc = 1000.f / (128.f * 1000000.f / 44100.f * (float)PLAT_TICKS_PER_US);
+    blk_peak = 0;
+    prof_ext = 1400u;                    /* (the times smoothed for ~4 s more) */
+    lcd_sync();
+    m = re_hdr(f, 0x52);
+    m += re_stat(f + m);
+    for (k = 0; k < 10u; k++) f[m++] = shadow[240u + k] & 0x7Fu;
+#define RE_7(v) ((uint8_t)((v) & 0x7Fu))
+    k = plat_cpu_pct(); f[m++] = (uint8_t)(k > 127u ? 127u : k);
+    f[m++] = RE_7(p >> 7); f[m++] = RE_7(p);
+    f[m++] = RE_7(stat_voices); f[m++] = RE_7(GOV_MAX); f[m++] = bud_on;
+    f[m++] = RE_7(sy_split[0]); f[m++] = RE_7(sy_split[1]);
+    f[m++] = RE_7(x >> 14); f[m++] = RE_7(x >> 7); f[m++] = RE_7(x);
+    f[m++] = RE_7(grd_n >> 7); f[m++] = RE_7(grd_n); f[m++] = RE_7(bud_n >> 7); f[m++] = RE_7(bud_n);
+    for (k = 0; k < 10u; k++) {
+        const uint32_t v = (uint32_t)(prof_avg[k] * pc + 0.5f);
+        f[m++] = RE_7(v >> 7); f[m++] = RE_7(v);
+    }
+    for (k = 0; k < 10u; k++) {          /* the longest block's parts, its split, the governor's penalty, LATENCY */
+        const uint32_t v = (uint32_t)((float)pk_prof[k] * pc + 0.5f);
+        f[m++] = RE_7(v >> 7); f[m++] = RE_7(v);
+    }
+    f[m++] = RE_7(pk_prof[10]); f[m++] = RE_7(pk_prof[11]);
+    f[m++] = RE_7((uint32_t)gov_pen); f[m++] = RE_7(set.lat);
+    re_out(m);
+}
 static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7D 52 45) */
 {
     uint8_t *f = re_fr;
@@ -294,6 +328,21 @@ static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7
     uint32_t k, st = 0;
     const int was = re.t && (int32_t)(now - re.t) <= (int32_t)RE_ALIVE_MS;   /* (an editor there already: a hello is its
                                           * keepalive; signed: re.t is now | 1, 1.18C46) */
+    if (c == 0x0Eu) { re_fig(); return; }
+#ifdef GOV_TUNE
+    if (c == 0x0Fu) {                    /* 0F (i v)*n: tn[i] = v; i 8 the engine's voice starts a block, 9 all learned forgotten */
+        for (k = 1; k + 1u < n; k += 2u) {
+            if (a[k] < 8u) tn[a[k]] = a[k + 1u];
+            else if (a[k] >= 10u && a[k] < 13u) tn[a[k] - 2u] = a[k + 1u];
+            else if (a[k] == 8u) sy_start_budget = a[k + 1u];
+            else if (a[k] == 9u) {
+                for (st = 0; st < GM_N; st++) gm_key[st] = 0;
+                gm_lim = gm_uni = 0; gm_up = 0; bud_on = 0; gov_pen = 0.f; GOV_MAX = voice_cap();
+            }
+        }
+        return;
+    }
+#endif
     lcd_sync();                          /* (the canvas is the frame) */
     re.t = now | 1u;
     if (c == 0x04u) { re.t = 0; return; }
@@ -369,10 +418,12 @@ static UI_LATE void re_cmd(const uint8_t *a, uint32_t n)   /* a: cmd .. (after 7
                     q.r[i].a = a[11u + 3u * i] <= SQ_PATS ? a[11u + 3u * i] : 0u;
                     q.r[i].b = a[12u + 3u * i] <= SQ_PATS ? a[12u + 3u * i] : 0u;
                     q.r[i].t = (uint8_t)(((a[13u + 3u * i] - 1u) & 7u) + 1u);
+                    q.r[i].g = 0;
+                    q.r[i].x[0] = q.r[i].x[1] = q.r[i].x[2] = q.r[i].x[3] = 0;
                 }
                 sg_pack(r, &q);
                 store_t = plat_ms() | 1u;
-                st = there ? 6u : sp_runs() ? 3u : pt_song_put(sn, r) ? 4u : 0u;
+                st = there ? 6u : sp_runs() ? 3u : sgx_put(sn, &q) || pt_song_put(sn, r) ? 4u : 0u;
                 store_t = plat_ms() | 1u;
                 if (!st) sg_new(sn);
             }

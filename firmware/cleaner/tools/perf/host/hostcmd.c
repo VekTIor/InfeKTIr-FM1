@@ -950,6 +950,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
                n >= (uint32_t)atoi(d)) ? "  ok" : "FAIL", a, b, c, n, d, d[0] == '=' ? "" : " at least");
         return 1;
     }
+    if (!strcmp(cmd, "refig")) { const uint8_t f[6] = {0xF0, 0x7D, 0x52, 0x45, 0x0E, 0xF7}; uint32_t k; host_sx_in(f, 6); printf("refig"); for (k = 4; k < 64u; k++) printf(" %d", re_fr[k]); printf("\n"); return 1; }   /* (1.0.29) the figures over USB, as sent */
     if (!strcmp(cmd, "re")) {            /* (0.98) a remote editor's frame in: a the command (hello, dump, bye, undo,
                                           * part b), its answer kept (host_re_tap) */
         static const char *const N[6] = {"hello", "dump", "set", "bye", "part", "undo"};
@@ -1215,8 +1216,8 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         sy_user_wave = keep;
         same = e->wt[o].id == id && !memcmp(t.tab, e->wt[o].tab, sizeof t.tab);
         printf("%s wtabis %s %s %s %s (id %d, same %d, the slot's user wave %d, tab[0][0..3] %.4f %.4f %.4f %.4f)\n",
-               same && (fac ? !isuser : isuser) ? "  ok" : "FAIL", a, b, c, d, e->wt[o].id, same, isuser, e->wt[o].tab[0][0],
-               e->wt[o].tab[0][64], e->wt[o].tab[0][128], e->wt[o].tab[0][192]);
+               same && (fac ? !isuser : isuser) ? "  ok" : "FAIL", a, b, c, d, e->wt[o].id, same, isuser, e->wt[o].tab[0],
+               e->wt[o].tab[128], e->wt[o].tab[256], e->wt[o].tab[384]);
         return 1;
     }
     if (!strcmp(cmd, "ohreset")) { host_oh = 2166136261u; host_on = 0; return 1; }
@@ -1626,6 +1627,27 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     if (!strcmp(cmd, "sgrw")) {          /* sgrw ROW A B TIMES */
         const sg_row_t *r = &sg.s.r[(atoi(a) - 1) & 15];
         printf("%s sgrw %s: %u %u %u\n", r->a == atoi(b) && r->b == atoi(c) && r->t == atoi(d) ? "  ok" : "FAIL", a, r->a, r->b, r->t); return 1; }
+    if (!strcmp(cmd, "sgxs")) {          /* sgxs ROW K TYPE V: a setting put (V a slot 0.. for type 16) */
+        const int t = atoi(c), v = atoi(d); sg.s.r[(atoi(a) - 1) & 15].x[(atoi(b) - 1) & 3] = (uint16_t)(!t ? 0 : t == SY_SG_PTH ? SGX_P + v : SGX_X((uint32_t)t, v)); sg_rt.rdy = 0; sg.dirty = 1; return 1; }
+    if (!strcmp(cmd, "sgxi")) {          /* sgxi ROW K TYPE V: a setting is */
+        const uint32_t x = sg.s.r[(atoi(a) - 1) & 15].x[(atoi(b) - 1) & 3], t = SGX_T(x); const int v = !t ? 0 : t == SY_SG_PTH ? (int)(x - SGX_P) : (int)SGX_V(x);
+        printf("%s sgxi %s %s: %u %d\n", (int)t == atoi(c) && v == atoi(d) ? "  ok" : "FAIL", a, b, t, v); return 1; }
+    if (!strcmp(cmd, "sgen")) {          /* sgen PART - TYPE D: the engine's setting of a type: where it goes (0: gone or going) */
+        const sy_synth *s = atoi(a) ? &SB : &S; int i, v = 0, any = 0; for (i = 0; i < 4; i++) { if (s->sg_t[i] && s->sg_t[i] == atoi(c)) v = s->sg_d[i]; any |= s->sg_t[i]; }
+        printf("%s sgen %s %s: %d (%d)\n", v == atoi(d) && (atoi(c) || !any) ? "  ok" : "FAIL", a, c, v, any); return 1; }
+    if (!strcmp(cmd, "sgec")) {          /* sgec PART TYPE LO HI: where it is now */
+        const sy_synth *s = atoi(a) ? &SB : &S; int i; float v = 0; for (i = 0; i < 4; i++) if (s->sg_t[i] && s->sg_t[i] == atoi(b)) v = s->sg_c[i];
+        printf("%s sgec %s %s: %.2f\n", v >= atoi(c) && v <= atoi(d) ? "  ok" : "FAIL", a, b, (double)v); return 1; }
+    if (!strcmp(cmd, "sggs")) { sg.s.r[(atoi(a) - 1) & 15].g = (uint8_t)atoi(b); sg_rt.rdy = 0; sg.dirty = 1; return 1; }   /* sggs ROW G */
+    if (!strcmp(cmd, "sggi")) { const int g = sg.s.r[(atoi(a) - 1) & 15].g; printf("%s sggi %s: %d\n", g == atoi(b) ? "  ok" : "FAIL", a, g); return 1; }
+
+    if (!strcmp(cmd, "sgpt")) {          /* sgpt A B: the parts' patches as slots, shown */
+        printf("%s sgpt %d %d\n", (int)sg_cur(0) - (int)PU_0 == atoi(a) && (int)sg_cur(1) - (int)PU_0 == atoi(b) ? "  ok" : "FAIL", (int)sg_cur(0) - (int)PU_0, (int)sg_cur(1) - (int)PU_0); return 1; }
+    if (!strcmp(cmd, "enpb")) {          /* enpb PART BYTE V: the engine's patch byte */
+        const int v = (atoi(a) ? &SB : &S)->patch[atoi(b) & 255]; printf("%s enpb %s %s: %d\n", v == atoi(c) ? "  ok" : "FAIL", a, b, v); return 1; }
+    if (!strcmp(cmd, "sgpeek")) { sg_peek(sg.no); sg_sound(); return 1; }   /* the song read again from the store */
+    if (!strcmp(cmd, "sgeng")) {         /* sgeng PART TYPE D: the engine's amount directly */
+        const uint8_t t[2] = {(uint8_t)atoi(b), 0}; const int8_t v[2] = {(int8_t)atoi(c), 0}; sy_song_off(atoi(a) ? &SB : &S, t, v, d && atoi(d) ? (uint32_t)atoi(d) : 3u); return 1; }
     if (!strcmp(cmd, "sgat")) { printf("%s sgat %u run %u\n", (sg_rt.run ? sg.row + 1 : 0) == atoi(a) ? "  ok" : "FAIL", sg.row + 1u, sg_rt.run); return 1; }
     if (!strcmp(cmd, "pabnow") || !strcmp(cmd, "pabsame")) {   /* the parts' patches and volumes kept; as kept */
         static uint32_t w[4]; const uint32_t v[4] = {ed_part ? patch_o : set.patch, ed_part ? set.patch : patch_o, pv_vol[0], pv_vol[1]};
@@ -1842,7 +1864,9 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         static sq_pat_t q;
         uint32_t i, bad = 0;
         dr_load_to(&d, set.dr_pat);
+#ifndef SQ_SIMPLE
         bad |= memcmp(&d, &drp, sizeof d) != 0 || (!dr_sp && memcmp(&d, &un_shd, sizeof d) != 0);
+#endif
         for (i = 0; i < UN_NS; i++) {
 #ifdef HYB_MULTI
             if ((i ? set.sqb_pad : set.sq_pad) & SQ_DISARM) continue;   /* (NONE: may keep the other's as it was) */
@@ -2163,6 +2187,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         int lv = DR_LEV1, dv0 = 0, have;
         if (!ev || !f) { printf("FAIL drwav: files\n"); if (ev) fclose(ev); if (f) fclose(f); return 1; }
         if (d[0]) sscanf(d, "%d,%d", &lv, &dv0);
+        if (!dr.nz) dr_init();           /* (InfeKTIr 1.0.29: the drums not started by app_init since 1.0.27: no noise without) */
         set.dr_lev = (uint8_t)lv;
         drk.drv = (uint8_t)dv0;
         dr_level();
@@ -4698,6 +4723,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         printf("%s grdis %s %s: %u shed, the limit %d\n", bad ? "FAIL" : "  ok", a, b, (unsigned)grd_n, (int)GOV_MAX);
         return 1;
     }
+    if (!strcmp(cmd, "rvqset")) { set.rv_q = (uint8_t)atoi(a); rvq_apply(); return 1; }   /* REVERB: 1 FULL, 2 HALF, 3 AUTO */
     if (!strcmp(cmd, "rvqis")) {         /* a check (0.81): GLO > AUDIO > REVERB saved as a (0 the build's own, 1 FULL, 2
                                           * HALF, 3 AUTO) and the engine's reverb running path b (full, half; def: the
                                           * build's own, AUTO's at rest FULL); FAIL else */

@@ -94,7 +94,7 @@ enum {
 #define SATT(p) ((p)[SAT_TYPE] >= 1 && (p)[SAT_TYPE] <= 14)
 
 /* matrix destinations -> the patch byte they move; 0 = none */
-static const uint8_t DEST[120] = {
+static const uint8_t DEST[123] = {
     0, PATCH_VOL, PATCH_VOL, PAN, TRANSPOSE, PORTA, O1_SHAPE, O1_PW, O1_WAVE, O1_SEMI, O1_KF,          /* 0-10 */
     O2_SHAPE, O2_PW, O2_WAVE, O2_SEMI, O2_DET, O2_FM, O2_FENV_PITCH, O2_FENV_FM, O2_KF, OSC_BAL,       /* 11-20 */
     SUB_VOL, OSC_VOL, NOISE_VOL, CUT1, CUT2, RESO1, RESO2, FENV1, FENV2, FKF1, FKF2, FBAL, /* 21-32 */
@@ -104,9 +104,12 @@ static const uint8_t DEST[120] = {
     105, 106, 107, 108, 109, 113, 114, 115, 116, 117,                                                   /* 62-71 */
     B_V_O1SH, B_V_O2SH, B_V_PW, B_V_FM, B_V_FE1, B_V_FE2, B_V_RES1, B_V_RES2, B_V_AMP, B_V_PAN,      /* 72-81 */
     0, 0, 0, 0, 0, 0, B_INIT_PH, 0, RING_VOL, NOISE_COL, 119,                                         /* 82-92 */
-    PB + 97, PB + 98, PB + 101, PB + 99, B_O3_VOL, B_O3_SEMI, B_O3_DET, 0, 0,                         /* 93-101 */
+    PB + 97, PB + 98, PB + 101, PB + 99, B_O3_VOL, B_O3_SEMI, B_O3_DET, 0, OSC_BAL /* 101: twice the amount */,   /* 93-101 */
     PB + 85, PB + 86, PB + 87, PB + 88, PB + 89, PB + 90,                                             /* 102-107 */
-    116, 118, 119, 114, 115, B_OUT2, 0, 0, 0, PB + 92, PB + 93, PB + 94};                              /* 108-119 */
+    116, 118, 119, 114, 115, B_OUT2, 0, 0, 0, PB + 92, PB + 93, PB + 94,
+    PB + 38, PB + 40, PB + 39};         /* (1.0.29) 120-122, numbers of our own: the filter bank's frequency, resonance and
+                                         * shape; the page gives a Virus TI patch's 96, 78 and 79 these (MEASURED, vi: each the static
+                                         * byte + the offset to 0.0 dB) */                              /* 108-119 */
 /* (93-95: the boost's intensity and tune, the distortion's intensity; 102-107 the phaser's mix, rate, depth,
  * frequency, feedback, spread; 117-119 the EQ's mid gain, frequency, Q: MEASURED, each the static
  * byte + the offset in the reference (the twin), to the bit; before: none. The part's, as the effects': sy_fx.c
@@ -399,6 +402,9 @@ SY_COLD void sy_init(sy_synth *s, float fs)
         static const float PH0[3] = {LFO1_PH0, LFO2_PH0, LFO3_PH0};
         s->wt[i].id = -1;
         s->wt[i].stale = 0;
+#ifdef SY_TI_WTL
+        s->wt[i].fr[0] = s->wt[i].fr[1] = -1;
+#endif
         s->glfo[i].rng = 12345u + (uint32_t)i;
         s->glfo[i].ph = PH0[i];
         s->glfo[i].sh_from = sy_randf(&s->glfo[i].rng);
@@ -428,67 +434,84 @@ SY_CTLI static int wave_of(int w, int osc) { return w >= 65 || w < 0 || (osc == 
 #define WTL_SLEW 0.125f
 #endif
 #define WTL_TOP 448                     /* (waves a table may name: 2 .. 63 the user waves, from 64 the app's frames) */
+#define WTL_ID(i) (((i) >= 2 && (i) < WTL_TOP) || (i) >= 1024)   /* (from 1024 the image's: sy_waves.c) */
 #define WTL_OSC(s) ((s)->patch[PB + 62] & 32 ? 0 : (s)->patch[PB + 63] & 64 ? 1 : -1)   /* the oscillator that plays a
                                          * table: osc 1 (page B 62 bit 5), else osc 2 (page B 63 bit 6), or none */
+/* (1.0.29) BOTH oscillators play a table (both flags): osc 1 as ever (its pair of frames, in its own table and osc 3's), osc 2
+ * from the one table left, its own: one wave, blended between two frames beforehand (sixteen steps from frame to frame:
+ * sy_waves.c). Its bytes: the row's count and high bits in A 12 (not B 24, osc 1's model), its model and Local Detune in A 13,
+ * its Formant Spread in A 2 */
+#define WTL_BOTH(s) (((s)->patch[PB + 62] & 32) && ((s)->patch[PB + 63] & 64))
+#define WTL_RB(s, wo) ((s)->patch[(wo) && WTL_BOTH(s) ? 12 : PB + 23 + (wo)])   /* the row's byte */
+#define WTL_MB(s, wo) ((s)->patch[(wo) && WTL_BOTH(s) ? 13 : PB + 24 - (wo)])   /* the model's */
+#define WTL_ON(s, wo) ((wo) == WTL_OSC(s) || ((wo) == 1 && WTL_BOTH(s)))
 SY_CTLI static int WTL_BASE(const sy_synth *s, int wo)   /* the first frame's wave: the oscillator's wave byte, its
                                          * bits 7 and 8 in page B 23's (osc 2: B 24's) bits 5 and 6 */
 {
-    const int b0 = s->patch[wo ? O2_WAVE : O1_WAVE] | (s->patch[PB + 23 + wo] >> 5 & 3) << 7;
+    const int b0 = s->patch[wo ? O2_WAVE : O1_WAVE] | (WTL_RB(s, wo) >> 5 & 3) << 7;
+#ifdef SY_ROM_WAVES
+    int n;
+    if (!(WTL_RB(s, wo) & 31)) return SY_FAR(sy_rom_table)(s->patch[wo ? O2_WAVE : O1_WAVE] > 99 ? 0 : s->patch[wo ? O2_WAVE : O1_WAVE], &n);   /* (1.0.29:
+                                         * no frames counted: a table of the image, by its number in the wave byte) */
+#endif
     return b0 < 2 ? 2 : b0 > WTL_TOP - 2 ? WTL_TOP - 2 : b0;
 }
 SY_CTLI static int WTL_N(const sy_synth *s, int wo, int b0)   /* the frames: 2 .. 16, within the waves */
 {
-    int n = s->patch[PB + 23 + wo] & 31;
+    int n = WTL_RB(s, wo) & 31;
+#ifdef SY_ROM_WAVES
+    if (!n) { (void)SY_FAR(sy_rom_table)(s->patch[wo ? O2_WAVE : O1_WAVE] > 99 ? 0 : s->patch[wo ? O2_WAVE : O1_WAVE], &n); return n; }
+#endif
     if (n < 2) n = 2;
     if (n > 16) n = 16;
     return b0 + n > WTL_TOP ? WTL_TOP - b0 : n;
 }
 /* the table oscillator's model (InfeKTIr 1.0.11; the page's loader: the other oscillator's table byte, page B 24 for
  * osc 1 and B 23 for osc 2, free as one oscillator alone plays a table: bits 0-2 = the bigger model's oscillator model
- * 3 .. 7, else the wavetable itself; its Formant Shift in the oscillator's pulse-width byte, which a table oscillator does
- * not use, the Wave PWM's pulse width there as it is) as the key a wave is made for (sy_waves.c sy_waves_model): the
- * model << 12 | the pulse width (3) or 128 + the semitones the wave runs fast by: the shift (4, 5), or the shift less
- * the newest note above C4 and the oscillator's transposition (6, 7: the formants stand at C4 + the shift, so the
- * wave is made for one note, the newest; the notes held under it play that wave too: KNOWN, the small oscillator has
- * one pair of tables for all its voices). 0: the wave itself */
-SY_CTLI static int WTL_XK(const sy_synth *s, int wo)
+ * 3 .. 7, else the wavetable itself; bits 3-6 the complex models' Local Detune / 8, up; their Formant Spread in A 1; the
+ * Formant Shift in the oscillator's pulse-width byte, which a table oscillator does not use, the Wave PWM's pulse width
+ * there as it is). (1.0.29: each voice plays its own grains, gr_setup and sy_voice.c gr_run) */
+SY_CTLI static int WTL_MODEL(const sy_synth *s, int wo)
 {
-    const int model = wo < 0 ? 0 : s->patch[PB + 24 - wo] & 7, pwb = s->patch[wo ? O2_PW : O1_PW] > 127 ? 127 : s->patch[wo ? O2_PW : O1_PW];
-    int v;
-    if (wo < 0 || model < 3) return 0;
-    if (model == 3) return 3 << 12 | pwb;
-    v = pwb - 64;
-    if (model >= 6) v -= ((int)s->wtl_key - 60) + ((int)s->patch[wo ? O2_SEMI : O1_SEMI] - 64);   /* (1.0.12, 1.0.13: a wave
-                                         * every two keys: its lines up to 8 dB off on the odd ones) */
-    return model << 12 | ((v < -128 ? -128 : v > 127 ? 127 : v) + 128);
+    const int m = WTL_ON(s, wo) ? WTL_MB(s, wo) & 7 : 0;
+    return m >= 3 ? m : 0;
+}
+/* osc 2's wave beside osc 1's: at the place p, 1/16 of a frame (the wave itself as model 2 of the job) */
+/* (1.0.29) the Interpolation (osc 1's in A 14, osc 2's in A 15), MEASURED (set wk, 195 readings within 0.01): the way from one frame
+ * to the next is gone in the part w = (1 - v / 128)^2 of it about its middle: 0 blends all along, 127 steps */
+SY_CTLI static float wtl_blend(const sy_synth *s, int wo, float u)
+{
+    const float v = 1.f - (float)(s->patch[14 + (wo != 0)] & 127) * (1.f / 128.f);
+    return v >= 1.f ? u : sy_clampf((u - 0.5f) / (v * v) + 0.5f, 0.f, 1.f);
 }
 SY_COLD __attribute__((noinline)) int sy_wtl_service(sy_synth *s)
 {
     int k;
-    if (sy_waves_job_busy()) {          /* (a model's wave on its way: its next slice, or another part's job: nothing here) */
+    if (sy_waves_job_busy()) {          /* (a frame on its way: its next slice, or another part's job: nothing here) */
         if (!sy_waves_job_owner(s)) return 0;   /* (the other part's: its own call goes on with it) */
         (void)sy_waves_job_step();
         return 1;
     }
-    for (k = 0; k < 2; k++) {
-        const int wo = WTL_OSC(s), id = wo < 0 ? 0 : s->wtl_req[k], t = k ? 2 : wo, xk = WTL_XK(s, wo);
-        if (id >= 2 && id < WTL_TOP && (s->wt[t].id != id || s->wt[t].xk != xk)) {
-            if (xk) {                   /* (a model's wave: a job in slices, sy_waves.c; the table plays its old wave on) */
-                sy_waves_job(&s->wt[t], s, id, xk);
-                (void)sy_waves_job_step();
-                s->wtl_req[k] = 0;
-                return 1;
-            }
-            sy_waves_build(&s->wt[t], id);
-            s->wt[t].id = (int16_t)id;
-            s->wt[t].stale = 0;
-            s->wtl_req[k] = 0;
+    for (k = 0; k < 4; k++) {           /* (the four frames in turn) */
+        int o, q, id;
+        s->wtl_alt = (uint8_t)((s->wtl_alt + 1) & 3);
+        o = s->wtl_alt & 1; q = s->wtl_alt >> 1;
+        id = s->wtl_req[o][q];
+        s->wtl_req[o][q] = 0;
+        if (WTL_ID(id) && WTL_ON(s, o) && s->wt[o].fr[q] != id) {
+            sy_waves_job(&s->wt[o], q, s, id);   /* (a job in slices, sy_waves.c; the table plays its old wave on) */
+            (void)sy_waves_job_step();
             return 1;
         }
-        s->wtl_req[k] = 0;
     }
     return 0;
 }
+#endif
+#ifdef SY_TI_WTL
+#define O3_WT(s) (WTL_ON(s, 1) ? 2 : 1)  /* (1.0.29: osc 3 as osc 2, beside an osc 2 that plays a table or grains: the classic
+                                         * oscillator of osc 2's shape and wave bytes, in the third wave's place, MEASURED, va) */
+#else
+#define O3_WT(s) 1
 #endif
 SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
 {
@@ -496,34 +519,30 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
     int m3 = s->patch[B_O3_MODE];
     id[0] = wave_of(s->patch[O1_WAVE], 1);
     id[1] = wave_of(s->patch[O2_WAVE], 2);
-    id[2] = m3 >= 6 ? wave_of(m3 - 4 > 64 ? 0 : m3 - 4, 1) : 0;
+    id[2] = m3 >= 6 ? wave_of(m3 - 4 > 64 ? 0 : m3 - 4, 1) : m3 == 1 && O3_WT(s) == 2 ? id[1] : 0;
 #ifdef SY_TI_WTL
-    if (WTL_OSC(s) >= 0) {              /* (an oscillator plays a table: its first two frames, in its own table and
-                                         * osc 3's, unless the two hold frames of the row already: the index's asks
-                                         * keep them) */
-        const int wo = WTL_OSC(s), b0 = WTL_BASE(s, wo), n = WTL_N(s, wo, b0);
-        sy_waves_job_cancel(s);        /* (a wave on its way for the patch before) */
-        sy_waves_job_forget();          /* (and the peaks kept: a table may have been uploaded anew) */
-        if (s->wt[wo].stale || s->wt[2].stale) s->wt[wo].id = s->wt[2].id = -1;   /* (a frame of theirs written anew) */
-        if (!(s->wt[wo].id >= b0 && s->wt[wo].id < b0 + n && s->wt[2].id >= b0 && s->wt[2].id < b0 + n && s->wt[wo].id != s->wt[2].id)) {
-            s->wtl_req[0] = s->wtl_req[1] = 0;
-            {   /* (1.0.25: the pair the patch's index stands at, not the row's first two: those were left at the first
-                 * note, whose start then paid for building its own two beside its voices) */
-                int k = (int)((float)s->patch[wo ? O2_SHAPE : O1_SHAPE] * (1.f / 127.f) * (float)(n - 1));
+    for (i = 0; i < 2; i++)             /* (an oscillator plays a table: the pair of frames the patch's index stands at, unless its
+                                         * table holds two of the row already: the index's asks keep them) */
+        if (WTL_ON(s, i)) {
+            sy_wtab_t *w = &s->wt[i];
+            const int b0 = WTL_BASE(s, i), n = WTL_N(s, i, b0);
+            int q, k;
+            if (w->stale || w->shp != (WTL_MODEL(s, i) >= 3)) w->fr[0] = w->fr[1] = -1;   /* (a frame of its written anew; the grains'
+                                         * sharp jumps, the plain table's smooth ones: MEASURED, hk) */
+            w->shp = WTL_MODEL(s, i) >= 3;
+            sy_waves_job_cancel(s);     /* (a wave on its way for the patch before) */
+            if (w->hi != 2 || w->fr[0] < b0 || w->fr[0] >= b0 + n || w->fr[1] < b0 || w->fr[1] >= b0 + n || w->fr[0] == w->fr[1]) {
+                sy_waves_job_forget();  /* (the peaks kept: a table may have been uploaded anew) */
+                k = (int)((float)s->patch[i ? O2_SHAPE : O1_SHAPE] * (1.f / 127.f) * (float)(n - 1));
                 if (k > n - 2) k = n - 2;
-                id[wo] = b0 + k; id[2] = id[wo] + 1;
+                for (q = 0; q < 2; q++) { sy_waves_job(w, q, s, b0 + k + q); while (sy_waves_job_step()) {} }   /* (at once) */
             }
-            for (i = wo; i < 3; i += 2 - wo)
-                if (s->wt[i].id != id[i]) {
-                    sy_waves_build(&s->wt[i], id[i]); s->wt[i].id = (int16_t)id[i]; s->wt[i].stale = 0;
-                    if (WTL_XK(s, wo)) { sy_waves_job(&s->wt[i], s, id[i], WTL_XK(s, wo)); while (sy_waves_job_step()) {} }   /* (a patch's load: at once) */
-                }
+            s->wtl_req[i][0] = s->wtl_req[i][1] = 0;
+            id[i] = 0;
         }
-        id[wo] = id[2] = 0;             /* (theirs are built: the loop below has the other oscillator's alone) */
-    }
 #endif
     for (i = 0; i < 3; i++)
-        if (id[i] >= 2 && id[i] <= 63 && s->wt[i].id != id[i]) {
+        if (id[i] >= 2 && id[i] <= 63 && (s->wt[i].id != id[i] || s->wt[i].hi == 2)) {
             sy_waves_build(&s->wt[i], id[i]);
             s->wt[i].id = (int16_t)id[i];
             s->wt[i].stale = 0;
@@ -537,6 +556,10 @@ SY_COLD __attribute__((noinline)) void sy_waves_stale(sy_synth *s, int id)
     sy_waves_job_forget();
 #endif
     for (i = 0; i < 3; i++)
+#ifdef SY_TI_WTL
+        if (s->wt[i].hi == 2 && (s->wt[i].fr[0] == id || s->wt[i].fr[1] == id)) s->wt[i].stale = 1;
+        else
+#endif
         if (s->wt[i].id == id) s->wt[i].stale = 1;   /* (it plays on as it is meanwhile) */
 }
 
@@ -544,6 +567,13 @@ SY_COLD __attribute__((noinline)) int sy_waves_rebuild(sy_synth *s, int id)
 {
     int i;
     for (i = 0; i < 3; i++)
+#ifdef SY_TI_WTL
+        if (s->wt[i].stale && s->wt[i].hi == 2) {   /* (a table's frame: asked for again, sy_wtl_service) */
+            int q;
+            s->wt[i].stale = 0;
+            for (q = 0; q < 2; q++) if (s->wt[i].fr[q] == id && i < 2) { s->wtl_req[i][q] = (int16_t)id; s->wt[i].fr[q] = -1; }
+        } else
+#endif
         if (s->wt[i].stale && s->wt[i].id == id) {
             sy_waves_build(&s->wt[i], id);
             s->wt[i].stale = 0;
@@ -567,6 +597,12 @@ SY_COLD __attribute__((noinline)) int sy_waves_rebuild(sy_synth *s, int id)
  * colour, delay mode, osc 3, FM mode, LFO assigns, phaser, boost and its tune, B 58, chorus feedback, the input ring
  * modulator, the distortion, punch: as version 7). Before: those six at version 4 and below only */
 #define V56 (OLD_V56 ? 6 : 4)
+#ifdef INFEKTIR
+static uint8_t spr_cold;                /* (1.0.29) after a patch is loaded: the blocks with starts that take two at most: its
+                                         * code and tables come from the flash the first time (MEASURED: a first chord's
+                                         * block 110 .. 119 %, the same chord 55 .. 70 % afterwards) */
+#define SPR_COLD_N 3u
+#endif
 static const uint8_t OLD_FIX[][3] = {
     {4, 38, 0},         {4, 39, 64},        {4, 112, 1},        {4, 119, 64},       /* ring mod, noise colour, delay mode, colour */
     {4, PB + 2, 0},     {4, PB + 5, 64},    {4, PB + 34, 0},    {4, PB + 41, 0},    /* arp pattern, note length, FM mode, osc 3 */
@@ -589,6 +625,9 @@ SY_COLD void sy_load_patch(sy_synth *s, const uint8_t *p)
 {
 #ifdef SY_TI_X
     sy_ti_page_c(s, 0);
+#endif
+#ifdef INFEKTIR
+    spr_cold = SPR_COLD_N;
 #endif
     s->loaded = 1;
     int i;
@@ -1224,7 +1263,11 @@ static uint32_t off_lim;
 #define START_SPREAD 1
 #endif
 #ifndef START_BUDGET
+#ifdef INFEKTIR
+#define START_BUDGET 4                  /* (1.0.29, with the short fades: synth.h sy_fade_nb) */
+#else
 #define START_BUDGET 8                  /* the voice starts a block takes (sy_start_budget's default) */
+#endif
 #endif
 #ifndef START_LATE_MAX
 #define START_LATE_MAX 4                /* blocks a note-on waits at most (4: 11 ms at 46,875 Hz) */
@@ -1238,6 +1281,9 @@ static void apply_event(sy_synth *s, const sy_event_t *e);
 SY_COLD static uint32_t spr_lim(const sy_synth *s)
 {
     uint32_t b = sy_start_budget;
+#ifdef INFEKTIR
+    if (spr_cold && b > 2u) b = 2u;
+#endif
 #ifdef HYB_MULTI
     if (!s->pidx && mx_m && mx_m->mode_now != SY_M_SINGLE) {
         const sy_synth *o = mx_m->p[1];
@@ -1315,6 +1361,13 @@ static int uni_step(int n, int i) { return (n & 1) ? (i + 1) / 2 : i / 2; }
  * keep their slots. The correction (v->ug) ramps in uni_fade_b blocks after a steal; at a note's start it is there at
  * once. With the caps off, nothing is taken from a note: the correction is 1 (x 1: the output to the bit). Not
  * made up: the oscillators' +0.55 dB with 6 voices on or more (VC6_GAIN), which fewer voices may lose */
+#ifdef INFEKTIR
+SY_CTLI static int uni_parts(const uint8_t *p)   /* a patch's sounding parts (uni_late's count) */
+{
+    return 1 + (p[33] != 0) + (p[O2_SYNC] != 0) + (p[27] != 0) + (p[34] != 0) + (p[37] != 0) + (p[38] != 0)
+             + (p[49] != 0) + (p[F1_MODE] != 0) + (p[B_O3_MODE] != 0);
+}
+#endif
 SY_CTLI static float pan_l(float p);
 SY_CTLI static float pan_r(float p);
 static SY_NSL float uni_pw(const sy_synth *s, int n, int i)   /* a unison slot's power (voice_block's level and pan) */
@@ -1323,9 +1376,11 @@ static SY_NSL float uni_pw(const sy_synth *s, int n, int i)   /* a unison slot's
     float l = pan_l(p), r = pan_r(p);
     return (n < 2 ? 1.f : sy_exp2((UNI_DB + UNI_TAPER * (1.f - sy_absf(x))) * 0.332192809f)) * (l * l + r * r);
 }
+volatile uint8_t sy_fade_nb;
 static SY_NSL int uni_fade_b(const sy_synth *s)   /* the fade's blocks: ~15 ms (5 at 44.1 kHz) */
 {
     int b = (int)(0.015f / s->bdt + 0.5f);
+    if (sy_fade_nb) return sy_fade_nb;
     return b < 1 ? 1 : b > 255 ? 255 : b;
 }
 static SY_NSL void uni_level(sy_synth *s, int key, int np, int nb)   /* the note on key (its patch's count np):
@@ -1333,15 +1388,33 @@ static SY_NSL void uni_level(sy_synth *s, int key, int np, int nb)   /* the note
 {
     float pr = 0.f, pn = 0.f, g;
     int i, k;
+#ifdef INFEKTIR
+    /* (1.0.29) voices that start in step (the init phase on, a light patch: uni_late) add as amplitudes, not as powers: with fewer
+     * of them a note was 1.1 (4 for 5) and 1.9 dB (4 for 6) low, MEASURED (set un: the reference's own count against this one's
+     * four, detune 0 to 80; at 127 they part soon, 0.5 dB) */
+    const uint8_t *q = s->patch;
+    const float dt = s->pv[UNI_DET], st = !nb && q[B_INIT_PH] && uni_parts(q) * np <= 14 && !((q[PB + 62] | q[PB + 63]) & 1) && !SY_ANA(F1M(q)) ? dt <= 80.f ? 1.f : 1.f - (dt - 80.f) * (0.75f / 47.f) : 0.f;
+    float ar = 0.f, an = 0.f;
+    for (i = 0; i < np; i++) ar += SY_FAR(sy_sqrt)(uni_pw(s, np, i));
+#endif
     for (i = 0; i < np; i++) pr += uni_pw(s, np, i);
     for (i = 0; i < SY_NV(s); i++) {
         const sy_voice_t *v = &s->v[i];
-        if (v->on && v->gate && v->key == key && v->uni_p == np) pn += uni_pw(s, v->uni_n, v->uni_i);
+        if (v->on && v->gate && v->key == key && v->uni_p == np) {
+            const float w = uni_pw(s, v->uni_n, v->uni_i);
+            pn += w;
+#ifdef INFEKTIR
+            if (st > 0.f) an += SY_FAR(sy_sqrt)(w);
+#endif
+        }
     }
     for (k = 0; k < s->upn; k++)
         if (s->upend[k].key == key)
             for (i = 0; i < 16; i++) if (s->upend[k].mask >> i & 1u) pn += uni_pw(s, s->upend[k].n, i);
     g = pn > 0.f && sy_absf(pr - pn) > 1e-4f * pr ? SY_FAR(sy_sqrt)(pr / pn) : 1.f;
+#ifdef INFEKTIR
+    if (st > 0.f && an > 0.f && g != 1.f) g += st * (ar / an - g);
+#endif
     for (i = 0; i < SY_NV(s); i++) {
         sy_voice_t *v = &s->v[i];
         if (!(v->on && v->gate && v->key == key && v->uni_p == np)) continue;
@@ -1478,9 +1551,6 @@ static SY_NSL void voice_start(sy_synth *s, sy_voice_t *v, int key, int vel, int
     v->on = 1;
     v->gate = 1;
     v->key = (uint8_t)key;
-#ifdef SY_TI_WTL
-    s->wtl_key = (uint8_t)key;          /* (the newest note: the formant models' wave, WTL_XK) */
-#endif
     v->vel = (uint8_t)vel;
     v->iph = s->patch[B_INIT_PH];       /* (the matrix's offset: voice_block's first block) */
     reset = v->iph != 0;
@@ -1630,8 +1700,7 @@ static SY_NSL int uni_cap(const sy_synth *s, int n, int key)
 SY_COLD __attribute__((noinline)) static void uni_late(sy_synth *s, sy_voice_t *v, int key, int n)
 {
     const uint8_t *p = s->patch;
-    const int parts = 1 + (p[33] != 0) + (p[O2_SYNC] != 0) + (p[27] != 0) + (p[34] != 0) + (p[37] != 0) + (p[38] != 0)
-                    + (p[49] != 0) + (p[F1_MODE] != 0) + (p[B_O3_MODE] != 0);
+    const int parts = uni_parts(p);
     float w = 0.f, f, t;
     if (SY_ANA(F1M(p))) w = 1.f + 4.f * sy_clampf((float)(parts * n - 8) * (1.f / 8.f), 0.f, 1.f);   /* (an analog mode
                                          * does it by itself, from three voices on) */
@@ -1724,7 +1793,7 @@ static SY_NSL void uni_wait(sy_synth *s, int key, int vel, int i, int n, int np,
     int k;
     for (k = 0; k < s->upn; k++) if (s->upend[k].key == key && s->upend[k].n0 == n0) break;
     if (k == s->upn) {
-        if (k == 4) return;
+        if (k == UPEND_N) return;
         s->upn++;
         s->upend[k].key = (uint8_t)key; s->upend[k].vel = (uint8_t)vel; s->upend[k].n = (uint8_t)n;
         s->upend[k].np = (uint8_t)np; s->upend[k].alone = (uint8_t)alone; s->upend[k].wait = 0;
@@ -3046,14 +3115,22 @@ SY_CTL static float src_value(const sy_synth *s, const sy_voice_t *v, int src)
     if (src == 26) return ((float)v->key - 60.f) / 64.f;      /* matrix.json keyfollow: 0.75 steps per octave */
 #ifdef SY_TI_X
     /* the bigger model's sources past the classic ones (the plug-in's own names for them): 28 Arp Input (not
-     * played), 29-31 the LFOs unipolar (measured with a square: 0 .. 0.5 where the bipolar ones are -0.5 .. 0.5), 32 and 33 a
+     * played), 29-31 the LFOs unipolar (0 .. 1 where the bipolar ones are -0.5 .. 0.5: MEASURED, lu, by a sine's pitch; 0 .. 0.5 until 1.0.29), 32 and 33 a
      * constant 1 % and 10 %, 34-37 AnaKey (not played), 38 and 39 Envelope 3 and 4 */
     if (src >= 28) {
-        if (src >= 29 && src <= 31) return 0.25f + 0.25f * v->lfo[src - 29].out;
+        if (src >= 29 && src <= 31) return 0.5f + 0.5f * v->lfo[src - 29].out;
         if (src == 32) return 0.01f;
         if (src == 33) return 0.1f;
         if (src == 38) return v->env3.lvl;
         if (src == 39) return v->env4.lvl;
+        /* (28, Arp Input, is 0 until an arpeggiator runs: MEASURED, e1 .. e3, the reference freshly started; afterwards it keeps the last
+         * one's value, 63 / 128 in aq, -50 / 128 in z: not a property of the patch) */
+        if (src >= 34 && src <= 37) {   /* AnaKey 1 and 2, fine and coarse: a small offset for every key, the same sixteen
+                                         * steps read from four places (MEASURED, ak: keys 12 .. 115, each a sine's pitch) */
+            static const int8_t AK[16] = {-9, 3, 15, -5, 5, -15, -3, 9, -11, 1, 13, -7, 7, -13, -1, 11};
+            static const uint8_t AS[4] = {4, 9, 15, 13};
+            return (float)AK[(v->key + AS[src - 34]) & 15] * (src < 36 ? 0.5f / 1024.f : 3.f / 1024.f);
+        }
         return 0.f;
     }
 #endif
@@ -3088,6 +3165,24 @@ SY_CTLI static float ji_semi(float x)
 #define MX_AMT(a) ((a) >= 127.f ? 64.f : (a) - 64.f)
 static const uint8_t SLOT[9][3] = {{64, 65, 66}, {67, 68, 69}, {67, 70, 71}, {72, 73, 74}, {72, 75, 76}, {72, 77, 78},
                                    {103, 104, 105}, {106, 107, 108}, {109, 110, 111}};
+#ifdef SY_TI_WTL
+/* (1.0.29) the grains' destinations: 123 and 124 osc 1's and osc 2's Formant Shift, 125 and 126 their Formant Spread (MEASURED, dt,
+ * against the static values), nothing without such an oscillator; the pulse width's (7, 12) moves nothing where that byte
+ * is the shift */
+SY_CTL static int gr_dest(const sy_synth *s, int dst, int b)
+{
+    const int m1 = WTL_MODEL(s, 0), m2 = WTL_MODEL(s, 1);
+    if (dst == 123) return m1 >= 4 ? O1_PW : 0;
+    if (dst == 124) return m2 >= 4 ? O2_PW : 0;
+    if (dst == 125) return m1 == 5 || m1 == 7 ? 1 : 0;
+    if (dst == 126) return m2 == 5 || m2 == 7 ? WTL_BOTH(s) ? 2 : 1 : 0;
+    return (dst == 7 && m1 >= 4) || (dst == 12 && m2 >= 4) ? 0 : b;
+}
+#define MX_TOP 127
+#else
+#define gr_dest(s, dst, b) (b)
+#define MX_TOP 120
+#endif
 SY_CTL static int matrix(const sy_synth *s, const sy_voice_t *v, float *m, uint8_t *touched)   /* the offsets added into
                                          * m; touched: the slots written (at most 11), returned their count */
 {
@@ -3098,11 +3193,11 @@ SY_CTL static int matrix(const sy_synth *s, const sy_voice_t *v, float *m, uint8
         float amt, x;
         if (i < 9) { src = s->patch[PB + SLOT[i][0]]; dst = s->patch[PB + SLOT[i][1]]; amt = s->pv[PB + SLOT[i][2]]; }
         else { src = i == 9 ? 21 : 22; dst = s->patch[i == 9 ? B_L1_DEST : B_L2_DEST]; amt = s->pv[i == 9 ? B_L1_AMT : B_L2_AMT]; }
-        if (!src || !dst || dst >= 120) continue;
-        b = dst == 57 ? B_L3_RATE : dst == 58 ? B_L3_AMT : DEST[dst];
+        if (!src || !dst || dst >= MX_TOP) continue;
+        b = gr_dest(s, dst, dst == 57 ? B_L3_RATE : dst == 58 ? B_L3_AMT : dst < 123 ? DEST[dst] : 0);
         if (!b) continue;
         x = src_value(s, v, src) * MX_AMT(amt) * 2.f;      /* 2 parameter steps per amount step */
-        m[b] += x;
+        m[b] += dst == 101 ? 2.f * x : x;   /* (1.0.29: 101 the balance by twice the amount, MEASURED, vf) */
         touched[nt++] = (uint8_t)b;
     }
 #ifdef SY_TI_X
@@ -3113,10 +3208,10 @@ SY_CTL static int matrix(const sy_synth *s, const sy_voice_t *v, float *m, uint8
         for (i = 0; i < 9; i++) {
             const int src = s->patch[PB + XS[i][0]], dst = s->tix[XS[i][1] - 80];
             int b;
-            if (!src || !dst || dst >= 120 || s->tix[XS[i][2] - 80] == 64) continue;
-            b = dst == 57 ? B_L3_RATE : dst == 58 ? B_L3_AMT : DEST[dst];
+            if (!src || !dst || dst >= MX_TOP || s->tix[XS[i][2] - 80] == 64) continue;
+            b = gr_dest(s, dst, dst == 57 ? B_L3_RATE : dst == 58 ? B_L3_AMT : dst < 123 ? DEST[dst] : 0);
             if (!b) continue;
-            m[b] += src_value(s, v, src) * MX_AMT((float)s->tix[XS[i][2] - 80]) * 2.f;
+            m[b] += src_value(s, v, src) * MX_AMT((float)s->tix[XS[i][2] - 80]) * (dst == 101 ? 4.f : 2.f);
             touched[nt++] = (uint8_t)b;
         }
     }
@@ -3375,13 +3470,13 @@ SY_CTL static void wt_setup(sy_vblk_t *b, int o, int on, int table, float index,
 static const float HS_SP[SY_HS_N + 1] = {10.2f, 10.2f, 10.2f, 6.3715f, 5.0953f, 4.4573f, 4.0744f, 3.8192f, 3.6369f, 3.5001f};
 #define HS_G 0.152f                     /* against the classic saw of this engine: +0.6 dB as on the reference (hs3) */
 SY_CTL static void hs_setup(sy_vblk_t *b, int o, int on, float dens, float spread, float up, float sub)   /* sub: the Sub
-                                         * Oscillator Volume, 0 .. 1 */   /* up: octaves above the
-                                         * oscillator's pitch (the HyperSaw's Sync) */
+                                         * Oscillator Volume, 0 .. 1 */   /* up: the saws' own sync, octaves */
 {
     const sy_osc_t *q = o ? &b->o2 : &b->o1;
     float x, n, fr, sp, g = 0.f, base;
     int N, j;
     b->hs[o].n = 0;
+    b->hs[o].r = up > 0.f ? sy_exp2(up) : 1.f;
     if (!on) return;
     x = sy_clampf(dens, 0.f, 127.f) + 1.f;
     n = x <= 64.f ? 1.f + x * (1.f / 32.f) : x <= 96.f ? 3.f + (x - 64.f) * (1.f / 16.f) : 5.f + (x - 96.f) * (1.f / 8.f);
@@ -3395,7 +3490,7 @@ SY_CTL static void hs_setup(sy_vblk_t *b, int o, int on, float dens, float sprea
     }
     base = 0.5f * (float)(N - 1) - 0.5f * (1.f - fr);   /* (the whole saws centred while the newest is still quiet) */
     for (j = 0; j < N; j++) {
-        const float c = ((float)j - base) * sp * (1.f / 1200.f) + up;   /* octaves */
+        const float c = ((float)j - base) * sp * (1.f / 1200.f);   /* octaves */
         const float a = j == N - 1 ? fr : 1.f;
         b->hs[o].inc[j] = (uint32_t)((float)q->inc * sy_exp2(c));
         b->hs[o].a[j] = a;
@@ -3404,16 +3499,81 @@ SY_CTL static void hs_setup(sy_vblk_t *b, int o, int on, float dens, float sprea
     g = HS_G * sy_exp2(-0.5f * sy_log2(g));
     for (j = 0; j < N; j++) b->hs[o].a[j] *= g;
     b->hs[o].n = (uint8_t)N;
-    /* A HyperSaw has its own sub: under every saw a square an octave below it, added by the Sub Oscillator Volume.
-     * MEASURED (hs2: both oscillators as HyperSaws have one each, osc 2's an octave below osc 2; hs5: six notes at
-     * each of five volumes, the lines' power averaged: one note's lines are a throw of the dice): the saws stay
-     * whole up to 64, are 3 dB down at 96 and gone at 127; the sub's first line -15.7, -8.9, -3.4 dB at 32, 64, 96
-     * re 127, and at 127 11.6 dB above the saws' first line at 0. So: the subs' share 1.45 v^1.4 (a square as tall
-     * as the saw has its first line 6 dB above the saw's; 1.45 is what the whole level asks for, the line 1.9), the saws' 1 up to a half and 1 - (2 v - 1)^2 above. The classic sub is off under a HyperSaw
-     * osc 1. */
-    sub = sy_clampf(sub, 0.f, 1.f);
-    b->hs[o].wg = sub <= 0.5f ? 1.f : 1.f - (2.f * sub - 1.f) * (2.f * sub - 1.f);
-    b->hs[o].sg = sub > 0.f ? 1.45f * sy_exp2(1.4f * sy_log2(sub)) : 0.f;
+    /* A HyperSaw has its own sub: under every saw a square an octave below it, faded in by the Sub Oscillator Volume while the
+     * saws fade out, the energy kept (MEASURED, sl: the lines of a lone saw and of its sub at ten volumes, within 0.3 dB; at 127
+     * the square as tall as the saw was. Until 1.0.29 test 20 by hs2 and hs5, both oscillators on: the sub 3 dB too loud) */
+    {
+        static const float SB[9] = {0.f, 0.083f, 0.166f, 0.248f, 0.351f, 0.495f, 0.708f, 0.904f, 0.9995f};
+        const float q8 = sy_clampf(sub, 0.f, 1.f) * (127.f / 16.f);
+        const int k8 = q8 >= 7.9f ? 8 : (int)q8;
+        const float sv = k8 == 8 ? SB[8] : SB[k8] + (q8 - (float)k8) * (SB[k8 + 1] - SB[k8]);
+        b->hs[o].wg = SY_FAR(sy_sqrt)(1.f - sv * sv);
+        b->hs[o].sg = 0.992f * sv;
+    }
+}
+#endif
+#ifdef SY_TI_WTL
+/* a frame's level for a pitch: straight lines over 256 points as long as a sample goes no further than one of them, over half
+ * as many an octave up (MEASURED, im: table 35's harmonics 100 at note 48, 63 at most at 60, 25 at 72, 15 at 84) */
+SY_CTLI static int wtl_lvl(const sy_synth *s, float hz)
+{
+    int l = 0;
+    while (l < SY_WAVE_LEVELS - 1 && (float)SY_WF_N(l) * hz > s->fs) l++;
+    return l;
+}
+/* The grains of a table (1.0.29; gm: 186 cases, the lines of the laws below within 0.02 dB of the reference's where the table's own
+ * harmonics are): oscillator wo, its frames those osc_setup found. The wave is read rho times as fast as the note under the window:
+ *   3 Wave PWM: the wave less the wave rho = (1 - pulse width / 127) / 2 of a period on, x 0.7071
+ *   4 Grain Simple: a grain a period, the wave 2^(shift / 12) times as fast about its middle; 6 Formant Simple: the wave at C4 x that
+ *   5, 7 Complex: two grains of two periods, a period apart; the Spread: one 2^(spread / 32) times as fast, the other as slow */
+SY_CTL static void gr_setup(const sy_synth *s, sy_vblk_t *b, int wo, float pw, float sp)   /* (the shift or width, the spread) */
+{
+    const sy_osc_t *o = wo ? &b->o2 : &b->o1;
+    const int m = WTL_MODEL(s, wo);
+    const float hz = (float)o->inc * (1.f / 4294967296.f) * s->fs;
+    const float *ta, *tb;
+    float rho;
+    int l, k;
+    b->gr[wo].model = 0; b->gr[wo].ld = 0; b->gr[wo].n[0] = 0.f;
+    b->gr[wo].tab = WTL_ON(s, wo);
+    b->gr[wo].dc = 0.f;
+    if (!wo && WTL_ON(s, 1)) {          /* (osc 1 as the modulator of a table; a classic wave is the table's of its number, ours upside down) */
+        const int id = WTL_BASE(s, 0);
+        if (!b->gr[0].tab) { if (o->wave >= 2 && o->wave < 64) b->gr[0].dc = -SY_FAR(sy_wave_dc)(o->wave) * o->ws; }
+        else if (id >= 1024 && m <= 2) b->gr[0].dc = 0.147062f * SY_FAR(sy_wave_dc)(SY_FAR(sy_rom_which)(id));
+    }
+    if ((!m && !(wo && WTL_ON(s, 1))) || o->wave != 2 || !o->wt) return;
+    for (l = 0; l < SY_WAVE_LEVELS - 1 && (float)SY_WF_N(l) > o->wn; l++) {}
+    ta = o->wt - SY_WF_AT(l); tb = o->wt2 && o->wx > 0.f ? o->wt2 - SY_WF_AT(l) : 0;
+    b->gr[wo].model = (uint8_t)m; b->gr[wo].wx = o->wx;
+    if (!m) rho = 1.f;
+    else if (m == 3) rho = 0.5f * (1.f - pw * (1.f / 127.f));
+    else {
+        rho = CEXP2((pw - 64.f) * (1.f / 12.f));
+        if (m >= 6) rho *= 261.6256f / sy_maxf(hz, 1.f);
+    }
+    for (k = 0; k < 2; k++) {
+        float q = rho, hw;
+        b->gr[wo].off[k] = 0.f;
+        if (m == 5 || m == 7) {
+            if (sp > 0.f) q *= CEXP2((k ? -sp : sp) * (1.f / 32.f));
+            {   /* the Local Detune: a note throws the two grains' places, then they drift apart by 2.8 % x (value / 127)^2 of the
+                 * wave's rate (MEASURED, ld: 0.45, 1.0, 1.8 Hz at 64, 96, 127 of a wave at 65.4 Hz) */
+                const float x = (float)(WTL_MB(s, wo) >> 3 & 15) * (8.f / 127.f);
+                b->gr[wo].ld = x > 0.f;
+                b->gr[wo].off[k] = (k ? -0.014f : 0.014f) * x * x * hz * q * s->ifs * (float)SY_BLOCK;
+            }
+        }
+        if (m != 3 && q > 64.f) q = 64.f;        /* (no faster than 64 times the note: MEASURED, z: two low notes with a wide Spread) */
+        hw = m == 3 ? hz : hz * q;
+        l = wtl_lvl(s, hw);
+        b->gr[wo].rho[k] = q; b->gr[wo].g[k] = hw < 0.5f * s->fs ? 1.f : 0.f;
+        b->gr[wo].n[k] = (float)SY_WF_N(l); b->gr[wo].a[k] = ta + SY_WF_AT(l); b->gr[wo].b[k] = tb ? tb + SY_WF_AT(l) : 0;
+        {
+            const float *const t0 = s->wt[wo].tab;
+            b->gr[wo].ea[k] = l ? 0 : SY_WF_ED(t0, ta >= t0 + SY_WT_FR); b->gr[wo].eb[k] = l || !tb ? 0 : SY_WF_ED(t0, tb >= t0 + SY_WT_FR);
+        }
+    }
 }
 #endif
 SY_CTL static void osc_setup(const sy_synth *s, sy_osc_t *o, osc_sc_t *sc, float shape, float pw, int wave, int slot, float hz)
@@ -3454,53 +3614,43 @@ SY_CTL static void osc_setup(const sy_synth *s, sy_osc_t *o, osc_sc_t *sc, float
     o->tkn = 0.f;
     if (wave >= 2 && wave <= 63) {                  /* the table level whose top harmonic stays below 0.45 fs */
         int lvl = 0;
-        while (lvl < SY_WAVE_LEVELS - 1 && (float)(64 >> lvl) * hz > 0.45f * s->fs) lvl++;
-        if (s->wt[slot].id == wave) o->wt = s->wt[slot].tab[lvl];
+        while (lvl < SY_WAVE_LEVELS - 1 && (float)SY_WT_LVL(lvl) * hz > 0.45f * s->fs) lvl++;
+        if (s->wt[slot].id == wave && s->wt[slot].hi == 1) { o->wt = s->wt[slot].tab + SY_WC_AT(lvl); o->wn = (float)SY_WC_N(lvl); }
         else o->wave = 0;
     }
 #ifdef SY_TI_WTL
     o->wt2 = 0; o->wx = 0.f;
-    if (slot < 2 && slot == WTL_OSC(s)) {   /* this oscillator plays a table: the two frames loaded, by the index (the shape) */
-        const int P = slot, b0 = WTL_BASE(s, P), n = WTL_N(s, P, b0), i0 = s->wt[P].id, i2 = s->wt[2].id;
+    if (slot < 2 && WTL_ON(s, slot)) {   /* this oscillator plays a table: the two frames loaded, by the index (the shape) */
+        const int P = slot, b0 = WTL_BASE(s, P), n = WTL_N(s, P, b0), i0 = s->wt[P].fr[0], i2 = s->wt[P].fr[1];
+        const float *const t0 = s->wt[P].tab, *const t1 = t0 + SY_WT_FR;
         /* (1.0.11) the place follows the index by at most WTL_SLEW of a frame a block (a whole table of 16 in a third
          * of a second), so that the frame it comes to is built by then (one a block: sy_wtl_service) and a jump of
          * the index is a quick run through the frames, not a step in the wave; a voice's first block takes the
          * index as it is. In the simulator a jump across the table left a step 33 dB over the wave's own (sw) */
         const float want = shape * (1.f / 127.f) * (float)(n - 1);
         const float pos = sc->wpos < 0.f || sc->wpos > (float)(n - 1) ? want : sc->wpos + sy_clampf(want - sc->wpos, -WTL_SLEW, WTL_SLEW);
-        int k = (int)pos, lvl = 0, a, b2;
+        const int lvl = wtl_lvl(s, hz), at = SY_WF_AT(lvl);
+        int k = (int)pos, a, b2;
         if (k > n - 2) k = n - 2;
         a = b0 + k; b2 = a + 1;                     /* (the pair the index wants) */
         sc->wpos = pos;
-        if (!WTL_XK(s, P)) {
-            const int hi = s->wt[P].hi | s->wt[2].hi;
-            while (lvl < SY_WAVE_LEVELS - 1 && (float)(hi ? SY_WT_LVL(lvl) : 64 >> lvl) * hz > 0.45f * s->fs) lvl++;
-        }
-        else {                                      /* (a model's wave: its levels hold SY_WM_LVL harmonics) */
-            if (hz > SY_WM_HZ0) lvl = 1;
-            while (lvl && lvl < SY_WAVE_LEVELS - 1 && (float)SY_WM_LVL(lvl) * hz > 0.45f * s->fs) lvl++;
-        }
+        o->wn = (float)SY_WF_N(lvl);
         o->ws = 1.f; o->wsaw = 0.f; o->c = 0.f;     /* (the wave alone: the shape is the index here) */
         o->wave = 2;
-        if (i0 < 2 && i2 < 2) o->wave = 0;          /* (none loaded yet: a sine) */
-        else if (i0 < 2 || i2 < 2 || i0 == i2) o->wt = s->wt[i0 >= 2 ? P : 2].tab[lvl];
+        if ((i0 < 2 && i2 < 2) || s->wt[P].hi != 2) o->wave = 0;          /* (none loaded yet: a sine) */
+        else if (i0 < 2 || i2 < 2 || i0 == i2) o->wt = (i0 >= 2 ? t0 : t1) + at;
         else {
-            const int lo = i0 < i2 ? P : 2, hi = lo == 2 ? P : 2;
-            const float u = ((float)b0 + pos - (float)s->wt[lo].id) / (float)(s->wt[hi].id - s->wt[lo].id);
-            o->wt = s->wt[lo].tab[lvl]; o->wt2 = s->wt[hi].tab[lvl];
-            o->wx = sy_clampf(u, 0.f, 1.f);
+            const int up = i0 < i2;     /* (frame 0 is the lower one) */
+            const float u = ((float)b0 + pos - (float)(up ? i0 : i2)) / (float)(up ? i2 - i0 : i0 - i2);
+            o->wt = (up ? t0 : t1) + at; o->wt2 = (up ? t1 : t0) + at;
+            o->wx = wtl_blend(s, P, sy_clampf(u, 0.f, 1.f));
         }
         {   /* the asks: a frame of the pair that neither table holds goes into the table that is not the other's */
             sy_synth *m = (sy_synth *)s;
             const int ok0 = i0 == a || i0 == b2, ok2 = i2 == a || i2 == b2;
-            if (!ok0 && !ok2) { m->wtl_req[0] = (int16_t)a; m->wtl_req[1] = (int16_t)b2; }
-            else if (!ok0) m->wtl_req[0] = (int16_t)(i2 == a ? b2 : a);
-            else if (!ok2 || i0 == i2) m->wtl_req[1] = (int16_t)(i0 == a ? b2 : a);
-            else {                      /* (both there: one made for another model, shift or note is made again) */
-                const int xk = WTL_XK(s, P);
-                if (s->wt[P].xk != xk) m->wtl_req[0] = (int16_t)i0;
-                else if (s->wt[2].xk != xk) m->wtl_req[1] = (int16_t)i2;
-            }
+            if (!ok0 && !ok2) { m->wtl_req[P][0] = (int16_t)a; m->wtl_req[P][1] = (int16_t)b2; }
+            else if (!ok0) m->wtl_req[P][0] = (int16_t)(i2 == a ? b2 : a);
+            else if (!ok2 || i0 == i2) m->wtl_req[P][1] = (int16_t)(i0 == a ? b2 : a);
         }
     }
 #endif
@@ -4029,8 +4179,14 @@ static SY_LATE void pw_ph(sy_vblk_t *b, float d1, float d2, float q1, float q2)
          * below were undefined: the host renderer crashed. Above the floor nothing changed; the increment's step
          * clamped to int32's range, the same only where it was in range) */
         b->tk_r = sy_minf(0.999f, sy_maxf(PW_PH_R0, b->tk_r + x1 * (0.5f / (float)SY_BLOCK)));
+#ifdef SY_TK_PLAIN                      /* (a jump of the width could take it under 0, around to a cycle of a tick (0: co_runp divides by it), or under
+                                         * the 12 ticks co_runp holds, for a block) */
+        b->tk_inc2 = (uint32_t)sy_clampf((float)b->tk_inc2 + (s2 * 4294967296.f - x1 * (float)b->tk_inc2) / (2.f * b->tk_r * (float)SY_BLOCK),
+                                         4096.f, 357913900.f);
+#else
         b->tk_inc2 += (uint32_t)(int32_t)sy_clampf((s2 * 4294967296.f - x1 * (float)b->tk_inc2) / (2.f * b->tk_r * (float)SY_BLOCK),
                                                    -2147483520.f, 2147483520.f);
+#endif
     } else {
         b->o1.inc += (uint32_t)(int32_t)(s1 * (4294967296.f / (float)SY_BLOCK));
         b->o2.inc += (uint32_t)(int32_t)(s2 * (4294967296.f / (float)SY_BLOCK));
@@ -4273,13 +4429,16 @@ VB_FN void lad_set(const sy_synth *s, sy_vblk_t *b, const float *m, int vi, floa
     {   /* with filter 1 in an analog mode, filter 2 is a plain state-variable filter: no passband loss and its
          * own damping per resonance (read: noise through filter 2 alone, modes 5 and 7 alike, fits within 0.03-0.11
          * dB) */
-        static const float K2A[14][2] = {{0, 1.401f}, {10, 1.318f}, {20, 1.236f}, {30, 1.154f}, {40, 1.039f}, {50, 0.899f},
-            {60, 0.759f}, {70, 0.630f}, {80, 0.548f}, {90, 0.466f}, {100, 0.384f}, {110, 0.325f}, {120, 0.274f}, {127, 0.236f}};
+        /* (1.0.29) MEASURED on the bigger model (vo: a saw through a wide open mode 4, band and low pass, each resonance at six
+         * steps, the two fits within 1 %): from 20 on far less damped than the readings before (0.759 at 60, 0.236 at
+         * 127), the same from 102 on */
+        static const float K2A[19] = {1.401f, 1.288f, 1.180f, 1.060f, 0.865f, 0.688f, 0.559f, 0.460f, 0.355f, 0.297f,
+            0.240f, 0.188f, 0.157f, 0.123f, 0.100f, 0.081f, 0.0625f, 0.049f, 0.049f};
         float rr = sy_clampf(r2, 0.f, 127.f), kk;
         if (vc[vi].k2r != rr) {     /* (per resonance) */
-            int i = 0;
-            while (i < 12 && rr > K2A[i + 1][0]) i++;
-            kk = K2A[i][1] + (rr - K2A[i][0]) / (K2A[i + 1][0] - K2A[i][0]) * (K2A[i + 1][1] - K2A[i][1]);
+            const float x = sy_minf(rr, 102.f) * (1.f / 6.f);
+            const int i = (int)x;
+            kk = K2A[i] + (x - (float)i) * (K2A[i + 1] - K2A[i]);
             vc[vi].k2r = rr; vc[vi].k2k = kk;
             vc[vi].k2bp = BP0 * FDB2LIN(-0.00f) * kk * (1.f / 1.401f);   /* (the band pass's peak stays at reso
                                      * 0's: BPC[0]) */
@@ -4666,6 +4825,28 @@ SY_CTLI static float lfo_dep(float d)
 /* (1.27.18) the amount byte e on the LFO's output l: at 64 nothing (the same sum as adding the signed zero before) */
 #define LFO_DEP(e, l) ((e) != 64.f ? lfo_dep((e) - 64.f) * (l) : 0.f)
 
+#ifdef INFEKTIR
+/* (1.0.29) the saturation's table (types 1-4, one a part) for the drive that stands: built for a new type at once, else
+ * for a voice whose drive is its last block's, SAT_EVERY blocks apart at the least. Every other drive plays the curve
+ * itself (sy_voice.c sat_dir; b->sat_lut 0). A drive that does not move: as before, to the bit */
+#define SAT_EVERY 32u
+SY_COLD __attribute__((noinline)) static void sat_tab(sy_synth *s, sy_voice_t *v, float drv)
+{
+    const int t = s->patch[SAT_TYPE];
+    float was;
+    if (t < 1 || t > 4 || !(drv >= 0.f && drv <= 1.f)) return;   /* (out of its range: a misread of the other core's) */
+    was = v ? v->sat_was : drv;
+    if (v) v->sat_was = drv;
+    if (s->sat_type_built == t && (s->sat_drive_built == drv || was != drv || s->block - s->sat_at < SAT_EVERY)) return;
+    SY_FAR(sy_sat_build)(s, t, drv);
+    s->sat_type_built = (uint8_t)t; s->sat_drive_built = drv; s->sat_at = s->block;
+}
+SY_COLD __attribute__((noinline)) static void sat_use(const sy_synth *s, sy_vblk_t *b)
+{
+    const int t = s->patch[SAT_TYPE];
+    if (t >= 1 && t <= 4 && b->sat_w >= 0.f && b->sat_w <= 1.f && s->sat_drive_built != b->sat_w) b->sat_lut = 0;
+}
+#endif
 SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *m, int newest)
 {
     uint8_t touched[24];
@@ -4673,7 +4854,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
     int atk0;
     int vi = v == &s->stat ? SY_MAX_VOICES : SY_VI(s, v);   /* the voice's cache (vc) */
     float dt = s->bdt, key, p1, p2, semi1, hz1, hz2, det2c, fe, ae, lfo1, lfo2, lfo1p, lfo3p, d, x, cents1 = 0.f, cents2 = 0.f;
-    float shape1, shape2, pw1, pw2, fmamt, c1, c2, vol, pan, plfo, uspr, velf, amp, gain_db = 0.f, fgain = 1.f;
+    float shape1, shape2, pw1, pw2, fmamt, c1, c2, vol, pan, plfo, uspr, velf, amp, gain_db = 0.f, fgain = 1.f, hz3p = 0.f;
     float pl = 0.f, pr = 0.f;           /* the pan's left and right gains (the split's: split_pan) */
     float l3pw;                         /* LFO 3 on the pulse widths, pw steps (l3d its destination) */
     int l3d;
@@ -4886,7 +5067,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                      + (uni - sy_tab(s, T_DET3, (float)s->patch[B_O3_DET] + m[B_O3_DET]) * (dk + dww) * memo_exp2(vc[vi].mm[MM_O3D], (60.f - key) * (key < 60.f ? 1.f / 50.4f : 1.f / 53.1f))) * 0.01f;
             float hz3 = pitch_hz(p3, vc[vi].st);
             if (w == -1) osc_setup(s, &b->o3, &vc[vi].o[2], 64.f, 0.f, 0, 2, hz3);
-            else if (w == -2) osc_setup(s, &b->o3, &vc[vi].o[2], 127.f, 0.f, 0, 2, hz3);
+            else if (w == -2) hz3p = hz3;   /* (the pulse: below, with osc 2's pulse width) */
             else osc_setup(s, &b->o3, &vc[vi].o[2], 0.f, 0.f, w, 2, hz3);
             b->o3_on = 1;
             b->g3 = ((float)s->patch[B_O3_VOL] + m[B_O3_VOL]) / 127.f * (m3 == 5 ? O3_G * O3_TRI : O3_G);   /* rest.json osc3: +4.5 dB, the
@@ -4920,25 +5101,13 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
      * pitch: ASSUMPTION) */
     if (l3d == 3 || l3d == 4) pw1 += l3pw;
     if (l3d >= 4 && l3d <= 12 && l3d != 6) pw2 -= l3pw;
+    if (hz3p > 0.f) osc_setup(s, &b->o3, &vc[vi].o[2], 127.f, pw2, 0, 2, hz3p);   /* (1.0.29: osc 3's pulse has osc 2's pulse
+                                         * width, MEASURED (set p2: its lines at a width of 98 within 0.5 dB); before a square) */
     osc_setup(s, &b->o1, &vc[vi].o[0], shape1, pw1, wave_of((int)(E(O1_WAVE) + 0.5f), 1), 0, hz1);
     osc_setup(s, &b->o2, &vc[vi].o[1], shape2, pw2, wave_of((int)(E(O2_WAVE) + 0.5f), 2), 1, hz2);
-#ifdef SY_TI_HS
-    {
-        /* A HyperSaw with Sync on (A28) is not synced: it plays above its note, an octave for every 32 of the sync
-         * frequency (A27; 127 counting as 128: four octaves). MEASURED (hs3: the lines of a HyperSaw at A27 = 0, 32,
-         * 64, 96, 127: 220, 440, 880, 1760, 3525 Hz, nothing left at the note). Osc 2 as a HyperSaw alone is not
-         * moved in the reference; here it follows osc 1's (not heard apart in hs4: the classic sync holds it).
-         * The filter envelope's amount (A30): with the envelope held full, an amount of 32 takes a sync of 64 back
-         * to the note and no amount lifts a sync of 0 (hs4). ASSUMPTION from those two: the sync times
-         * (1 + (amount - 64) / 32 x envelope). */
-        float up = 0.f;
-        if (E(O2_SYNC) >= 0.5f && ((s->patch[PB + 62] | s->patch[PB + 63]) & 1)) {
-            const float f = E(O2_FM);
-            up = sy_clampf((f + (f >= 127.f ? 1.f : 0.f)) * (1.f / 32.f) * (1.f + (E(O2_FENV_FM) - 64.f) * (1.f / 32.f) * fe), 0.f, 4.f);
-        }
-        hs_setup(b, 0, s->patch[PB + 62] & 1, shape1, pw1, up, E(SUB_VOL) * (1.f / 127.f));   /* (the other bits: sy_fx.c SY_TI_RV) */
-        hs_setup(b, 1, s->patch[PB + 63] & 1, shape2, pw2, up, E(SUB_VOL) * (1.f / 127.f));
-    }
+#ifdef SY_TI_WTL
+    gr_setup(s, b, 0, sy_clampf(E(O1_PW), 0.f, 127.f), sy_clampf(E(1), 0.f, 127.f));
+    gr_setup(s, b, 1, sy_clampf(E(O2_PW), 0.f, 127.f), sy_clampf(WTL_BOTH(s) ? E(2) : E(1), 0.f, 127.f));
 #endif
 #ifdef SY_TI_WT
     wt_setup(b, 0, s->patch[PB + 62] & 32, s->patch[O1_WAVE], shape1, s->patch[PB + 23], s->patch[O1_PW], s->ifs, s->patch[1]);   /* (the byte itself: no wave modulation of a table's number;
@@ -4949,7 +5118,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                                          * +d cents, this one at -d), 0.6 dB above osc 2; its own phase; without osc 2's
                                          * FM (MEASURED, tools/measure/o3_bal.py: its lines stay clean while osc 2's
                                          * spread; PROVENANCE.md). Its gain is set from osc 2's below, once g2 is known */
-        osc_setup(s, &b->o3, &vc[vi].o[2], shape2, pw2, wave_of((int)(E(O2_WAVE) + 0.5f), 2), 1, hz2 * memo_exp2(vc[vi].mm[MM_O3M], -2.f * det2c / 1200.f));
+        osc_setup(s, &b->o3, &vc[vi].o[2], shape2, pw2, wave_of((int)(E(O2_WAVE) + 0.5f), 2), O3_WT(s), hz2 * memo_exp2(vc[vi].mm[MM_O3M], -2.f * det2c / 1200.f));
         b->o3_on = 1;
     }
     fmamt = E(O2_FM);                   /* (modes 0-3: LFO 2 and the velocity added below, as indices) */
@@ -4987,6 +5156,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                                          * key unclamped: the clamp only when it changed) */
         if (vc[vi].fb != fb) { vc[vi].fb = fb; vc[vi].ib = fm_law(FM_IB, fb - 64.f); }
         x = vc[vi].ia + vc[vi].ib * fe;
+        if (E(O2_FENV_FM) < 64.f) x -= fm_law(FM_IB, sy_minf(64.f - E(O2_FENV_FM), 63.f)) * fe;   /* (1.0.29: a negative amount takes FM away: set rp) */
         if (E(L2_FM) != 64.f || E(B_V_FM) != 64.f) {
             for (i = 0; i < 2; i++) {   /* LFO 2, the velocity: FM_IB(|d|) signed by d, |d| 63 and 64 alike */
                 float a;
@@ -4994,11 +5164,56 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                 a = fm_law(FM_IB, sy_minf(sy_absf(d), 63.f));
                 x += (d < 0.f ? -a : a) * (i ? (float)vel * (1.f / 127.f) : 0.5f * lfo2);
             }
-            if (x < 0.f) x = 0.f;
         }
+        if (x < 0.f) x = 0.f;
         b->fm_i = x < 32.f ? x : 32.f;
     }
+#ifdef INFEKTIR
+    /* the amount with what the envelope, LFO 2 and the velocity do to the index, 4 steps for 1: what a HyperSaw's sync and the FM onto a
+     * table go by, straight (MEASURED, fv, fe) */
+    const float fm_u = sy_clampf(fmamt + (fmamt >= 127.f ? 1.f : 0.f) + 4.f * (b->fm_i - vc[vi].ia), 0.f, 128.f);
+#endif
+#ifdef SY_TI_HS
+    {
+        /* A HyperSaw syncs each of its saws to that saw's own pitch: the saw runs 2^(A27 / 32) times faster (127 counting as
+         * 128: 16 times) and starts again with every cycle of the note. MEASURED (hy, sm: 24 amounts at three notes; at 32, 64,
+         * 96 a saw one, two, three octaves up, between them the note's own harmonics around that pitch; until 1.0.29 test 20
+         * the pitch alone went up). Osc 1 only with Sync (A28) on, osc 2 always. What the envelope, LFO 2 and the
+         * velocity add to or take from the FM index (FM_IA of the amount) counts here too, 4 of A27 for an index of 1, never
+         * more taken than the index has (MEASURED, fv: 54 cases of A27 and A30, within 0.5; hs4's two points among them) */
+        float up = 0.f;
+        if ((s->patch[PB + 62] | s->patch[PB + 63]) & 1) {
+            up = fm_u * (1.f / 32.f);
+        }
+        hs_setup(b, 0, s->patch[PB + 62] & 1, shape1, pw1, E(O2_SYNC) >= 0.5f ? up : 0.f, E(SUB_VOL) * (1.f / 127.f));   /* (the other bits: sy_fx.c SY_TI_RV) */
+        hs_setup(b, 1, s->patch[PB + 63] & 1, shape2, pw2, up, E(SUB_VOL) * (1.f / 127.f));
+    }
+#endif
+#ifdef SY_TI_WTL
+    if (WTL_ON(s, 1)) {                 /* osc 2 a table: no sync; the FM a sine at osc 1's phase whatever osc 1 plays, linear, both
+                                         * ways, its index straight with the amount: 22.5 at full in mode 0 (more than half of it gone with osc 1 a
+                                         * saw), 1.1 x the classic one in the others (MEASURED, fg: within 0.3 % of the energy) */
+        if (b->fm_mode == 0) b->fm_i = 0.17576f * fm_u;
+        else {                          /* (modes 1 to 3 are one: MEASURED, fv, by the cycle of a sine table: straight with the amount too,
+                                         * the complex grains twice as deep; until 1.0.29 test 20 1.1 x the classic index, right at 64 alone) */
+            const int m2 = WTL_MODEL(s, 1);
+            b->fm_i = 0.0687f * (m2 == 5 || m2 == 7 ? 2.f : 1.f) * fm_u;
+        }
+        b->fm_i /= s->tables[T_SHAPE_G][0];     /* (osc 1's sine as it plays: a peak of 1; a table as it is held: GR_FMT) */
+        if (b->fm_i < 0.f) b->fm_i = 0.f;
+    }
+#endif
     b->sync = s->patch[O2_SYNC] != 0;
+#ifdef SY_TI_HS
+    if (b->sync && b->hs[0].n) b->fm_i = 0.f;   /* (osc 1 a HyperSaw with Sync on: the amount is its own sync's, osc 2 gets no FM:
+                                         * MEASURED, oq) */
+#endif
+#ifdef SY_TI_WTL
+    if (WTL_ON(s, 1)) {
+        b->sync = 0;
+        if (b->fm_i > 0.f && !b->gr[1].model && b->gr[1].n[0] > 0.f && b->o2.wave == 2) b->gr[1].model = 2;
+    }
+#endif
     b->sync_p0 = SYNC_PH0 && b->sync ? (uint32_t)(sy_clampf(E(O2_DET), 0.f, 127.f) * 33554432.f) : 0u;
 
     /* the mix: balance, osc volume (a level up to 64, then drive), sub, noise, ring (not under the osc volume) */
@@ -5042,12 +5257,17 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
         b->sub_g = hyb_tab(HYB_RING_G, sy_clampf(E(SUB_VOL), 0.f, 127.f)) / HYB_RING_G[127] * SUB_G * ov;     /* +4.8 dB re the saw (square) */
 #ifdef SY_TI_HS
         if (b->hs[0].n) b->sub_g = 0.f; /* (a HyperSaw osc 1 has its own sub: hs_setup) */
+        else if (b->hs[1].n) b->sub_g *= b->g1 / sy_maxf(ov * hg1, 1e-9f);   /* (beside a HyperSaw osc 2 the sub goes with osc 1's share of the
+                                         * mix: gone at 127, MEASURED, sl) */
 #endif
 #ifdef SY_TI_WT
         /* (MEASURED, wx1: an osc 1 that plays a table, wavetable or formant complex, has no sub in the reference: the
          * Sub Oscillator Volume at 64 and at 127 changes nothing, to 0.0 dB in every band; ASSUMPTION the same for the
          * models between) */
         if (b->wt[0].tab) b->sub_g = 0.f;
+#endif
+#ifdef SY_TI_WTL
+        if (WTL_OSC(s) == 0) b->sub_g = 0.f;   /* (1.0.29: the same here, 245 singles; checked with a formant simple) */
 #endif
         b->sub_tri = s->pv[SUB_SHAPE] >= 0.5f ? 1.f : 0.f;      /* 0 square, 1-127 triangle (no crossfade) */
         b->sub_inc = hz_inc(s, subhz);
@@ -5057,6 +5277,10 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
         /* (MEASURED, wx1: the ring modulator of two oscillators that both play a table is 3 to 4 dB louder in the
          * reference than the two one-table products say; with one of them classic it is as here) */
         if (b->wt[0].tab && b->wt[1].tab) b->ring_g *= 1.5f;
+#endif
+#ifdef SY_TI_WTL
+        if (WTL_ON(s, 0) && WTL_ON(s, 1)) b->ring_g *= 2.f;   /* (1.0.29, MEASURED, vj: two tables' or grains' product twice as loud,
+                                         * at every volume and routing) */
 #endif
         /* CLEANER (RING_SUB, measured, black box; PROVENANCE 13): with the ring modulator on (any value from 1) the
          * reference's sub joins osc 1. (a) The sub is under osc 1's side of the balance and under the osc volume once
@@ -5092,6 +5316,11 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
             else if (nc->n_mode == 2) b->n_hpa = nc->n_hpa;
 #endif
         }
+#ifdef SY_TI_WTL
+        if (WTL_ON(s, 0)) b->g1 = -b->g1;       /* (1.0.29: a table's and a grain's wave the other way up in the mix, not in the ring
+                                         * modulator: MEASURED, rg, by the cycle beside a synced sine; heard where both sound) */
+        if (WTL_ON(s, 1)) b->g2 = -b->g2;
+#endif
         b->olp_a = bc.olp_a;
         b->olp_b = bc.olp_b;
         b->use_input = s->patch[IN_MODE] == 1;
@@ -5231,6 +5460,14 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
             filt_k(s, c2, sy_clampf(r2, 0.f, 127.f) * (1.f - 0.37f / 127.f * sy_clampf(r1, 0.f, 127.f) * w),
                            b->g2e, &b->h2e, &b->k2, &pg, FILT2_TAB);
         }
+        if (ana && s->patch[ROUTE] <= 1 && cdist < 10.f) {   /* (1.0.29) serial behind an analog filter 1: filter 2's
+                                         * resonance fades out where its cutoff meets filter 1's, none at the same one, whatever
+                                         * filter 1's resonance (MEASURED, vp: equal, one, two and five steps apart) */
+            static const float WA[6] = {1.f, 0.78f, 0.59f, 0.31f, 0.04f, 0.f};
+            const float x = 0.5f * cdist;
+            const int i = (int)x;
+            r2 = sy_clampf(r2, 0.f, 127.f) * (1.f - WA[i] - (x - (float)i) * (WA[i + 1] - WA[i]));
+        }
         if (ana) VB_CALL(lad_set)(s, b, m, vi, c1, r1, r2);   /* (wave 3: in the flash, VB_FLASH) */
     }
     routing = s->patch[ROUTE] > 3 ? 0 : s->patch[ROUTE];
@@ -5241,6 +5478,17 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
 #endif
     b->co_v6 = 0;
     b->pl_v6 = CO_V6 && s->v6 && SY_COQ(b) == 0.f;   /* (cleared below where osc 1 and 2 run on the own clock) */
+#ifdef SY_TK_PLAIN                      /* (InfeKTIr 1.0.29) the table waves, and cycles under 12 ticks (very high notes), on the
+                                         * plain oscillators (sy_voice.c): on the tick clock they went a sample at a time
+                                         * (co_rung, co_tabx), a voice up to four times as dear, the ring modulator with a
+                                         * table the most (a patch of a set: 218 % of a block for four keys). Their level
+                                         * and lines within 0.5 dB, less aliasing under a high note. So co_rung and the
+                                         * tables' code of sy_cln_osc.inc are never reached: left out */
+#define TK_TB(o) ((o)->ws != 0.f && (o)->wave >= 2 && (o)->wave <= 63 && (o)->wt)
+#define TK_SLOW(b, ni, n2) (TK_TB(&(b)->o1) || TK_TB(&(b)->o2) || (ni) < 12u || (n2) < 12.f)
+#else
+#define TK_SLOW(b, ni, n2) 0
+#endif
 #ifdef SY_TI_HS
 #define HS_ANY_(b) ((b)->hs[0].n || (b)->hs[1].n)
 #else
@@ -5248,6 +5496,8 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
 #endif
 #ifdef SY_TI_WT
 #define HS_ANY(b) (HS_ANY_(b) || (b)->wt[0].tab || (b)->wt[1].tab)   /* (a HyperSaw or a wavetable oscillator) */
+#elif defined(SY_TI_WTL)
+#define HS_ANY(b) (HS_ANY_(b) || (b)->gr[0].model || (b)->gr[1].model)
 #else
 #define HS_ANY(b) HS_ANY_(b)
 #endif
@@ -5283,7 +5533,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                                          * number of the phase's last bit, under a P-th of a cycle) */
             b->tk_r = rate / (2.f * s->fs);
             b->tk_inc2 = (uint32_t)sy_minf(4294967040.f, hz2 / rate * 4294967296.f);
-            if (b->tk_r < 1.f) {
+            if (b->tk_r < 1.f && !TK_SLOW(b, ni, rate / sy_maxf(hz2, 0.01f))) {
                 b->tk = 1;
                 b->pl_v6 = 0;
                 {   /* the pulse's width in whole ticks, its fraction of a tick kept for the edge's tick (measured:
@@ -5382,12 +5632,14 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
             b->sat_a7 = G7[k] + f * (G7[k + 1] - G7[k]);
             b->sat_b7 = M7[k] + f * (M7[k + 1] - M7[k]);
         }
+#ifndef INFEKTIR                         /* (InfeKTIr: sat_pick, after the voices' control) */
         if (t >= 1 && t <= 4 && !CTL_PAR && (s->sat_type_built != t || s->sat_drive_built != drv)) {   /* (CTL_PAR:
                                          * built after, by sy_render) */
             SY_FAR(sy_sat_build)(s, t, drv);
             s->sat_type_built = (uint8_t)t;
             s->sat_drive_built = drv;
         }
+#endif
         /* sat.json static_curve: the digital type's height, the shaper's period and height, the bit steps */
         /* (the shaper's period: type 6's own, below; read by type 6 only) */
         b->sat_b = t == 5 ? (dv < 96.f ? 0.122f - 0.043f * (dv - 64.f) / 32.f : 0.079f - 0.001f * (dv - 96.f) / 31.f)
@@ -5566,7 +5818,7 @@ static SY_LATE void fx_tail(sy_synth *s)   /* (in the flash: once a block, after
         int d, b;
         if (i < 9) { src[i] = s->patch[PB + SLOT[i][0]]; d = s->patch[PB + SLOT[i][1]]; amt[i] = s->pv[PB + SLOT[i][2]]; }
         else { src[i] = (uint8_t)(i + 12); d = s->patch[i == 9 ? B_L1_DEST : B_L2_DEST]; amt[i] = s->pv[i == 9 ? B_L1_AMT : B_L2_AMT]; }
-        b = d > 0 && d < 120 ? DEST[d] : 0;
+        b = d > 0 && d < 123 ? DEST[d] : 0;
         by[i] = (uint8_t)(!src[i] ? 0 : b == PB + 99 ? SY_FXN + 1 : b == B_OUT2 ? SY_FXN + 2
                           : SY_FAR(sy_fx_slot)(b));   /* (its place in fxm + 1; 0: not the effects') */
         if (by[i] && src[i] >= 21 && src[i] <= 23) lfo |= 1 << (src[i] - 21);
@@ -5663,6 +5915,9 @@ static void static_block(sy_synth *s, sy_vblk_t *b, float *m, float *l, float *r
     v->aenv.stage = 3; v->aenv.lvl = v->aenv.prev = 1.f;
     v->fenv.stage = 3; v->fenv.lvl = v->fenv.prev = 0.f;
     SY_FAR(voice_block)(s, v, b, m, 0);
+#ifdef INFEKTIR
+    SY_FAR(sat_tab)(s, v, b->sat_w); SY_FAR(sat_use)(s, b);
+#endif
     v->aenv.stage = 3; v->aenv.lvl = 1.f;
     b->use_input = 1;
     b->in_g /= 0.607f;                              /* (the mode-1 loss does not apply here) */
@@ -5995,6 +6250,88 @@ static uint8_t out_zero;                /* the last block's output: zeros, known
 #define FX_STEP(s, l, r) ((void)0)
 #define FX_END(s, l, r) ((void)0)
 #endif
+/* (InfeKTIr 1.0.29, synth.h sy_song_off) a song row's amounts: added to the patch's bytes and their values after the
+ * block's events and smoothing (sy_part_head.inc), taken off again at the block's end, so knobs, SAVE and the panel see
+ * the patch alone */
+SY_COLD __attribute__((noinline)) static int sg_byte(const sy_synth *s, int t)
+{
+    static const uint8_t B[SY_SG_PTH + 1] = {0, CUT1, RESO1, FENV1, AE_A, AE_D, AE_R, PATCH_VOL, PAN, 0, O1_SHAPE, O2_FM, L1_RATE, 113, 0, PB + 101, 0};
+    if (t < 0 || t > SY_SG_PTH) return 0;
+#ifdef SY_TI_WTL
+    if (t == SY_SG_SHP && WTL_OSC(s) == 1) return O2_SHAPE;
+#endif
+#ifdef SY_TI_TD
+    if (t == SY_SG_DLY && (s->patch[PB + 62] & 64)) return 116;   /* (the tape delay's send) */
+#endif
+    if (t == SY_SG_REV) {
+        if (s->patch[112] >= 2 && s->patch[112] <= 4) return 113;
+        return s->patch[PB + 62] >> 1 & 3 ? PB + 28 : 0;
+    }
+    return B[t];
+}
+SY_COLD __attribute__((noinline)) static void sg_in(sy_synth *s)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        const float d = (float)s->sg_d[i];
+        float c = s->sg_c[i];
+        int b, v;
+        s->sg_b[i] = 0;
+        if (!s->sg_t[i]) continue;
+        if (c != d) {                    /* (the slide: a step a block, the amount itself at its end) */
+            const float st = s->sg_s[i];
+            c += st;
+            if (st >= 0.f ? c >= d : c <= d) c = d;
+            s->sg_c[i] = c;
+        }
+        if (c == 0.f && s->sg_d[i] == 0) { s->sg_t[i] = 0; continue; }
+        if (!(b = sg_byte(s, s->sg_t[i]))) continue;
+        s->sg_b[i] = (uint8_t)b;
+        s->sg_p[i] = s->patch[b];
+        s->sg_v[i] = s->pv[b];
+        v = s->patch[b] + (int)(c < 0.f ? c - 0.5f : c + 0.5f);
+        s->patch[b] = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+        s->pv[b] = sy_clampf(s->pv[b] + c, 0.f, 127.f);
+    }
+}
+SY_COLD __attribute__((noinline)) static void sg_out(sy_synth *s)
+{
+    int i, on = 0;
+    for (i = 3; i >= 0; i--) {
+        if (s->sg_b[i]) { s->patch[s->sg_b[i]] = s->sg_p[i]; s->pv[s->sg_b[i]] = s->sg_v[i]; }
+        on |= s->sg_t[i];
+    }
+    s->sg_on = (uint8_t)(on != 0);
+}
+SY_COLD void sy_song_off(sy_synth *s, const uint8_t *t, const int8_t *d, uint32_t n)   /* between two blocks */
+{
+    int i, j, on = 0, w[4] = {0, 0, 0, 0}, mine = 0;
+    for (j = 0; j < 2; j++) {
+        int k = -1;
+        if (!t[j]) continue;
+        for (i = 0; i < 4; i++) if (s->sg_t[i] == t[j]) k = i;
+        if (k < 0 && d[j]) {
+            for (i = 0; i < 4; i++) if (!s->sg_t[i]) k = i;
+            if (k < 0) for (i = 0; i < 4; i++) if (!(mine >> i & 1) && s->sg_t[i] != t[!j]) k = i;   /* (all on their way: one cut short) */
+            if (k < 0) continue;
+            s->sg_t[k] = t[j];
+            s->sg_d[k] = 0;
+            s->sg_c[k] = 0.f;
+        }
+        if (k < 0) continue;
+        mine |= 1 << k;
+        w[k] += d[j];
+    }
+    for (i = 0; i < 4; i++) {
+        if (!s->sg_t[i]) continue;
+        on = 1;
+        if (w[i] == s->sg_d[i]) continue;   /* (there, or still on its way there) */
+        s->sg_d[i] = (int8_t)(w[i] < -127 ? -127 : w[i] > 127 ? 127 : w[i]);
+        s->sg_s[i] = ((float)s->sg_d[i] - s->sg_c[i]) / (float)(n ? n : 1u);
+        s->fx_wake = 1;
+    }
+    s->sg_on = (uint8_t)on;
+}
 void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const float *in_r)
 {
     SY_WORK_ATTR static float m[256];    /* (all 0 between blocks: voice_block clears the slots it touched) */
@@ -6055,6 +6392,13 @@ void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const
         if (!two) ctl_n0 = nc;
         for (j = 0; j < ctl_n0; j++) SY_FAR(ctl_one)(s, ctl_idx[j], m, newest);
         if (two && cpu2_wait() != 0) SY_FAR(ctl_job)(0u);   /* (it was given up: its half here) */
+#ifdef INFEKTIR
+        ctl_par = 0;
+        if (s->patch[SAT_TYPE] >= 1 && s->patch[SAT_TYPE] <= 4) {
+            for (j = 0; j < nc; j++) SY_FAR(sat_tab)(s, &s->v[ctl_idx[j]], job_b[ctl_idx[j]].sat_w);
+            for (j = 0; j < nc; j++) SY_FAR(sat_use)(s, &job_b[ctl_idx[j]]);
+        }
+#else
         if (ctl_par) {                   /* the saturation's table, as the last voice in the order built it */
             int t = s->patch[SAT_TYPE];
             ctl_par = 0;
@@ -6070,6 +6414,7 @@ void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const
                     }
                 }
         }
+#endif
         for (j = 0; j < nc; j++) {
             sy_voice_t *v = &s->v[ctl_idx[j]];
             if (v->on || v->aenv.prev > 0.f) job_idx[nv++] = ctl_idx[j];
@@ -6121,6 +6466,9 @@ void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const
         sy_voice_t *v = &s->v[i];
         if (!v->on) continue;
         SY_FAR(voice_block)(s, v, &b, m, i == newest);
+#ifdef INFEKTIR
+        SY_FAR(sat_tab)(s, v, b.sat_w); SY_FAR(sat_use)(s, &b);
+#endif
         if (ARP_KEEP_PREV) {                /* (a short history of the phases, for the arp's hand-over) */
             uint32_t *h = v->hph[s->block & 3];
             h[0] = v->ph1; h[1] = v->ph2; h[2] = v->ph3; h[3] = v->phs;
@@ -6178,6 +6526,7 @@ void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const
 #if DET_WANDER
     SY_FAR(dw_tick)(s);                 /* CLEANER: the detune's wanders (the next block's) */
 #endif
+    if (s->sg_on) SY_FAR(sg_out)(s);
     s->block++;
     (void)na;
     PROF(6);
@@ -6282,6 +6631,7 @@ static void part_post2(sy_synth *s)     /* (as sy_render's end) */
 #if DET_WANDER
     SY_FAR(dw_tick)(s);
 #endif
+    if (s->sg_on) SY_FAR(sg_out)(s);
     s->block++;
 }
 /* part B at rest (multi.md 6a): while B has no voice, no input route and no patch change, and had none the block
@@ -6571,6 +6921,11 @@ static void render2(sy_multi_t *mm, float *out_l, float *out_r, const float *in_
         if (!two) ctl_n0 = nc;
         for (j = 0; j < ctl_n0; j++) SY_FAR(ctl2_one)(ctl_idx[j], m);
         if (two && cpu2_wait() != 0) SY_FAR(ctl2_job)(0u);
+#ifdef INFEKTIR
+        ctl_par = 0;
+        for (j = 0; j < nc; j++) SY_FAR(sat_tab)(P[MX_PART(ctl_idx[j])], &mm->sh->v[ctl_idx[j]], job_b[ctl_idx[j]].sat_w);
+        for (j = 0; j < nc; j++) SY_FAR(sat_use)(P[MX_PART(ctl_idx[j])], &job_b[ctl_idx[j]]);
+#else
         if (ctl_par) {                  /* each part's saturation table, as its last voice in the order built it */
             ctl_par = 0;
             for (k = 0; k < 2; k++) {
@@ -6590,6 +6945,7 @@ static void render2(sy_multi_t *mm, float *out_l, float *out_r, const float *in_
                     }
             }
         }
+#endif
         for (j = 0; j < nc; j++) {
             sy_voice_t *v = &mm->sh->v[ctl_idx[j]];
             if (v->on || v->aenv.prev > 0.f) job_idx[nv++] = ctl_idx[j];
@@ -6654,6 +7010,9 @@ static void render2(sy_multi_t *mm, float *out_l, float *out_r, const float *in_
             sy_voice_t *v = &s->v[i];
             if (!v->on) continue;
             SY_FAR(voice_block)(s, v, &b, m, i == newest[k]);
+#ifdef INFEKTIR
+            SY_FAR(sat_tab)(s, v, b.sat_w); SY_FAR(sat_use)(s, &b);
+#endif
             if (ARP_KEEP_PREV) {
                 uint32_t *h = v->hph[s->block & 3];
                 h[0] = v->ph1; h[1] = v->ph2; h[2] = v->ph3; h[3] = v->phs;

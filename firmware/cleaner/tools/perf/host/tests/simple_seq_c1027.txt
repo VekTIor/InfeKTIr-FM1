@@ -182,6 +182,9 @@ wait 100
 viewis 11
 tap SEQ
 wait 100
+viewis 11
+tap SEQ
+wait 100
 viewis 0
 echo == two parts: A, B, HOME; both play (part B's pattern OFF until its first key)
 mxmode 1
@@ -204,6 +207,9 @@ tap PLAY
 wait 100
 qrun 0 0
 qrun 1 0
+tap SEQ
+wait 100
+viewis 11
 tap SEQ
 wait 100
 viewis 11

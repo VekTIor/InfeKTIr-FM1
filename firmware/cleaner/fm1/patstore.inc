@@ -145,8 +145,70 @@ static UI_LATE int sg_unpack(sg_song_t *q, const uint8_t *r)     /* 1: a song wi
         q->r[i].a = (uint8_t)((v & 127u) <= SQ_PATS ? v & 127u : 0u);
         q->r[i].b = (uint8_t)((v >> 7 & 127u) <= SQ_PATS ? v >> 7 & 127u : 0u);
         q->r[i].t = (uint8_t)((v >> 14 & 7u) + 1u);
+        for (k = 0; k < 4u; k++) q->r[i].x[k] = 0;
+        q->r[i].g = 0;
     }
     return 1;
+}
+/* (InfeKTIr 1.0.29) a song's settings, A 1, A 2, B 1, B 2 a row: 0 none; 1 + (type - 1) * 127 + amount + 63 (the types SY_SG_*
+ * up to DIST, amounts -63 .. 63); from SGX_P a patch slot (PTH). 12 bits each, a song's rows 1-8 and 9-16 two halves of
+ * SGX_H bytes, in room the store had free: songs 1-11 before PT_LOFF, 12-15 behind the patterns of sectors 0-3, song 16's
+ * halves behind those of 0 and 1. The songs' own records stay as 1.0.27 wrote them */
+#define SGX_NT 15u
+#define SGX_P (1u + SGX_NT * 127u)
+#define SGX_NP 512u
+#define SGX_H 48u
+#define SGX_G (PT_PER * PT_REC + 3u * SGX_H)   /* the rows' slides, 4 bits each: song k's 8 bytes in sector k & 3, behind the halves */
+_Static_assert((SQ_PATS - PT_PER * PT_LL) * PT_REC + 22u * SGX_H <= PT_LOFF && SGX_G + 4u * 8u <= BK_PAY
+               && SGX_P + SGX_NP <= 4096u && SG_N == 16u && SG_ROWS == 16u && PT_LL == 4u, "the songs' settings");
+static UI_LATE uint32_t sgx_at(uint32_t k, uint32_t h, uint32_t *off)   /* half h of song k: its sector */
+{
+    if (k < 11u) { *off = (SQ_PATS - PT_PER * PT_LL) * PT_REC + (2u * k + h) * SGX_H; return PT_LL; }
+    if (k < 15u) { *off = PT_PER * PT_REC + h * SGX_H; return k - 11u; }
+    *off = PT_PER * PT_REC + 2u * SGX_H;
+    return h;
+}
+static UI_LATE void sgx_get(uint32_t k, sg_song_t *q)
+{
+    uint8_t r[SGX_H];
+    uint32_t h, i, off;
+    for (h = 0; h < 2u; h++) {
+        const uint32_t l = sgx_at(k, h, &off);
+        const int e = bk_read(l, off, r, SGX_H);
+        for (i = 0; i < 32u; i++) {
+            const uint32_t p = i * 3u / 2u, v = i & 1u ? (uint32_t)r[p] >> 4 | (uint32_t)r[p + 1u] << 4 : r[p] | (r[p + 1u] & 15u) << 8;
+            q->r[8u * h + i / 4u].x[i & 3u] = (uint16_t)(!e && v < SGX_P + SGX_NP && 8u * h + i / 4u < q->n ? v : 0u);
+        }
+    }
+    {
+        const int e = bk_read(k & 3u, SGX_G + (k >> 2) * 8u, r, 8u);
+        for (i = 0; i < SG_ROWS; i++) q->r[i].g = (uint8_t)(!e && i < q->n ? r[i / 2u] >> (i & 1u) * 4u & 7u : 0u);
+    }
+}
+static UI_LATE int sgx_put(uint32_t k, const sg_song_t *q)   /* staged (the song's record after it, pt_song_put, writes): 0 = done */
+{
+    uint8_t r[SGX_H], o[SGX_H];
+    uint32_t h, i, off, d;
+    int e;
+    for (h = 0; h < 2u; h++) {
+        const uint32_t l = sgx_at(k, h, &off);
+        for (i = 0; i < SGX_H; i++) r[i] = 0;
+        for (i = 0; i < 32u; i++) {
+            const uint32_t p = i * 3u / 2u, w = 8u * h + i / 4u, v = w < q->n ? q->r[w].x[i & 3u] : 0u;
+            if (i & 1u) { r[p] |= (uint8_t)(v << 4); r[p + 1u] = (uint8_t)(v >> 4); }
+            else { r[p] = (uint8_t)v; r[p + 1u] = (uint8_t)(v >> 8); }
+        }
+        d = bk_read(l, off, o, SGX_H) != 0;
+        for (i = 0; i < SGX_H; i++) d |= (uint32_t)(r[i] ^ o[i]);
+        if (d && (e = bk_stage(l, off, r, SGX_H)) != 0) return e;   /* (as stored: nothing written) */
+    }
+    for (i = 0; i < 8u; i++) r[i] = 0;
+    for (i = 0; i < q->n && i < SG_ROWS; i++) r[i / 2u] |= (uint8_t)((q->r[i].g & 7u) << (i & 1u) * 4u);
+    off = SGX_G + (k >> 2) * 8u;
+    d = bk_read(k & 3u, off, o, 8u) != 0;
+    for (i = 0; i < 8u; i++) d |= (uint32_t)(r[i] ^ o[i]);
+    if (d && (e = bk_stage(k & 3u, off, r, 8u)) != 0) return e;
+    return 0;
 }
 static UI_LATE int pt_flush(void) { return bk_flush(); }
 static UI_LATE int pt_old(uint32_t n, sq_pat_t *q);   /* the pattern n of before 1.0.27: 1 = there */

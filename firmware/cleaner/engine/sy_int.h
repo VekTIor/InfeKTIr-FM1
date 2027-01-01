@@ -51,7 +51,8 @@ typedef struct {
     float ws, wsaw, c;                  /* sine/wave weight, saw weight, second saw's weight */
     uint32_t d;                         /* second saw's offset (pulse width) */
     int wave;                           /* 0 sine, 1 triangle, 2-63 table, 64 narrow pulse */
-    const float *wt;                    /* the table level for this pitch */
+    const float *wt;                    /* the table level for this pitch, wn its points */
+    float wn;
 #ifdef SY_TI_WTL
     const float *wt2;                   /* (SY_TI_WTL) the second frame's table level, or 0; wx its share */
     float wx;
@@ -159,12 +160,24 @@ typedef struct {
         float ga;                       /* (5, 7) the faster grain's level: 0 once its wave is above half the rate */
     } wt[2];
 #endif
+#ifdef SY_TI_WTL
+    struct {                            /* (1.0.29) an oscillator that plays grains of a table (sy_voice.c gr_run) */
+        const uint8_t *ea[2], *eb[2];   /* those levels' jumps (synth.h SY_WF_ED), or 0 */
+        const float *a[2], *b[2];       /* the wave's level for the first grain and the second (5, 7), its frame and the next (or 0) */
+        float n[2], rho[2], off[2], g[2];   /* its points, its cycles a period, its drift a block (Local Detune), its level */
+        uint8_t ld, tab;                /* (Local Detune on; the oscillator plays a table, grains or not) */
+        float dc;                       /* its sound's constant as a modulator (sy_waves.c ROM_DC), as its samples */
+        float wx;                       /* the next frame's share */
+        uint8_t model;                  /* 3 wave PWM, 4 / 5 grain simple / complex, 6 / 7 formant simple / complex; 2 the wave itself (osc 2 under FM); 0: no grains */
+    } gr[2];
+#endif
 #ifdef SY_TI_HS
     struct {
         uint8_t n;                      /* saws this block (0: the oscillator is not a HyperSaw) */
         float a[SY_HS_N];               /* each saw's level (the newest fades in with the density) */
         uint32_t inc[SY_HS_N];          /* each saw's phase step */
         float wg, sg;                   /* the saws' and their subs' share (the Sub Oscillator Volume: hs_setup) */
+        float r;                        /* every saw synced to its own phase, this many times faster (1: plain) */
     } hs[2];
 #endif
 } sy_vblk_t;
@@ -280,20 +293,19 @@ static inline __attribute__((always_inline)) void *sy_far(void *p) { void *volat
 void sy_voice_render_w(sy_synth *s, sy_voice_t *v, const sy_vblk_t *b, float *out_l, float *out_r, const float *in, int core);
 void sy_sat_build(sy_synth *s, int type, float drive);
 void sy_waves_build(sy_wtab_t *w, int id);
+int sy_rom_table(int t, int *n);        /* (1.0.29) one of the image's 100 tables: its first frame's wave id, its frames */
 #define SY_WT_LVL(l) ((l) ? 128 >> (l) : 127)    /* a table's frame of 127 harmonics (1.0.16): 127, 64, 32, 16, 8, 4, 2 a
                                          * level (sy_waves_build, w->hi). Read by a straight line, harmonic n of a
                                          * 256-point table has an image at 256 - n, a harmonic of the note as well */
 #ifdef SY_TI_WTL
-void sy_waves_job(sy_wtab_t *w, const void *owner, int id, int xk);
+int sy_rom_which(int id);
+float sy_wave_dc(int t);                /* table t's constant, a sine's peak 1 */
+void sy_waves_job(sy_wtab_t *w, int q, const void *owner, int id);   /* (its frame q) */
 int sy_waves_job_step(void);
 int sy_waves_job_owner(const void *owner);
 int sy_waves_job_busy(void);
 void sy_waves_job_cancel(const void *owner);
 void sy_waves_job_forget(void);
-#define SY_WM_TOP 96                    /* a model's wave: its harmonics at level 0 (sy_waves.c), */
-#define SY_WM_LVL(l) ((l) ? 128 >> (l) : SY_WM_TOP)   /* and at each level: 96, 64, 32, 16, 8, 4, 2 */
-#define SY_WM_HZ0 138.f                 /* level 0 up to this pitch: a harmonic n of a 256-point table read by a straight line
-                                         * has an image at 256 - n, 9 dB under it at 96: under half the rate so far */
 #endif
 void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const float *mr);
 void sy_fx_reset(sy_synth *s);

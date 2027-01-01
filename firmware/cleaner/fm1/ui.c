@@ -317,7 +317,7 @@ static const char *const EN_TFB[] = {"OFF", "RING MOD", "FREQ SHF", "VOWEL", "CO
     "HP VAR", "BP VAR", 0};
 static const char *const EN_TPO[] = {"0", "1", "2", "3", "4", "5", "6", 0};
 static const char *const EN_TCH[] = {"ANALOG", "VINT 1", "VINT 2", "VINT 3", "PAD", "LEAD", "BASS", "WIDENER", "CABINET", 0};
-static const char *const EN_TCY[] = {"CLASSIC", "HYPER", "AIR", "VIBRATO", "ROTARY", 0};
+static const char *const EN_TCY[] = {"CLASSIC", "VINTAGE", "HYPER", "AIR", "VIBRATO", "ROTARY", 0};
 static const char *const EN_TOM[] = {"CLASSIC", "HYPER", "TABLE", 0};
 #endif
 static const char *const *const U_EN[] = {EN_ROUTE, EN_LFOSH, EN_DLYMODE, EN_ARP, EN_FILT, EN_SAT, EN_CLOCK, EN_MXSRC,
@@ -800,12 +800,12 @@ static UI_LATE uint32_t rt_byte(const u_param_t *p, uint32_t i)   /* the list's 
     return i >= n ? SHX_VD + i - n : i;
 }
 /* (1.19.37) the destinations that do nothing, hidden in their lists: the matrix's (LFO 1's and 2's DEST share it) "--"
- * entries, numbers the engine maps to no byte (synth.c DEST: 0, none in the reference: 59-61, 82-87, 89, 100, 101,
- * 114-116, 120-127), LFO 3's 3-6 (moves neither pitch, measured in 1.19.20). A turn steps over them, the value list
+ * entries, numbers the engine maps to no byte (synth.c DEST: 0, none in the reference: 59-61, 82-87, 89, 100,
+ * 114-116, 127), LFO 3's 3-6 (moves neither pitch, measured in 1.19.20). A turn steps over them, the value list
  * leaves them out; a patch that holds one keeps it (loads, plays, saves as it is: shown "--", in its list one "--"
  * line where it is, while it is the value). Host check rthid: these are the lists' "--" entries */
 static uint32_t p_max(const u_param_t *p);
-static const uint32_t MXD_HID[4] = {0u, 0x38000000u, 0x02FC0000u, 0xFF1C0030u};
+static const uint32_t MXD_HID[4] = {0u, 0x38000000u, 0x02FC0000u, 0x801C0010u};
 #define L3D_HID 0x78u                    /* (LFO 3's DEST 3-6) */
 static UI_LATE int rt_hid(const u_param_t *p, uint32_t i)   /* the list's place i hidden */
 {
@@ -1997,8 +1997,9 @@ static void draw_entry(const char *w, int on, int32_t y0)
  * panel's list's; 72 .. 81 the velocity amounts (B 47-50, 54-57, 60, 61), 88 the oscillators' init phase, 90 the
  * ring modulator, 91 the noise colour, 92 the effects' colour, 93 / 94 the boost and its tune, 95 the distortion's
  * intensity, 96 the input ring modulator (B 99), 97-99 osc 3's volume, semitone, detune, 102-107 the phaser's, 109
- * the delay's shape, 113 the dry level, 117-119 the EQ's mid band; "--" none in the reference (59-61, 82-87, 89, 100,
- * 101, 114-116, 120-127); an empty one repeats another (MX_DUP: 108 the delay's rate, 110 the colour, 111 its time,
+ * the delay's shape, 113 the dry level, 117-119 the EQ's mid band; 101 the balance by twice the amount,
+ * 120-122 the filter bank's, 123-126 the grains' (1.0.29); "--" none (59-61, 82-87, 89, 100,
+ * 114-116, 127); an empty one repeats another (MX_DUP: 108 the delay's rate, 110 the colour, 111 its time,
  * 112 its feedback). From 72 on the knob shows the short name too (value_text) */
 static const char MX_SHORT[] = "OFF\0VOL\0VOL 2\0PAN\0TRANSP\0PORTA\0OSC1 SHP\0OSC1 PW\0OSC1 WAV\0PITCH 1\0OSC1 KF\0"
     "OSC2 SHP\0OSC2 PW\0OSC2 WAV\0PITCH 2\0DETUNE\0FM\0FE>PITCH\0FE>FM\0OSC2 KF\0OSC BAL\0SUB\0OSC VOL\0NOISE\0"
@@ -2008,8 +2009,8 @@ static const char MX_SHORT[] = "OFF\0VOL\0VOL 2\0PAN\0TRANSP\0PORTA\0OSC1 SHP\0O
     "CHO MIX\0CHO RATE\0CHO DPT\0CHO DLY\0CHO FB\0FX SEND\0DLY TIME\0DLY FB\0DLY RATE\0DLY DPT\0"
     "V>SHP 1\0V>SHP 2\0V>PW\0V>FM\0V>FENV 1\0V>FENV 2\0V>RES 1\0V>RES 2\0V>AMP\0V>PAN\0"   /* 72-81 */
     "--\0--\0--\0--\0--\0--\0OSC PH\0--\0RING\0N COLOR\0FX COL\0BOOST\0BST TUNE\0DIST INT\0IN RING\0"   /* 82-96 */
-    "O3 VOL\0O3 SEMI\0O3 DET\0--\0--\0PH MIX\0PH RATE\0PH DPT\0PH FREQ\0PH FB\0PH SPRD\0"   /* 97-107 */
-    "\0DLY SHP\0\0\0\0DRY\0--\0--\0--\0MID GAIN\0MID FREQ\0MID Q\0--\0--\0--\0--\0--\0--\0--\0--";   /* 108-127 */
+    "O3 VOL\0O3 SEMI\0O3 DET\0--\0BAL X2\0PH MIX\0PH RATE\0PH DPT\0PH FREQ\0PH FB\0PH SPRD\0"   /* 97-107 */
+    "\0DLY SHP\0\0\0\0DRY\0--\0--\0--\0MID GAIN\0MID FREQ\0MID Q\0FB FREQ\0FB RES\0FB SHAPE\0FORM 1\0FORM 2\0SPREAD 1\0SPREAD 2\0--";   /* 108-127 */
 static const uint8_t MX_DUP[][2] = {{108, 70}, {110, 92}, {111, 68}, {112, 69}};   /* (the same byte as another) */
 static UI_LATE void mx_short(uint32_t d, char *s)   /* destination code d's short name into s */
 {

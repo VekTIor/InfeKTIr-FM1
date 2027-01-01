@@ -5,8 +5,8 @@
 window.s3AppPart = (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  let node = null, ac = null, nextId = 1, file = [], tables = null, room = 0, wrote = new Map();
-  const waiting = new Map(), DIR = 375;
+  let node = null, ac = null, nextId = 1, file = [];
+  const waiting = new Map();
   const sx = (frames) => new Promise((res) => {
     const id = nextId++;
     waiting.set(id, res);
@@ -14,44 +14,7 @@ window.s3AppPart = (() => {
   });
   const say = (t) => { $("live-note").textContent = t; };
   BK.setTiCaps({ fb: 1, tape: 1, rv: 1, wtl: 1 });
-  async function pack() {                   // the example set: beside this page, else the site's
-    if (tables) return tables;
-    for (const u of [...(/^https?:$/.test(location.protocol) ? ["wavetables/example.json"] : []), "https://vektior.github.io/InfeKTIr-FM1/wavetables/example.json"]) {
-      try { const r = await fetch(u); if (r.ok) { const p = await r.json(); if (p && p.t) return (tables = p.t); } } catch (_) { /* the next */ }
-    }
-    return null;
-  }
-  // table t's frames into the emulator's frame store, once -> { base, n }, or null
-  async function table(t) {
-    if (wrote.has(t)) return wrote.get(t);
-    const T = await pack(), e = T && T[t];
-    if (!e) return null;
-    const z = Uint8Array.from(atob(e.b64), (c) => c.charCodeAt(0));
-    const s = new Int16Array(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
-    const n = Math.max(2, Math.min(16, e.n)), out = [];
-    if (room + n > DIR) { room = 0; wrote = new Map(); }        // (full: from the start again)
-    for (let j = 0; j < n; j++) {
-      const k = Math.round(j * (e.n - 1) / (n - 1)), fi = room + j;
-      let rec;
-      try { rec = LIVE_REC(LIVE_WV.harmonics(Array.from(s.subarray(k * e.len, (k + 1) * e.len), (v) => v / 32768), 127), e.peak); }
-      catch (_) { rec = new Uint8Array(140); rec[11] = 0xC8; }
-      const b = [3, fi >> 7, fi & 127, ...LIVE_WV.pack7(Array.from(rec))];
-      out.push([0xF0, 0x7D, 0x49, 0x58, ...b, b.reduce((x, y) => x + y, 0) & 127, 0xF7]);
-    }
-    out.push(BK.tixFrame(null, 0x7E, 0));                       // (the store writes them)
-    await sx(out);
-    const v = { base: room, n };
-    wrote.set(t, v); room += n;
-    return v;
-  }
-  function pointed(s, v) {                  // the single's bytes on its table's frames (the web page's wtlData)
-    const o = Uint8Array.from(s.data), id = 64 + v.base;
-    if (s.wtlo) { o[191] |= 64; o[24] = id & 127; o[152] = v.n | (id >> 7) << 5; }
-    else { o[190] |= 32; o[19] = id & 127; o[151] = v.n | (id >> 7) << 5; }
-    o[128 + (s.wtlo ? 23 : 24)] = s.wtlm >= 3 && s.wtlm <= 7 ? s.wtlm : 0;
-    if (s.wtlm >= 4 && s.wtlm <= 7) o[s.wtlo ? 23 : 18] = s.wtls;
-    return o;
-  }
+  // (1.0.29: the 100 tables are in the firmware: nothing is fetched or sent any more, BK.wtlRom points a single at them)
   // part B's sound for a demo that has one (b: a single), else the one part alone
   const nap = (ms) => new Promise((r) => setTimeout(r, ms)), two = (o) => node.port.postMessage({ type: "app", cmd: "multi", ...o });
   let multi = false;
@@ -68,11 +31,7 @@ window.s3AppPart = (() => {
     if (!node || !s) return;
     await second(b);
     let data = s.data, note = about || "";
-    if (s.wtl != null) {
-      say(`${name}: loading its wavetable …`);
-      const v = await table(s.wtl);
-      if (v) data = pointed(s, v); else note += " Its wavetable could not be loaded (offline?): it plays the classic oscillator.";
-    }
+    data = BK.wtlRom(s);
     const f = [BK.buildSingle(data, 0x40, 0)];
     if (s.x && !BK.isDefaultExt(s.x)) f.push(BK.buildExt(s.x, 0x40, 0));
     f.push(BK.tixFrame(s.tix, 0x7F, 0));

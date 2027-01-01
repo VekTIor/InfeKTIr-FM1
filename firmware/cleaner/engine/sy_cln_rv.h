@@ -36,6 +36,7 @@
                                          * 1-4 W GLIDE ^ 5, 1.18C47: 0 its default), 7 SWELL */
 #endif
 
+void hyb_rv_kind(int ti);              /* (1.0.29) 1: the bigger model's reverb, 0 the classic one */
 int hyb_rv_run(float *ring, const uint8_t *patch, int mode, float *l, float *r, float dry, float wet, float gin);
 /* (1.18C39) the float ring's rest (sy_cln_rv.c RVF_GATE): while the reverb's input is silent it
  * asks for the part's output peak of the block (after the phaser, the EQ and the boost: sy_fx_render's end) */

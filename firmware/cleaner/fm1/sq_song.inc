@@ -13,6 +13,9 @@ static struct {
     uint8_t row, nrow, pb, disc, lazy, on;      /* the row playing, the next; part B's patch to load; a change to be dropped: asked */
     uint16_t pbn;
     uint32_t disc_t;
+    uint8_t pg, wait, ph;                /* (1.0.29) the page shown (0, 1); PLAY waits for a patch; the parts with a patch of the song's */
+    uint16_t lp[2], hp[2];               /* a row's patch still to load; the parts' own from before PLAY: their number, */
+    uint8_t hs[2][SH_LEN], hx[2], hd[2]; /* their bytes with the edits */
 } sg PLAT_POOL;
 #define SG_TWO (set.mx_mode != SY_M_SINGLE)
 #define SG_TWO_V (SG_TWO || (sg.lazy && sg.s.two))       /* (as shown: a song not played yet has its own mode) */
@@ -39,6 +42,9 @@ static UI_LATE uint32_t sg_len(const sq_pat_t *a, const sq_pat_t *b)     /* a ro
                    y = sq_silent(b) ? 0u : SQ_STEPS(b->lc) * 8u << CK_SH(b->div), m = x > y ? x : y;
     return m ? m : 512u;                 /* (nothing in it: a bar of rest) */
 }
+static UI_LATE int sg_row(void);
+enum { SG_ROWK = 20, SG_A, SG_B, SG_T, SG_MOVE, SG_VA, SG_VB, SG_SONG, SG_X, SG_SL = SG_X + 8 };   /* (SG_X: the four settings, then their types) */
+#include "sq_song2.inc"
 static UI_LATE void sg_next(void)        /* the next row's patterns ready for the line */
 {
     const int32_t r = sg_after(sg.row + 1u);
@@ -48,6 +54,7 @@ static UI_LATE void sg_next(void)        /* the next row's patterns ready for th
     sg_get(sg.s.r[r].a, &sg_nx[0]);
     sg_get(SG_TWO ? sg.s.r[r].b : 0u, &sg_nx[1]);
     sg_rt.nlen = sg_len(&sg_nx[0], &sg_nx[1]) * sg.s.r[r].t;
+    sg_fxrow(1, (uint32_t)r, sg_rt.nlen);
     RING_PUBLISH();
     sg_rt.rdy = 1;
 }
@@ -67,6 +74,9 @@ static UI_LATE void sg_over(void)        /* the song has stopped: a part without
     const uint8_t m = sq_mi;
     sg_rt.run = sg_rt.rdy = 0;
     ln_mute = 0;
+    sg_st.on = 0;
+    sg.lp[0] = sg.lp[1] = SG_NOP;
+    sg_fxnow(0);
     if (set.sq_pat == set.sqb_pat) {
         if (set.sqb_pad & SQ_DISARM) set.sqb_pat = (uint8_t)((set.sq_pat + 1u) % SQ_PATS);
         else set.sq_pat = (uint8_t)((set.sqb_pat + 1u) % SQ_PATS);
@@ -78,13 +88,26 @@ static UI_LATE void sg_over(void)        /* the song has stopped: a part without
     sq_mi = m;
     ui.d_lcd = 1;
 }
+static UI_LATE void sg_start(void);
+static UI_LATE void sg_start2(void);
 static UI_LATE void sg_poll(void)        /* app_frame, before the buttons: the line passed, the stop, part B's patch */
 {
     if (sg.pb && patch_req < 0) { sg.pb = 0; ls_patch(1u, sg.pbn); }
-    if (!sg_rt.run) return;
+    if (!sg_rt.run) {
+        if (sg.wait) sg_start2();
+        else (void)sg_back();
+        return;
+    }
     if (!SQ_RUNS) { sg_over(); return; }
-    if (sg_rt.took) { sg_rt.took = 0; sg_took(sg.nrow); sg_next(); }
-    else if (!sg_rt.rdy) sg_next();
+    if (sg_rt.took) {
+        uint32_t q;
+        sg_rt.took = 0;
+        sg_took(sg.nrow);
+        for (q = 0; q < (SG_TWO ? 2u : 1u); q++) sg.lp[q] = (uint16_t)sg_pth(sg.nrow, q);   /* (as loaded: nothing to do) */
+        sg_next();
+    } else if (!sg_rt.rdy) sg_next();
+    else sg_ahead();
+    sg_late();
 }
 static UI_LATE void sg_purge(void)       /* the rows marked DEL out */
 {
@@ -98,25 +121,50 @@ static UI_LATE void sg_purge(void)       /* the rows marked DEL out */
     if (sg.sel > k) sg.sel = (uint8_t)k;
 }
 static UI_LATE void sg_sound(void);
-static UI_LATE int sg_play(void)         /* PLAY on the page: the song from the row chosen; 0: nothing in it */
+static UI_LATE void sg_start(void)       /* the song from the row chosen, once the parts have the patches of that row */
 {
     int32_t r;
     uint32_t i;
-    sg_purge();
-    if (sg.lazy) sg_sound();
+    if (sg.wait < 2u && (sg_back() || sg.pb)) return;      /* (the patches of the play before, or part B's, on their way) */
     r = sg_after(sg.sel < sg.s.n ? sg.sel : 0u);
-    if (r < 0) return 0;
-    sq_pv_cut();
+    if (r < 0) { sg.wait = 0; return; }
+    if (sg.wait < 2u) {
+        for (i = 0; i < 2u; i++) {
+            sg.lp[i] = i && !SG_TWO ? SG_NOP : (uint16_t)sg_chase((uint32_t)r, i);
+            if (sg.lp[i] == sg_cur(i)) sg.lp[i] = SG_NOP;
+        }
+        sg.wait = 2;
+    }
+    if (sg.lp[0] != SG_NOP || sg.lp[1] != SG_NOP) return;
+    sg.wait = 0;
     sg_get(sg.s.r[r].a, &sqpa[0]);
     sg_get(SG_TWO ? sg.s.r[r].b : 0u, &sqpa[1]);
     sg_rt.len = sg_rt.end = sg_len(&sqpa[0], &sqpa[1]) * sg.s.r[r].t;
     sg_rt.done = sg_rt.took = 0;
     sg_rt.two = (uint8_t)SG_TWO;
     sg_took((uint32_t)r);
+    sg_fxnow(2);
     sg_next();
     RING_PUBLISH();
     sg_rt.run = 1;
     for (i = 0; i < (SG_TWO ? 2u : 1u); i++) sq_on_i(i, 1);
+}
+static UI_LATE void sg_start2(void)      /* (sg_poll) */
+{
+    if (sg.wait == 2u) {
+        sg_late();                       /* (the row's patches, one after the other, then the start) */
+        if (sg.lp[0] != SG_NOP || sg.lp[1] != SG_NOP || patch_req >= 0) return;
+    }
+    sg_start();
+}
+static UI_LATE int sg_play(void)         /* PLAY on the page: the song from the row chosen; 0: nothing in it */
+{
+    sg_purge();
+    if (sg.lazy) sg_sound();
+    if (sg_after(sg.sel < sg.s.n ? sg.sel : 0u) < 0) return 0;
+    sq_pv_cut();
+    sg.wait = 1;
+    sg_start();
     return 1;
 }
 static UI_LATE void sg_peek(uint32_t k)  /* song k onto the page, its sounds at the first PLAY (sg.lazy) */
@@ -126,6 +174,7 @@ static UI_LATE void sg_peek(uint32_t k)  /* song k onto the page, its sounds at 
     sg.sel = sg.dirty = sg.uok = sg.disc = 0;
     sg.lazy = 1;
     if (!pt_song(k, r) || !sg_unpack(&sg.s, r)) sg.s.n = sg.lazy = 0;
+    else sgx_get(k, &sg.s);
 }
 static UI_LATE void sg_sound(void)       /* the song's sounds: MULTI's mode, the volumes, the tempo, the patches */
 {
@@ -165,6 +214,7 @@ static UI_LATE void sg_save(void)        /* SAVE on the page: the song with the 
     e = JR_ANY ? jr_store(jr_pats()) : 0;
     sg_pack(r, &sg.s);
     store_t = plat_ms() | 1u;
+    e |= sgx_put(sg.no, &sg.s);
     e |= pt_song_put(sg.no, r);
     store_t = plat_ms() | 1u;
     if (!e) sg.dirty = 0;
@@ -206,6 +256,8 @@ static UI_LATE int sg_row(void)          /* REC: a row after the one chosen, as 
         w.a = set.sq_pad & SQ_DISARM ? 0u : set.sq_pat + 1u;
         w.b = !SG_TWO || set.sqb_pad & SQ_DISARM || sq_silent(&sqpa[1]) ? 0u : set.sqb_pat + 1u;
         w.t = 1;
+        for (i = 0; i < 4u; i++) w.x[i] = 0;
+        w.g = 0;
     }
     if (!w.t) w.t = 1;
     for (i = sg.s.n; i > at; i--) sg.s.r[i] = sg.s.r[i - 1u];
@@ -228,13 +280,32 @@ static UI_LATE void sg_rec(void)
     }
     (void)sg_row();
 }
-enum { SG_ROWK = 20, SG_A, SG_B, SG_T, SG_MOVE, SG_VA, SG_VB, SG_SONG };
 static UI_LATE void sg_knob(uint32_t c, int32_t e)
 {
     const uint32_t sh = c < 4u && SS_SH;
     sg_row_t *r;
     if (sh) ui.shift_used = 1;
     if (sg.lazy && (sh || c == 2u) && c && c < 4u && !sp_runs()) sg_sound();   /* (its sounds first) */
+    if (sg.pg && c == 4u && SS_SH) {     /* (SHIFT + SELECT there: the row's slide) */
+        ui.shift_used = 1;
+        if (sg.sel >= sg.s.n && !sg_row()) return;
+        if (sq_tt_on() && sqv.tt == SG_SL && sg.uok) sg.dirty = 1;
+        else sg_mark();
+        r = &sg.s.r[sg.sel];
+        r->g = (uint8_t)clamp((int32_t)r->g + e, 0, 7);
+        sg_rt.rdy = 0;
+        ui.msg_until = 0;
+        ui.d_lcd = 1;
+        sq_title(SG_SL);
+        return;
+    }
+    if (sg.pg && c == 4u) {              /* (the second page: SELECT the row) */
+        sg.sel = (uint8_t)clamp((int32_t)sg.sel + e, 0, sg.s.n < SG_ROWS ? sg.s.n : SG_ROWS - 1);
+        sg_purge();
+        sq_title(SG_ROWK);
+        return;
+    }
+    if (sg.pg) { sg2_knob(c, e, sh); return; }
     if (c == 4u) {                       /* SELECT: the song */
         const uint32_t k = (uint32_t)clamp((int32_t)sg.no + e, 0, (int32_t)SG_N - 1);
         if (k == sg.no) return;
@@ -310,6 +381,8 @@ static UI_LATE void sg_lcd(char *a, char *v)
     const sg_row_t *r = sg.sel < sg.s.n ? &sg.s.r[sg.sel] : 0;
     if (sq_tt_on() && t != SG_SONG) {
         if (t == SQ_TT_TEMPO) { text_cat(a, "TEMPO"); put_sint(v, (int32_t)tp_show(), 0); return; }
+        if (t == SG_SL) { text_cat(a, "SLIDE"); text_cat(v, SG_GL[r ? r->g : 0u]); return; }
+        if (t >= SG_X && t < SG_X + 8u) { sg2_lcd(t, a, v); return; }
         if (t == SG_VA || t == SG_VB) { text_cat(a, t == SG_VA ? "VOL A" : "VOL B"); put_sint(v, pv_vol[t == SG_VB], 0); return; }
         if (t >= SG_ROWK && t <= SG_MOVE) {
             text_cat(a, t == SG_A ? "PART A" : t == SG_B ? "PART B" : t == SG_T ? "TIMES" : "ROW");
@@ -333,7 +406,7 @@ static UI_LATE uint32_t sg_look(void)    /* what the strip shows */
 static UI_LATE uint32_t sg_sig(void)
 {
     return (fnv(&sg.s, sizeof sg.s) ^ ((uint32_t)sg.sel | (uint32_t)sg.no << 8 | (uint32_t)(sg_rt.run ? sg.row + 1u : 0u) << 16
-                                       | (uint32_t)SG_TWO_V << 24)) | 1u;
+                                       | (uint32_t)SG_TWO_V << 24 | (uint32_t)sg.pg << 25)) | 1u;
 }
 static UI_LATE void sg_body(int32_t h)   /* the rows (part 0), the knobs' words (part 1) */
 {
@@ -342,6 +415,7 @@ static UI_LATE void sg_body(int32_t h)   /* the rows (part 0), the knobs' words 
     const int32_t X[4] = {0, 58, 116, 174};
     uint32_t i, k, top;
     char s[12];
+    if (sg.pg) { sg2_body(h); return; }
     if (sqv.what) {
         for (i = 0; i < 4u; i++) {
             const int off = i == 2u && !two;
@@ -385,7 +459,7 @@ static UI_LATE void sg_draw(int all)
         SQ_PART[0] = SQ_PART[1] = 0;
     }
     if ((g = sg_sig()) != SQ_PART[0]) { SQ_PART[0] = g; sqv.what = 0; part_bands(0, 0, 232, 146, sg_body); }
-    if ((g = 1u | SS_SH << 1 | (uint32_t)SG_TWO_V << 2) != SQ_PART[1]) { SQ_PART[1] = g; sqv.what = 1; part_bands(0, 151, 232, 18, sg_body); }
+    if ((g = 1u | SS_SH << 1 | (uint32_t)SG_TWO_V << 2 | (uint32_t)sg.pg << 3) != SQ_PART[1]) { SQ_PART[1] = g; sqv.what = 1; part_bands(0, 151, 232, 18, sg_body); }
 }
 static UI_LATE void sg_new(uint32_t k)   /* (the web page wrote song k: remote.c 0D) */
 {
@@ -394,8 +468,17 @@ static UI_LATE void sg_new(uint32_t k)   /* (the web page wrote song k: remote.c
 static UI_LATE void sg_page(void)
 {
     if (!sg.on) { sg.on = 1; sg_peek(sg.no); }
+    sg.pg = 0;
     sqv.key = sqv.clr = sqv.tt = 0;
     ui.view = V_SONG;
     sqv.last = 3;
     view_reset();
+}
+static UI_LATE int sg_pg2(void)          /* SEQ on the first page: the second; 0 on the second (to HOME) */
+{
+    if (sg.pg) return 0;
+    sg.pg = 1;
+    sqv.tt = 0;
+    view_reset();
+    return 1;
 }

@@ -1,0 +1,220 @@
+# requires: nofactory banks4
+# SPDX-License-Identifier: GPL-3.0-only
+# InfeKTIr 1.0.29: the song's second page (sq_song2.inc): a row's settings, its patches, the stop, SAVE
+wait 1500
+pw46
+ubput C001 Alpha 10
+ubput C002 Bravo 20
+ubput C003 Charlie 30
+wait 300
+turn PRESET 1
+wait 200
+turn PRESET -1
+wait 4000
+mxmode 1
+wait 300
+sgpt 512 512
+tap SEQ
+wait 100
+key w4 down 100
+wait 100
+key w4 up
+wait 100
+key w5 down 100
+wait 100
+key w5 up
+wait 100
+key w6 down 100
+wait 100
+key w6 up
+wait 100
+key w7 down 100
+wait 100
+key w7 up
+wait 100
+turn SELECT 1
+wait 100
+turn SELECT -1
+wait 100
+tap SEQ
+wait 100
+tap SEQ
+wait 200
+viewis 11
+tap REC
+wait 100
+tap REC
+wait 100
+tap REC
+wait 100
+sgis 1 3 3
+tap SEQ
+wait 200
+viewis 11
+shot f0.ppm
+echo == no type yet; the types; the amounts; the rows
+turn SELECT -2
+wait 100
+sgis 1 3 1
+listen
+turn K1 5
+wait 50
+said NO TYPE
+press OCT-
+wait 300
+turn K1 1
+wait 50
+sgxi 1 1 1 0
+shot f1.ppm
+turn K2 9
+wait 50
+release OCT-
+wait 100
+sgxi 1 2 9 0
+turn K1 -30
+turn K2 12
+wait 100
+sgxi 1 1 1 -30
+sgxi 1 2 9 12
+shot f2.ppm
+turn K1 -99
+wait 50
+sgxi 1 1 1 -63
+turn K1 33
+wait 50
+sgxi 1 1 1 -30
+turn SELECT 1
+wait 100
+press OCT-
+wait 300
+turn K1 16
+wait 50
+sgxi 2 1 16 0
+release OCT-
+wait 100
+turn K1 1
+wait 50
+sgxi 2 1 16 1
+turn K1 5
+wait 50
+sgxi 2 1 16 2
+turn K1 -1
+wait 50
+sgxi 2 1 16 1
+sgxs 3 3 16 2
+sgxs 3 1 3 20
+wait 100
+shot f3.ppm
+echo == saved, away and back
+tap SAVE
+wait 600
+sgpeek
+sgxi 1 1 1 -30
+sgxi 1 2 9 12
+sgxi 2 1 16 1
+sgxi 3 3 16 2
+sgxi 3 1 3 20
+sgxi 3 4 0 0
+echo == it plays: row 1's amounts, the patch's bytes as they are; row 2's patch at the line; row 3
+turn SELECT -3
+wait 100
+sgis 1 3 1
+tap SEQ
+wait 100
+sspl clr
+tap PLAY
+wait 250
+sgat 1
+sgen 0 0 1 -30
+sgpt 512 512
+wait 250
+sgat 2
+sgen 0 0 0 0
+sgpt 1 512
+wait 500
+sgat 3
+sgen 0 0 3 20
+sgpt 1 2
+shot f4.ppm
+wait 500
+sgat 1
+sgen 0 0 1 -30
+sgpt 1 2
+echo == the stop: the parts' own patches, no amounts
+tap PLAY
+wait 200
+sgat 0
+sgen 0 0 0 0
+sgpt 512 512
+echo == from row 3: the patch of row 2 already
+tap SEQ
+wait 100
+tap SEQ
+wait 100
+tap SEQ
+wait 100
+turn K1 2
+wait 100
+sgis 1 3 3
+tap PLAY
+wait 300
+sgat 3
+sgpt 1 2
+tap PLAY
+wait 200
+sgpt 512 512
+echo == undo
+tap SEQ
+wait 100
+turn K1 5
+wait 100
+sgxi 3 1 3 25
+press OCT-
+wait 300
+tap HOME
+release OCT-
+wait 100
+sgxi 3 1 3 20
+echo == the slide: SHIFT + SELECT, kept by SAVE; row 1 over the whole row, row 2 short
+press OCT-
+wait 300
+turn SELECT 3
+wait 50
+shot g0.ppm
+release OCT-
+wait 100
+sggi 3 3
+turn SELECT -2
+wait 100
+press OCT-
+wait 300
+turn SELECT 9
+wait 50
+release OCT-
+wait 100
+sggi 1 7
+sgxs 1 1 1 -60
+sgxs 1 2 0 0
+sgxs 2 1 0 0
+sgxs 2 2 0 0
+sgxs 3 1 1 40
+sggs 2 0
+tap SAVE
+wait 600
+sgpeek
+sggi 1 7
+sggi 2 0
+sggi 3 3
+wait 3500
+turn SELECT -1
+wait 100
+sggs 2 1
+wait 100
+press OCT-
+wait 300
+turn SELECT 3
+wait 60
+shot g1.ppm
+release OCT-
+wait 100
+sggi 1 7

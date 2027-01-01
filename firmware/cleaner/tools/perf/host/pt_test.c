@@ -41,7 +41,7 @@ static int sq_valid(const sq_pat_t *q, uint32_t a, uint32_t b)
 }
 #define SG_ROWS 16u
 #define SG_N 16u
-typedef struct { uint8_t a, b, t; } sg_row_t;
+typedef struct { uint8_t a, b, t, g; uint16_t x[4]; } sg_row_t;
 typedef struct { uint8_t n, tempo, two, vol[2]; uint16_t pt[2]; sg_row_t r[SG_ROWS]; } sg_song_t;
 static uint8_t nor[0x100000];
 static int fail_at = -1, ops;
@@ -109,6 +109,20 @@ int main(void)
             if (!sg_unpack(&w, b) || memcmp(&q, &w, sizeof q)) bad++;
         }
         printf("songs: 20000 packed, %u wrong\n", bad);
+        {   /* (1.0.29) the songs' settings: 16 songs written over each other and among patterns, all read back */
+            static sg_song_t m[16]; uint32_t k, b2 = 0; int e;
+            for (r = 0; r < 3000u; r++) {
+                k = rnd() % 16u;
+                memset(&m[k], 0, sizeof m[k]); m[k].n = (uint8_t)(1u + rnd() % 16u);
+                for (i = 0; i < m[k].n * 4u; i++) m[k].r[i / 4u].x[i % 4u] = (uint16_t)(rnd() & 1u ? rnd() % (SGX_P + SGX_NP) : 0u);
+                for (i = 0; i < m[k].n; i++) m[k].r[i].g = (uint8_t)(rnd() % 8u);
+                e = sgx_put(k, &m[k]) || pt_flush();
+                if (e) b2++;
+                for (k = 0; k < 16u; k++) { sg_song_t w; memset(&w, 0, sizeof w); w.n = m[k].n; sgx_get(k, &w); if (memcmp(w.r, m[k].r, sizeof w.r)) b2++; }
+            }
+            bad += b2;
+            printf("songs' settings: 3000 written, %u wrong\n", b2);
+        }
     }
     printf("move: %u cuts, %u wrong\n", cuts, bad);
     for (i = 0; i < 64u; i++) { has[i] = i < 32u && oh[i]; if (has[i]) cur[i] = old[i]; }

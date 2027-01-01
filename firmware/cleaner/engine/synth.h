@@ -29,7 +29,7 @@
                                          * 1017 frames back at 46875 Hz (957 at 44100), the other chorus types up to
                                          * 20 ms: 1024 serves a build that runs at 44100 Hz (InfeKTIr on the FM-1) */
 #endif
-#define SY_FXN 27                       /* (the effects' bytes the matrix moves: A 105-119, 12 of page B; sy_fx.c SY_FXB) */
+#define SY_FXN 30                       /* (the effects' bytes the matrix moves: A 105-119, 12 of page B; sy_fx.c SY_FXB) */
 #ifndef SY_DELAY_FRAMES
 #define SY_DELAY_FRAMES 65536           /* delay line per channel (frames, int16): 1.4 s at 46.9 kHz */
 #endif
@@ -50,6 +50,18 @@
 #define SY_TI_WT_TABLES 100
 int sy_ti_wt_load(int table, const float *frames, int nframes, int flen);
 void sy_ti_wt_clear(void);
+/* (InfeKTIr 1.0.29) a wave's levels: 127, 64, 32, 16, 8, 4, 2 harmonics on 512, 512, 256, 128, 64, 32, 16 points; a table's
+ * frame as the reference has it (MEASURED, im: its treble's loss and the images are those of straight lines over 256 points,
+ * half as many an octave up): 127, 63, 31, 15, 7, 3, 1 harmonics on 256, 128 .. 4 points. Each level a point more at its end */
+#define SY_WC_N(l) ((l) ? 1024 >> (l) : 512)
+#define SY_WC_AT(l) ((l) ? 1536 - (1024 >> ((l) - 1)) + (l) : 0)
+#define SY_WF_N(l) (256 >> (l))
+#define SY_WF_AT(l) (512 - (512 >> (l)) + (l))
+#define SY_WT_FR 516                    /* a table oscillator's second frame, behind its first */
+#define SY_WT_FL 1528
+#define SY_WF_ED(tab, q) ((uint8_t *)((tab) + 1032 + 80 * (q)))   /* a frame's jumps, behind the two frames: a byte for each of
+                                         * its 256 steps, 0 none, else which: then, a jump k of up to 6 (from 1), two floats at
+                                         * 256 + 8 k: where in the step, how high (sy_waves.c, sy_voice.c gr_rd) */
 #define SY_WAVE_LEVELS 7                /* band-limited levels: 64, 32, 16, 8, 4, 2, 1 harmonics */
 
 /* option flags (sy_synth.opt) */
@@ -91,7 +103,8 @@ typedef struct {
 } sy_lfo_t;
 
 typedef struct {
-    float tab[SY_WAVE_LEVELS][SY_WAVE_N + 1];
+    float tab[SY_WT_FL];                /* its levels one behind the other: hi 1 (a wave) SY_WC_N points at SY_WC_AT, hi 2 (a
+                                         * table's frame) SY_WF_N at SY_WF_AT */
     int16_t id;                         /* the wave in it, -1 none */
 #ifdef SY_TI_WTL
     int8_t stale;                       /* 1: its wave's bank record changed, to build again (sy_waves_stale) */
@@ -100,7 +113,8 @@ typedef struct {
     int16_t stale;                      /* 1: its wave's bank record changed, to build again (sy_waves_stale) */
 #endif
 #ifdef SY_TI_WTL
-    uint16_t xk;                        /* the table oscillator's model the wave was made for (synth.c WTL_XK), 0 the wave itself */
+    int16_t fr[2];                      /* (hi 2) the two frames in it, -1 none; id is -1 then */
+    uint8_t shp;                        /* 1: made with their jumps sharp (for the grains; synth.h SY_WF_ED) */
 #endif
 } sy_wtab_t;
 
@@ -126,6 +140,11 @@ typedef struct {
 #ifdef SY_TI_HS
     uint32_t hs_ph[2][SY_HS_N];         /* (SY_TI_HS) the HyperSaw's saws, osc 1 and 2 (sy_voice.c hs_run) */
     uint16_t hs_par[2];                 /* (their subs: bit j, saw j is in the second half of its sub's period) */
+#endif
+#ifdef SY_TI_WTL
+    uint8_t wt_par[2];                  /* (the complex grains: which of the two started last) */
+    float gr_off[2][2];                 /* (Local Detune: each grain's place in the wave, turns) */
+    float gr_pm;                        /* (osc 2's grains under FM modes 1 to 3: the phase's offset now) */
 #endif
 #ifdef SY_TI_WT
     float wt_pos[2];                    /* (SY_TI_WT) the frame position the last block ended at, osc 1 and 2 */
@@ -154,6 +173,9 @@ typedef struct {
     sy_svf_t f1, f2a, f2b;
     float lad[4];                       /* analog modes */
     float sat_hold, sat_lp, sat_dc;     /* saturation stage state */
+#ifdef INFEKTIR
+    float sat_was;                      /* (1.0.29) the drive of its last block (synth.c sat_tab) */
+#endif
     float sat_cnt;
     sy_env_t aenv, fenv;
 #ifdef SY_TI_X
@@ -233,6 +255,14 @@ typedef struct { float ph, r, t, n; } sy_dw_t;   /* (a detune wander: sy_synth's
  * length is its share (its byte / 127; 127 legato) of the time to the next step that is on, 24 gate quarters a step; a
  * note's velocity is the key's + the step's - 100 (keys 100 and 50 against steps 127 .. 16) */
 typedef struct { uint8_t loop, n, ev[32][2]; int8_t dv[32]; } sy_arp_u_t;
+#ifndef UPEND_N                          /* the notes that may wait for voices to fade (InfeKTIr 1.0.29: 8, a fifth note of a
+                                         * chord was left out) */
+#ifdef INFEKTIR
+#define UPEND_N 8
+#else
+#define UPEND_N 4
+#endif
+#endif
 typedef struct sy_synth {
     uint8_t n_on;                       /* the voices on at this block's start (synth.c VC6_GAIN) */
     uint8_t v6;                         /* CLEANER: the 6-voice state this block (synth.c v6_on, V6_LOAD) */
@@ -347,6 +377,10 @@ typedef struct sy_synth {
     const float *dr_b;                  /* their signal, L (SY_BLOCK frames) then R, in the space's units, each
                                          * instrument at its own wet (the space takes it at 1 / its output gain) */
     volatile uint8_t dr_on;             /* dr_b holds a signal for this block (else it is not read: zeros) */
+    /* (InfeKTIr 1.0.29) a song row's two settings (sy_song_off): SY_SG_*, the amount added while a block renders */
+    uint8_t sg_on, sg_t[4], sg_b[4], sg_p[4];   /* (four: the row's two, and the row's before on their way back to 0) */
+    int8_t sg_d[4];                      /* where it goes; sg_c where it is, sg_s a block's step */
+    float sg_v[4], sg_c[4], sg_s[4];
     volatile uint8_t fx_wake;           /* a patch byte set or a patch loaded since the render looked (part B's rest,
                                          * synth.c render2; the effects' rest, sy_fx_rest_begin: they run again) */
     uint8_t fx_rest;                    /* the effects at rest: their blocks skipped (sy_fx.c sy_fx_rest_*) */
@@ -378,10 +412,13 @@ typedef struct sy_synth {
     int16_t rm_off;                     /* the matrix's offset on the input ring modulator (B 99, destination 96): the
                                          * voice started last's, as fxm, in 1/256 steps (in the padding: no RAM) */
     float sat_drive_built;
+#ifdef INFEKTIR
+    uint32_t sat_at;                    /* (1.0.29) the block it was built in */
+#endif
     sy_wtab_t wt[3];                    /* waves of osc 1, 2, 3 */
 #ifdef SY_TI_WTL
-    int16_t wtl_req[2];                 /* (SY_TI_WTL) a frame asked for in osc 1's table (0) and osc 3's (1): its wave, 0 none */
-    uint8_t wtl_key;                    /* the newest note's key: the formant models' wave is made for it (WTL_XK) */
+    int16_t wtl_req[2][2];              /* (SY_TI_WTL) the frames asked for, of osc 1's pair and osc 2's: a wave, 0 none */
+    uint8_t wtl_alt;
 #endif
     /* effects */
 #ifndef HYB_MULTI
@@ -426,12 +463,14 @@ typedef struct sy_synth {
 #endif
 #ifdef SY_TI_CHR
     float chr_c[3][5], chr_z[2][3][2];  /* the bigger model's Character types 1-6: three sections (sy_fx.c ti_chr) */
-    uint8_t chr_key, chr_key2;          /* (the type they are set for; the cabinet's intensity) */
+    uint8_t chr_key, chr_key2, chr_key3;          /* (the type they are set for; the cabinet's intensity) */
 #endif
     float eq_c[4][5];
     uint8_t eq_key[10];
     uint8_t eq_on;
-    float in_dl[1][SY_BLOCK * 4];       /* the input route's latency (3 blocks) */
+#ifndef SY_NO_IN
+    float in_dl[1][SY_BLOCK * 4];       /* the input route's latency (3 blocks); SY_NO_IN (InfeKTIr 1.0.29): no input here */
+#endif
     float vol_prev;
 #ifdef SY_UNI_CAP                       /* (HYB_MULTI sets it; a firmware may: 69 bytes) */
     uint8_t uni_max, uni_mono;          /* the unison voices a note takes at most (poly, mono patches); 0 the patch's */
@@ -444,7 +483,7 @@ typedef struct sy_synth {
         uint16_t mask;                  /* its unison slots still to start */
         uint32_t n0;                    /* its tuning step */
         float from;                     /* its glide's start */
-    } upend[4];
+    } upend[UPEND_N];
 #endif
 #ifndef HYB_MULTI
     float tables[24][128];              /* per-value curves (sy_tables.c) */
@@ -472,6 +511,10 @@ typedef struct sy_synth {
 
 void sy_init(sy_synth *s, float fs);
 void sy_load_patch(sy_synth *s, const uint8_t *patch);
+/* (InfeKTIr 1.0.29) two settings moved by an amount until the next call, the patch's bytes as they are */
+enum { SY_SG_NONE, SY_SG_CUT, SY_SG_RES, SY_SG_ENV, SY_SG_ATK, SY_SG_DEC, SY_SG_REL, SY_SG_VOL, SY_SG_PAN, SY_SG_SEMI, SY_SG_SHP,
+       SY_SG_FM, SY_SG_LFO, SY_SG_DLY, SY_SG_REV, SY_SG_DIST, SY_SG_PTH };   /* (SEMI, PTH: the app's, nothing here) */
+void sy_song_off(sy_synth *s, const uint8_t *t, const int8_t *d, uint32_t n);   /* n: the slide there, in blocks (1 ..) */
 #ifdef SY_TI_X
 /* The bigger model's page C (the first half of a single's second block), as far as the engine reads it: Envelope 3
  * and 4 (80-89) and the matrix's destinations and amounts past the classic ones (90-107). 0: none (all zeros).
@@ -495,6 +538,7 @@ int sy_shed(sy_synth *s, int n, int nb);   /* (the overload guard's: n voices fa
 extern volatile float sy_mx_lv[2];       /* (InfeKTIr 1.0.28) two parts: each one's loudest sample before the shared effects
                                          * since the reader cleared it (every 8th frame looked at) */
 extern volatile uint8_t sy_uni_lim;       /* (InfeKTIr 1.0.25) a firmware's limit of a note's unison voices, 0 none (app.c GOV_MEM) */
+extern volatile uint8_t sy_fade_nb;       /* (InfeKTIr 1.0.29) the taken voices' fade in blocks, 0: ~15 ms */
 extern volatile uint8_t sy_bud;           /* (synth.c, 1.18C49) a firmware's budget acts: no voice over the cap */
 extern volatile uint8_t sy_fx_why;        /* (sy_fx.c, 1.19.44) part A's effects: 'R' at rest, else the letter of what
                                            * kept them awake last (0: nothing seen yet; sy_fx.c lists them) */
@@ -520,6 +564,7 @@ extern const uint8_t *(*sy_user_wave)(int id);
  * its own. When the index leaves the pair, the engine asks for the next frame (wtl_req) and sy_wtl_service builds
  * it into the table that sounds least: call it where sy_waves_rebuild is called (1: it built one). Voices share the
  * two tables: a voice whose index is outside the pair plays the nearer frame until the pair follows the newest ask. */
+extern int sy_wj_pts;                   /* (1.0.29) the points a call may take (8192) */
 int sy_wtl_service(sy_synth *s);
 #endif
 void sy_waves_harm(int id, float *amp, float *phs);   /* factory wave id's (2..63) harmonics: amp[1..64] at the level

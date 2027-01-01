@@ -528,3 +528,24 @@ The working folder's reports/fm1_tables_2026-12-23.txt has the figures.
   to its edit buffer (three names and a category each): virus-ti-name-finder.html.
 - 1.0.28 final = test 3 ("all work well", the owner, 23:20). The soft knobs' names put off (the owner). The GitHub page rewritten:
   "Alpha version", "Based on InfeKt-FM1 by J0KERPACK", no comparison with it. Guide: a page for the home screen.
+
+## 1.0.29 (2027-01-01)
+
+Measured step by step against the reference's audio output: a plain start patch, one setting at a time, dry first, then the
+effects; then whole patches, and the same on an FM-1 over USB.
+- The 100 wavetables and the digital waves 2 .. 63 are in the firmware (`engine/sy_rom_waves.h`, 80 KB, made by
+  `tools/waves/make_rom_waves.py` from harmonics measured in recordings): our own reproduction from audio, nothing of the
+  instrument's firmware. A patch names a table by its number; the store's 375 waves are for tables of the user's own.
+- Both oscillators play tables, grains and formants; Formant Spread and Local Detune; sync and FM of a HyperSaw, a table and
+  grains; osc 3 beside a table; the ring modulator in the split routing and between two tables.
+- The matrix's destinations of the bigger model, all 128 numbers measured (the page's `td`): the filter bank's frequency,
+  resonance and shape are 120 .. 122 here.
+- Filter 2 behind an analog filter 1: its damping measured anew; its resonance fades out where both cutoffs meet.
+- The song's second page (`fm1/sq_song2.inc`): two settings a part and row, with a slide; a patch from a row on.
+- Load: HyperSaw, tape delay and filter bank in less time; a table's next wave is built after the block, from the time it
+  has left; a chord's starts spread over the blocks.
+- On an FM-1, 3,722 patches (private ones, for testing only): none crashed it, none silent, 167 with dropouts, 122 of them a
+  single one. 225 whole patches against the reference: third octaves apart 4.0 dB in the median.
+- Open: the arpeggiator of imported patches; digital waves moved by the matrix; synced HyperSaws with much unison on high
+  notes are too dear.
+- SysEx 0E (remote.c `re_fig`) answers with the load's figures; it changes nothing. GOV_TUNE is for test builds alone.

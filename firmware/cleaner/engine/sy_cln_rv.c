@@ -547,6 +547,11 @@ typedef struct {
     float dph;                          /* the LFO's phase step a frame (cycles) */
     float gate;                         /* (16-bit words: the gate's level, steps of the output's peak) */
 } rv_par;
+uint8_t hyb_rv_ti;                      /* (1.0.29, INFEKTIR) 1: the bigger model's reverb (sy_fx.c ti_reverb): its top's loss below */
+void hyb_rv_kind(int ti) { if (hyb_rv_ti != ti) { hyb_rv_ti = (uint8_t)ti; rv_qk[1] = 0u; } }
+/* the bigger model's lines lose the more at the top, at every decay time the same dB/s (MEASURED, set rv: 8 kHz, a dry saw's
+ * tail, by room, decay 32 .. 127; 4 kHz 0.4 of it, 2 kHz 0.1) */
+static const float RV_TI_AIR[4] = {11.f, 7.f, 5.f, 3.4f};
 static rv_par rv_qc;                    /* (hyb_rv_run: the last block's, rv_qk) */
 /* q = the parameters for the bytes p and mode, made again only when what they depend on changed (rv_par_make with
  * rvlf_par and its sines, cosines, exp2 and sqrt: ~11,700 instructions of the device's core in the FM-1 emulator, all
@@ -672,6 +677,7 @@ RVCOLD void rv_par_make(rv_par *q, const uint8_t *p, int mode)
             const float *G = &CP(GL) + 18 * room;
             t60 = FEXP2(FLOG2(T[j]) + (x - (float)j) * (FLOG2(T[j + 1]) - FLOG2(T[j])));
             q->gl = FDB2LIN(G[j] + (x - (float)j) * (G[j + 1] - G[j]));
+            if (hyb_rv_ti && p[116] < 16) t60 *= p[116] <= 8 ? 0.72f : 0.72f + 0.035f * (float)(p[116] - 8);   /* (1.0.29, set rv2) */
         }
         q->t60 = t60;
     }
@@ -681,11 +687,15 @@ RVCOLD void rv_par_make(rv_par *q, const uint8_t *p, int mode)
          * (1 - 2 p cos w + p^2) / (1 - p)^2 = 10^(l / 10), the root below 1 */
         const float ke = (&CP(K0))[room];
         float al = RV.half ? (&CP(DAMPH0))[room] : (&CP(DAMP0))[room];
+        if (hyb_rv_ti) al += RV_TI_AIR[room];
 #if RV_DAMP
         if (p[118] > 1) {               /* (the damping: its extra loss at 8 kHz, above) */
             float t_;
             const int i_ = rvd_seg(p[118], &t_);
-            al += 0.1f * ((float)RVD_8[room][i_] + t_ * (float)(RVD_8[room][i_ + 1] - RVD_8[room][i_]));
+            const float dd = hyb_rv_ti && p[118] > 80 ? (float)(p[118] - 80) * (1.f / 47.f) : 0.f;   /* (1.0.29, set rv2: the
+                                         * bigger model's top keeps more there, and its level needs less making up) */
+            al += 0.1f * (1.f - 0.12f * dd) * ((float)RVD_8[room][i_] + t_ * (float)(RVD_8[room][i_ + 1] - RVD_8[room][i_]));
+            q->gl *= FDB2LIN(-(1.6f * dd + 5.f * dd * dd * dd));
             if (i_ >= 7) {              /* (from 48: 0 there, RVD_G from the node 64) */
                 const float g0 = i_ >= 8 ? (float)RVD_G[room][i_ - 8] : 0.f;
                 q->gl *= FDB2LIN(0.1f * (g0 + t_ * ((float)RVD_G[room][i_ - 7] - g0)));

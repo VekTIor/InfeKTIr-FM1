@@ -58,16 +58,105 @@ static int ti_fbank_still(void)         /* nothing left in the comb's delay */
     for (i = 0; i < 2 * FBK_N; i++) if ((u[i] & 0x7f800000u) > 0x30000000u) return 0;   /* (above ~2^-31) */
     return 1;
 }
-/* (not in the firmware's RAM code: there is no room for it; called as a far function, sy_fx.c) */
-#ifdef SY_TI_FBR                        /* (1.0.17: in the RAM code after all, with the room of the reverb's unused loop) */
-SY_FXR
+/* (1.0.29) the loops alone in the RAM code (SY_TI_FBR), the numbers before them in the flash: once a block */
+#ifdef SY_TI_FBR
+#define FB_FN SY_FXR static __attribute__((noinline))
+#else
+#define FB_FN static __attribute__((noinline))
 #endif
+#define FB_SEG 16
+/* a two-pole section over the block, its states in registers: x = q[0] x in + q[1] x v1 + q[2] x v2 */
+FB_FN void fb_sect(float *x, float *z, const float *q, float g, float a1)
+{
+    const float ch = q[0], c1 = q[1], c2 = q[2];
+    float z0 = z[0], z1 = z[1];
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float in = x[i], v1 = a1 * (z0 + g * (in - z1)), v2 = z1 + g * v1;
+        z0 = 2.f * v1 - z0; z1 = 2.f * v2 - z1;
+        x[i] = ch * in + c1 * v1 + c2 * v2;
+    }
+    z[0] = sy_absf(z0) < 1e-20f ? 0.f : z0; z[1] = sy_absf(z1) < 1e-20f ? 0.f : z1;
+}
+/* ring modulator and shifter, a side: the oscillator a pair turned by (tc, ts) a frame, set at each block; the all-pass
+ * chains a section at a time over FB_SEG frames. u: dry, gi, gq, co, si, tc, ts */
+FB_FN void fb_shift(float *x, float (*ap)[4], float *i1, const float *u)
+{
+    const float dry = u[0], gi = u[1], gq = u[2], tc = u[5], ts = u[6];
+    float co = u[3], si = u[4], d1 = *i1, ab[2][FB_SEG];
+    int n, h, k, i;
+    for (n = 0; n < SY_BLOCK; n += FB_SEG, x += FB_SEG) {
+        for (h = 0; h < 2; h++) {
+            const float *in = x;
+            float *o = ab[h];
+            for (k = 0; k < 4; k++, in = o) {
+                float *q = ap[4 * h + k], q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+                const float ka = FBK_AP[h][k];
+                for (i = 0; i < FB_SEG; i += 2) {    /* (two frames: the states change places instead of moving) */
+                    const float a = in[i], b = in[i + 1], ya = ka * (a + q3) - q1, yb = ka * (b + q2) - q0;
+                    o[i] = ya; o[i + 1] = yb;
+                    q1 = a; q0 = b; q3 = ya; q2 = yb;
+                }
+                q[0] = q0; q[1] = q1; q[2] = q2; q[3] = q3;
+            }
+        }
+        for (i = 0; i < FB_SEG; i++) {
+            const float I = d1, t = co;
+            d1 = ab[0][i];
+            x[i] = dry * x[i] + gi * I * co + gq * ab[1][i] * si;
+            co = co * tc - si * ts; si = si * tc + t * ts;
+        }
+    }
+    *i1 = d1;
+}
+/* the vowel, a side: two state-variable resonators (trapezoidal), their band outputs: peak Q. u: g0, a0, g1, a1, dry, g, lpk */
+FB_FN void fb_vowel(float *x, float (*sv)[2], float *lp, const float *u)
+{
+    const float g0 = u[0], a0 = u[1], g1 = u[2], a1 = u[3], dry = u[4], g = u[5], lpk = u[6];
+    float y0 = sv[0][0], y1 = sv[0][1], z0 = sv[1][0], z1 = sv[1][1], lo = *lp;
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float in = x[i], u1 = a0 * (y0 + g0 * (in - y1)), v1 = a1 * (z0 + g1 * (in - z1));
+        y0 = 2.f * u1 - y0; y1 += 2.f * g0 * u1;
+        z0 = 2.f * v1 - z0; z1 += 2.f * g1 * v1;
+        lo += lpk * (g * (u1 + v1) - lo);
+        x[i] = dry * in + lo;
+    }
+    sv[0][0] = y0; sv[0][1] = y1; sv[1][0] = z0; sv[1][1] = z1; *lp = lo;
+}
+/* the comb, a side (three of the four words read are the next frame's too). u: w0 .. w3, fb, ca, cbm */
+FB_FN void fb_comb(float *x, float *cb, int w, int ni, const float *u)
+{
+    const float w0 = u[0], w1 = u[1], w2 = u[2], w3 = u[3], fb = u[4], ca = u[5], cbm = u[6];
+    float dm = cb[(w - ni) & (FBK_N - 1)], d1 = cb[(w - ni - 1) & (FBK_N - 1)], d2 = cb[(w - ni - 2) & (FBK_N - 1)];
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        const float dn = cb[(w - ni + 1) & (FBK_N - 1)], dd = w0 * dn + w1 * dm + w2 * d1 + w3 * d2;
+        d2 = d1; d1 = dm; dm = dn;
+        cb[w] = x[i] + fb * dd;
+        x[i] = ca * x[i] + cbm * dd;
+        w = (w + 1) & (FBK_N - 1);
+    }
+}
+/* (1.0.29) the types 6 .. 8 between low, band and high pass, MEASURED (tv: a saw, thirteen places, two resonances; 0.03 dB):
+ * each section (l + b B s + h s s) / (s s + k s + 1), B = k, at least 1; with d the shape byte l = v(d), b = v(|d - 64|),
+ * h = v(128 - d), v as here (0 from 64 on). The band pass alone (type 11) has the same B */
+FB_FN float fb_v(float d)
+{
+    if (d >= 64.f) return 0.f;
+    if (d >= 32.f) return 0.707f * (64.f - d) * (1.f / 32.f);
+    if (d >= 21.f) return 0.885f - (d - 21.f) * (0.178f / 11.f);
+    if (d >= 11.f) return 0.969f - (d - 11.f) * 0.0084f;
+    return 1.f - d * (0.031f / 11.f);
+}
 static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
 {
     const uint8_t *p = s->patch;
-    const int type = p[PB + 29] & 15, v = p[PB + 38] > 127 ? 127 : p[PB + 38];
+    const int type = p[PB + 29] & 15;
+    const float vf = s->fxv[FB_BANK], rf = s->fxv[FB_BANK + 1];   /* (1.0.29: with the matrix's offsets) */
+    const int v = (int)vf;
     const float m = (float)(p[PB + 37] > 127 ? 127 : p[PB + 37]) * (1.f / 127.f);
-    const float dry = sy_cos2pi(0.25f * m), wet = sy_sin2pi(0.25f * m);
+    const float dry = FCOS2PI(0.25f * m), wet = FSIN2PI(0.25f * m);
     const float pt = ((float)p[PB + 39] - 64.f) * (1.f / 128.f);   /* the stereo phase, turns: -0.5 .. 0.5 */
     int i, c, k;
     if (type < 1 || type > 11 || !p[PB + 37]) {
@@ -83,46 +172,49 @@ static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
         /* Types 5 to 11, the filters (MEASURED, fb3: a saw through each over the frequency, the resonance and the two
          * shape bytes; docs/s3-port.md). 6, 7, 8: one, two, three equal two-pole sections, each a state-variable
          * filter whose output goes from low pass through band pass to high pass with the type byte (B29's bits 4-6,
-         * seven steps, the band pass in the middle); 5 is played as 6. The corner 20.6 Hz x 2^(frequency / 12). The resonance: the peak of the
+         * seven steps, the band pass in the middle); 5 its own (below). The corner 20.6 Hz x 2^(frequency / 12). The resonance: the peak of the
          * whole chain 0.48 x 10^(0.0191 r) (0.48 at 0, 2.75 at 40, 16.3 at 80), shared out evenly (each section's Q
          * its n-th root), and the level -(0.000466 r^2 + 0.0338 r) dB (-2.1 at 40, -6.1 at 80). 9, 10, 11: a low, high and band pass whose steepness is set
-         * by two bytes: 1 + 2 x (poles byte) sections, times 1 - 0.67 x (slope byte: B39); a part of a section as a
+         * by two bytes: 1 + 2 x (poles byte) sections, times 1 - 0.67 x (slope byte: B39) (the band pass with
+         * all its poles 1 - 0.2 x: MEASURED at both ends, t11; between, a few dB off); a part of a section as a
          * blend of the chain's outputs. The mix switches these on and nothing more (a mix of 31 is the same as 127
          * to the dB); the stereo phase does nothing to one voice in the middle. */
-        const float x23 = sy_minf((float)((p[PB + 29] >> 4) & 7) * (1.f / 6.f), 1.f), res = (float)(p[PB + 40] > 127 ? 127 : p[PB + 40]);
-        const float fc = sy_minf(20.6f * sy_exp2((float)v * (1.f / 12.f)), 0.45f * s->fs), g = FTANPI(fc * s->ifs);
-        const float P = sy_minf(0.48f * sy_exp2(3.321928f * 0.0191f * res), 100.f), lv = sy_exp2(-0.166096f * (0.000466f * res * res + 0.0338f * res));
+        const int s7 = (p[PB + 29] >> 4) & 7;   /* (1.0.29: 7 with types 5 .. 8: the shape byte whole, in B 39, which they do not use) */
+        const float x23 = s7 == 7 && type <= 8 ? s->fxv[FB_BANK + 2] * (1.f / 127.f) : sy_clampf((float)s7 * (1.f / 6.f) + s->fxm[FB_BANK + 2] * (1.f / 127.f), 0.f, 1.f), res = rf;
+        const float fc = sy_minf(20.6f * FEXP2(vf * (1.f / 12.f)), 0.45f * s->fs), g = FTANPI(fc * s->ifs);
+        const float P = sy_minf(0.48f * FEXP2(3.321928f * 0.0191f * res), 128.f), lv = FEXP2(-0.166096f * (0.000466f * res * res + 0.0338f * res - (res > 88.f ? 0.034f * (res - 88.f) : 0.f)));   /* (1.0.29: 1.1 dB more at 120, MEASURED, vb) */
         float wl, wb, wh, ne;
         int N, fl;
-        if (type <= 8) { ne = type <= 6 ? 1.f : type == 7 ? 2.f : 3.f; if (x23 <= 0.5f) { wl = 1.f - 2.f * x23; wb = 2.f * x23; wh = 0.f; } else { wl = 0.f; wb = 2.f - 2.f * x23; wh = 2.f * x23 - 1.f; } }
-        else { ne = (1.f + 2.f * x23) * (1.f - 0.67f * (float)(p[PB + 39] > 127 ? 127 : p[PB + 39]) * (1.f / 127.f)); wl = type == 9; wh = type == 10; wb = type == 11; }
+        if (type <= 8) { ne = type <= 6 ? 1.f : type == 7 ? 2.f : 3.f; const float d = 127.f * x23, e = d > 64.f ? d - 64.f : 64.f - d; wl = d < 64.f ? fb_v(d) : 0.f; wb = fb_v(e); wh = d > 64.f ? fb_v(128.f - d) : 0.f; if (d > 126.f) { wb = 0.f; wh = 1.f; } }
+        else { ne = (1.f + 2.f * x23) * (1.f - (type == 11 ? 0.67f - 0.47f * x23 : 0.67f) * (float)(p[PB + 39] > 127 ? 127 : p[PB + 39]) * (1.f / 127.f)); wl = type == 9; wh = type == 10; wb = type == 11; }
         N = ne > 2.f ? 3 : ne > 1.f ? 2 : 1; fl = (int)ne; if (fl > N) fl = N;
         {
-            const float kq = sy_exp2(-sy_log2(P) / (float)N), a1 = 1.f / (1.f + g * (g + kq));   /* (1 / Q of a section) */
-            const float kb = wb * sy_exp2(sy_log2(0.65f) / (float)N), fr = ne - (float)fl;
-            for (c = 0; c < 2; c++) {
-                float *x = c ? r : l;
-                for (i = 0; i < SY_BLOCK; i++) {
-                    float y[4];
-                    y[0] = x[i];
-                    for (k = 0; k < N; k++) {
-                        float *z = fbk.fs[c][k];
-                        const float v1 = a1 * (z[0] + g * (y[k] - z[1])), v2 = z[1] + g * v1;
-                        z[0] = 2.f * v1 - z[0]; z[1] = 2.f * v2 - z[1];
-                        y[k + 1] = wl * v2 + kb * v1 + wh * (y[k] - kq * v1 - v2);
-                    }
-                    x[i] = lv * (fl >= N ? y[N] : y[fl] + fr * (y[fl + 1] - y[fl]));
-                }
-                for (k = 0; k < 3; k++) { if (sy_absf(fbk.fs[c][k][0]) < 1e-20f) fbk.fs[c][k][0] = 0.f; if (sy_absf(fbk.fs[c][k][1]) < 1e-20f) fbk.fs[c][k][1] = 0.f; }
+            const float kq = FEXP2(-FLOG2(P) / (type >= 9 ? sy_maxf(ne, 1.f) : (float)N)), a1 = 1.f / (1.f + g * (g + kq));   /* (1 / Q of a section) */
+            const float kb = wb * (kq > 1.f ? kq : 1.f), fr = ne - (float)fl;
+            /* (1.0.29: a section at a time. A section is
+             * wh x in + cb x v1 + cl x v2; the part of a section is a blend of its input and its output) */
+            const float cb = kb - wh * kq, cl = wl - wh;
+            if (type == 5) {            /* (1.0.29) one pole, with a resonance (MEASURED, f5): (lp (1 + a s) + hp (s s + a s)) /
+                                         * (s s + s / P + 1), both parts whole in the middle of the type byte (flat with no
+                                         * resonance); a 1 with none, a half from 36 on (between them: ASSUMPTION) */
+                const float hh = sy_minf(1.f, 2.f * x23), ll = sy_minf(1.f, 2.f - 2.f * x23), a = sy_clampf(0.5f * kq, 0.5f, 1.f);
+                const float q[3] = {lv * hh, lv * (a * (ll + hh) - hh * kq), lv * (ll - hh)};
+                SY_FAR(fb_sect)(l, fbk.fs[0][0], q, g, a1); SY_FAR(fb_sect)(r, fbk.fs[1][0], q, g, a1);
+                N = 0;
+            }
+            for (k = 0; k < N; k++) {
+                const float w = (k == N - 1 ? lv : 1.f) * (k == fl ? fr : 1.f), th = k == N - 1 && k == fl ? lv * (1.f - fr) : 0.f;
+                const float q[3] = {w * wh + th, w * cb, w * cl};
+                SY_FAR(fb_sect)(l, fbk.fs[0][k], q, g, a1); SY_FAR(fb_sect)(r, fbk.fs[1][k], q, g, a1);
             }
         }
         (void)m; (void)dry; (void)wet; (void)pt;
         return;
     }
     if (type <= 2) {
-        const int d = v - 64, a = d < 0 ? -d : d;
+        const float d = vf - 64.f, a = d < 0.f ? -d : d;
         /* (within 8 steps of the middle straight to 0: +1, +4, +8 Hz read at 1, 4, 8 steps) */
-        const float fa = a > 8 ? 12000.f * sy_exp2(-(float)(64 - a) * 0.1875f) : (float)a * (8.2892f / 8.f), dph = (d < 0 ? -fa : fa) * s->ifs;
+        const float fa = a > 8.f ? 12000.f * FEXP2(-(64.f - a) * 0.1875f) : a * (8.2892f / 8.f), dph = (d < 0.f ? -fa : fa) * s->ifs;
         /* each side's two gains: the first path x cos, the second x sin (shape +1: the upper side band alone) */
         float gi[2], gq[2];
         for (c = 0; c < 2; c++) {
@@ -130,67 +222,49 @@ static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
             const float sh = type == 1 ? 0.f : c ? (sb == 7 ? 1.f : sb == 0 ? -1.f : ((float)(sb * 16 + 8) - 64.f) * (1.f / 64.f))
                                                  : (sb >= 127 ? 1.f : ((float)sb - 64.f) * (1.f / 64.f));
             const float th = (1.f - sh) * 0.125f;                    /* turns */
-            gi[c] = sy_cos2pi(th) + sy_sin2pi(th); gq[c] = sy_cos2pi(th) - sy_sin2pi(th);
+            gi[c] = FCOS2PI(th) + FSIN2PI(th); gq[c] = FCOS2PI(th) - FSIN2PI(th);
         }
-        for (i = 0; i < SY_BLOCK; i++) {
-            float ph = d ? fbk.ph + dph : 0.f;   /* (at 0 Hz the oscillator stands at its start: the reference's level there is the same every time) */
-            ph -= (float)(int)ph; if (ph < 0.f) ph += 1.f;
-            fbk.ph = ph;
-            for (c = 0; c < 2; c++) {
-                float *x = c ? r : l, a1 = x[i], b1 = x[i], I, Q, pc = ph + 0.125f - (c ? 0.5f * pt : 0.f);
-                for (k = 0; k < 4; k++) {
-                    float *q = fbk.ap[c][k], y = FBK_AP[0][k] * (a1 + q[3]) - q[1];
-                    q[1] = q[0]; q[0] = a1; q[3] = q[2]; q[2] = y; a1 = y;
-                    q = fbk.ap[c][4 + k]; y = FBK_AP[1][k] * (b1 + q[3]) - q[1];
-                    q[1] = q[0]; q[0] = b1; q[3] = q[2]; q[2] = y; b1 = y;
-                }
-                I = fbk.i1[c]; fbk.i1[c] = a1; Q = b1;
-                x[i] = dry * x[i] + wet * (gi[c] * I * sy_cos2pi(pc) + gq[c] * Q * sy_sin2pi(pc));
+        float ph0 = d != 0.f ? fbk.ph + dph : 0.f;
+        const float tc = d != 0.f ? FCOS2PI(dph) : 1.f, ts = d != 0.f ? FSIN2PI(dph) : 0.f;
+        ph0 -= (float)(int)ph0; if (ph0 < 0.f) ph0 += 1.f;
+        for (c = 0; c < 2; c++) {
+            float pc = ph0 + 0.125f - (c ? 0.5f * pt : 0.f), u[7];
+            pc -= (float)(int)pc; if (pc < 0.f) pc += 1.f;
+            u[0] = dry; u[1] = gi[c]; u[2] = gq[c]; u[3] = wet * FCOS2PI(pc); u[4] = wet * FSIN2PI(pc); u[5] = tc; u[6] = ts;
+            if (type == 1) {            /* (1.0.29: the ring modulator is the plain product, no all-pass beside it: MEASURED, p8 at 0 Hz) */
+                float *x = c ? r : l, co = 1.41421356f * u[3], si = 1.41421356f * u[4];
+                for (i = 0; i < SY_BLOCK; i++) { const float t = co; x[i] *= dry + co; co = co * tc - si * ts; si = si * tc + t * ts; }
+                continue;
             }
+            SY_FAR(fb_shift)(c ? r : l, fbk.ap[c], &fbk.i1[c], u);
         }
+        ph0 += d != 0.f ? dph * (float)(SY_BLOCK - 1) : 0.f; ph0 -= (float)(int)ph0; fbk.ph = ph0 < 0.f ? ph0 + 1.f : ph0;
     } else if (type == 3) {
-        const int res = p[PB + 40] > 127 ? 127 : p[PB + 40], j = v >> 3, rj = res >> 5;
-        const float u = j >= 16 ? 0.f : (float)(v - 8 * j) * (v >= 120 ? 1.f / 7.f : 0.125f), ru = rj >= 3 ? (float)(res - 96) * (1.f / 31.f) : (float)(res & 31) * (1.f / 32.f);
-        const float Q = 0.46f * sy_exp2(0.0293f * 1.442695f * (float)res), kq = 1.f / Q;
+        const int res = (int)rf, j = v >> 3, rj = res >> 5;
+        const float u = j >= 16 ? 0.f : (vf - (float)(8 * j)) * (v >= 120 ? 1.f / 7.f : 0.125f), ru = rj >= 3 ? (rf - 96.f) * (1.f / 31.f) : (rf - (float)(32 * rj)) * (1.f / 32.f);
+        const float Q = 0.46f * FEXP2(0.0293f * 1.442695f * rf), kq = 1.f / Q;
         const float g = (VW_G[rj > 3 ? 3 : rj] + ru * (VW_G[(rj > 3 ? 3 : rj) + 1] - VW_G[rj > 3 ? 3 : rj])) * wet;
-        const float lpk = 1.f - sy_exp2(-6.2831853f * 13500.f * s->ifs * 1.442695f);
+        const float lpk = 1.f - FEXP2(-6.2831853f * 13500.f * s->ifs * 1.442695f);
         float gg[2][2];
         for (k = 0; k < 2; k++) {
-            const float f0 = j >= 16 ? VW_F[16][k] : VW_F[j][k] * sy_exp2(u * sy_log2(VW_F[j + 1][k] / VW_F[j][k]));
-            const float sp = sy_exp2((k ? -0.34f : 0.34f) * pt);      /* (x 0.89 / 1.125 at half a turn) */
-            gg[0][k] = sy_tanpi(sy_minf(f0 * sp * s->ifs, 0.45f)); gg[1][k] = sy_tanpi(sy_minf(f0 / sp * s->ifs, 0.45f));
+            const float f0 = j >= 16 ? VW_F[16][k] : VW_F[j][k] * FEXP2(u * FLOG2(VW_F[j + 1][k] / VW_F[j][k]));
+            const float sp = FEXP2((k ? -0.34f : 0.34f) * pt);      /* (x 0.89 / 1.125 at half a turn) */
+            gg[0][k] = FTANPI(sy_minf(f0 * sp * s->ifs, 0.45f)); gg[1][k] = FTANPI(sy_minf(f0 / sp * s->ifs, 0.45f));
         }
         for (c = 0; c < 2; c++) {
-            float *x = c ? r : l;
-            for (i = 0; i < SY_BLOCK; i++) {
-                float in = x[i], y = 0.f;
-                for (k = 0; k < 2; k++) {       /* a state-variable resonator (trapezoidal), its band output: peak Q */
-                    float *z = fbk.sv[c][k];
-                    const float gk = gg[c][k], a1 = 1.f / (1.f + gk * (gk + kq)), v3 = in - z[1], v1 = a1 * (z[0] + gk * v3), v2 = z[1] + gk * v1;
-                    z[0] = 2.f * v1 - z[0]; z[1] = 2.f * v2 - z[1];
-                    y += v1;
-                }
-                fbk.lp[c] += lpk * (g * y - fbk.lp[c]);
-                x[i] = dry * in + fbk.lp[c];
-            }
+            const float g0 = gg[c][0], g1 = gg[c][1];
+            const float u[7] = {g0, 1.f / (1.f + g0 * (g0 + kq)), g1, 1.f / (1.f + g1 * (g1 + kq)), dry, g, lpk};
+            SY_FAR(fb_vowel)(c ? r : l, fbk.sv[c], &fbk.lp[c], u);
         }
     } else {
-        const int res = p[PB + 40] > 127 ? 127 : p[PB + 40];
-        const float fb = 0.92f * (float)res * (1.f / 127.f), ca = 1.f - 0.2929f * m, cbm = 0.7071f * m;
-        const float n = sy_minf(s->fs / (440.f * sy_exp2(((float)(v > 96 ? 96 : v) - 57.f) * (1.f / 12.f))) - 0.18f, (float)(FBK_N - 4));   /* (the line's length: a lower note stays at its lowest) */
+        const float fb = 0.92f * rf * (1.f / 127.f), ca = 1.f - 0.2929f * m, cbm = 0.7071f * m;
+        const float n = sy_minf(s->fs / (440.f * FEXP2((sy_minf(vf, 96.f) - 57.f) * (1.f / 12.f))) - 0.18f, (float)(FBK_N - 4));   /* (the line's length: a lower note stays at its lowest) */
         const int ni = (int)n < 2 ? 2 : (int)n;
         const float nf = n - (float)ni;     /* the delay read by four points (Lagrange): flat enough inside the feedback */
         const float w0 = -nf * (nf - 1.f) * (nf - 2.f) * (1.f / 6.f), w1 = (nf + 1.f) * (nf - 1.f) * (nf - 2.f) * 0.5f,
                     w2 = -(nf + 1.f) * nf * (nf - 2.f) * 0.5f, w3 = (nf + 1.f) * nf * (nf - 1.f) * (1.f / 6.f);
-        for (i = 0; i < SY_BLOCK; i++) {
-            const int w = fbk.cw, r0 = (w - ni) & (FBK_N - 1), r1 = (w - ni - 1) & (FBK_N - 1), rm = (w - ni + 1) & (FBK_N - 1), r2 = (w - ni - 2) & (FBK_N - 1);
-            for (c = 0; c < 2; c++) {
-                float *x = c ? r : l;
-                const float d = w0 * fbk.cb[c][rm] + w1 * fbk.cb[c][r0] + w2 * fbk.cb[c][r1] + w3 * fbk.cb[c][r2];
-                fbk.cb[c][w] = x[i] + fb * d;
-                x[i] = ca * x[i] + cbm * d;
-            }
-            fbk.cw = (uint16_t)((w + 1) & (FBK_N - 1));
-        }
+        const float u[7] = {w0, w1, w2, w3, fb, ca, cbm};
+        SY_FAR(fb_comb)(l, fbk.cb[0], fbk.cw, ni, u); SY_FAR(fb_comb)(r, fbk.cb[1], fbk.cw, ni, u);
+        fbk.cw = (uint16_t)((fbk.cw + SY_BLOCK) & (FBK_N - 1));
     }
 }

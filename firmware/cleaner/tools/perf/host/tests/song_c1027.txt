@@ -163,7 +163,10 @@ wait 60
 said PART B MUTED
 tap PLAY
 wait 200
-echo == SEQ again: HOME; PLAY there: the song
+echo == SEQ again: its second page, then HOME; PLAY there: the song
+tap SEQ
+wait 100
+viewis 11
 tap SEQ
 wait 100
 viewis 0

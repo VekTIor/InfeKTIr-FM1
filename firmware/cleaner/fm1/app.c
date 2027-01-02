@@ -182,7 +182,17 @@ enum { SH_TIX = SH_LEN };
 #define TV_N 40u                         /* (their values as the panel shows them, past the patch's bytes in shadow: tv_sync) */
 #define SH_TIV SH_LEN
 #endif
-#define SH_LEN ((uint32_t)SH_TIX + TIX_N)
+/* (1.0.30) the arpeggiator's user pattern of a patch (its PATTERN 0), as the bigger model's page C 127 .. has it: byte 0 its
+ * steps 1 .. 32 (0 none: the part's sequencer pattern is the rhythm, as before), then 32 bytes, one a step: bits 0-2 how
+ * loud (0 off, 1 .. 7: AP_V), bits 3-6 how long (AP_L); with the
+ * arpeggiator's mode 7 (into the matrix, no gates) the whole byte its velocity, 1 .. 127, 0 off. In shadow past the page C bytes. In the store AP_PER records a bank
+ * (its slot + 1, the AP_N bytes) in its ninth sector past that one's 8 patches: most patches have none. Frames:
+ *   F0 7D 49 58 05 bb pp <AP_N bytes> cs F7    bb 0 .. 3 a bank with pp its slot (staged, as 02's), 7F the edit buffer
+ *   F0 7D 49 58 06 bb 00 <19 bytes> cs F7      bank bb's slots (bit s % 7 of byte s / 7) lose theirs (staged)
+ * answered as 02's (56 bb pp st; st 4: no room in the bank) */
+#define AP_N 33u
+enum { SH_AP = SH_TIX + TIX_N };
+#define SH_LEN ((uint32_t)SH_AP + AP_N)
 #endif
 _Static_assert(BANK_N <= PA_N && BANKB_N == 128u, "banks A and B: 128 slots each");
 /* the first releases' index (settings_t patch8): A 0..39 (bank A's 40 then), B 40..167, the init patch 168 */
@@ -341,6 +351,52 @@ static int ub_put(uint32_t l, uint32_t off, const void *src, uint32_t n)   /* bk
     store_t = plat_ms() | 1u;
     return r;
 }
+#ifdef SY_TI_X
+static int ub_filled(uint32_t u);
+#define AP_REC (AP_N + 1u)
+#define AP_OFF (UB_SLOTS % UB_PER * 256u)
+#define AP_PER ((BK_PAY - AP_OFF) / AP_REC)
+static uint8_t ap_id[UB_BANKS][AP_PER] PLAT_POOL;   /* each record's slot + 1, 0 free (as staged) */
+static uint32_t ap_obj(uint32_t u) { return u / UB_SLOTS * UB_OBJS + UB_OBJS - 1u; }
+static int ap_find(uint32_t b, uint32_t id)
+{
+    uint32_t k;
+    for (k = 0; k < AP_PER; k++) if (ap_id[b][k] == id) return (int)k;
+    return -1;
+}
+static UI_LATE void ap_scan(void)        /* power-on, after bk_init */
+{
+    uint32_t b, k;
+    for (b = 0; b < UB_BANKS; b++)
+        for (k = 0; k < AP_PER; k++)
+            if (!bk_ph[ap_obj(b * UB_SLOTS)] || bk_read(ap_obj(b * UB_SLOTS), AP_OFF + k * AP_REC, &ap_id[b][k], 1u) != 0
+                || ap_id[b][k] > UB_SLOTS) ap_id[b][k] = 0;
+}
+static UI_LATE int ap_put(uint32_t u, const uint8_t *t)   /* slot u's pattern staged (t 0 or its byte 0: none); 4 no room, 3 the flash */
+{
+    const uint32_t b = u / UB_SLOTS, id = u % UB_SLOTS + 1u;
+    uint8_t r[AP_REC];
+    uint32_t k;
+    int i = ap_find(b, id);
+    const int on = t && t[0];
+    if (!on && i < 0) return 0;
+    if (i < 0 && (i = ap_find(b, 0)) < 0) return 4;
+    r[0] = (uint8_t)(on ? id : 0u);
+    for (k = 0; k < AP_N; k++) r[1u + k] = on ? t[k] & 127u : 0u;
+    if (ub_put(ap_obj(u), AP_OFF + (uint32_t)i * AP_REC, r, AP_REC) != 0) return 3;
+    ap_id[b][i] = r[0];
+    return 0;
+}
+static void ap_read(uint32_t i, uint8_t *t)   /* patch i's (as tix_read) */
+{
+    const uint32_t u = i - PU_0;
+    uint32_t k;
+    int r = -1;
+    if (i >= PU_0 && i < PATCH_INIT && ub_filled(u)) r = ap_find(u / UB_SLOTS, u % UB_SLOTS + 1u);
+    if (r < 0 || bk_read(ap_obj(u), AP_OFF + (uint32_t)r * AP_REC + 1u, t, AP_N) != 0) for (k = 0; k < AP_N; k++) t[k] = 0;
+    if (t[0] > 32u) t[0] = 32u;
+}
+#endif
 static int ub_flush(void)                /* bk_flush, its time kept */
 {
     int r;
@@ -391,6 +447,9 @@ static void ub_scan(void)                /* power-on: the store's sectors found 
 {
     uint32_t u, k;
     bk_init();
+#ifdef SY_TI_X
+    ap_scan();
+#endif
     ub_cached = 0;
     for (k = 0; k < UB_NM; k++)
         ub_nm[k].u1 = 0;
@@ -545,8 +604,9 @@ static UI_SMALL int ub_write(uint32_t u, const uint8_t *b)   /* a patch into slo
 {
     uint32_t k;
 #ifdef SY_TI_X
-    const uint8_t *const tb = b + SH_TIX;   /* (b: shadow's form, its page C bytes past it) */
-#define UB_TIX_PUT() do { if (!r) r = ub_put(tix_obj(u), tix_off(u), tb, TIX_N); } while (0)
+    const uint8_t *const b0 = b, *const tb = b + SH_TIX;   /* (b: shadow's form, its page C bytes past it) */
+#define UB_TIX_PUT() do { if (!r) r = ub_put(tix_obj(u), tix_off(u), tb, TIX_N); \
+                          if (!r && ap_put(u, b0 + SH_AP) == 4) app_say("Arp rhythm", "NO ROOM"); } while (0)
 #else
 #define UB_TIX_PUT() do { } while (0)
 #endif
@@ -6293,6 +6353,7 @@ static void load_patch(uint32_t i)
         shadow[k] = b[k];
 #ifdef SY_TI_X
     tix_read(i, shadow + SH_TIX);
+    ap_read(i, shadow + SH_AP);
 #endif
 #ifdef HYB_SHIMMER
     shx_put(patch_ext(i), shadow);       /* (its extension: as stored, or the defaults) */
@@ -6372,6 +6433,20 @@ static int tix_frame(const uint8_t *f, uint32_t n)   /* (the bytes between F0 an
         return 1;
     }
 #endif
+    if (n >= 8u && f[0] == 0x7D && f[1] == 0x49 && f[2] == 0x58 && (f[3] == 0x05 || f[3] == 0x06)) {   /* (AP_N, above) */
+        const uint32_t m = f[3] == 0x05 ? AP_N : 19u;
+        if (n != 6u + m + 1u) st = 1;
+        else {
+            for (k = 3; k < 6u + m; k++) cs += f[k];
+            if ((cs & 127u) != f[6u + m]) st = 1;
+            else if (f[3] == 0x05 && f[4] == 0x7F) for (k = 0; k < AP_N; k++) shadow[SH_AP + k] = k ? f[6u + k] & 127u : f[6] > 32u ? 32u : f[6];
+            else if (f[4] >= UB_BANKS || f[5] >= UB_SLOTS) st = 2;
+            else if (f[3] == 0x05) st = (uint32_t)ap_put(f[4] * UB_SLOTS + f[5], f + 6);
+            else for (k = 0; k < UB_SLOTS; k++) if (f[6u + k / 7u] >> (k % 7u) & 1u) st |= (uint32_t)ap_put(f[4] * UB_SLOTS + k, 0);
+        }
+        bu_send(0x56, f[4], f[5], st, 3);
+        return 1;
+    }
     if (n != 6u + TIX_N + 1u || f[0] != 0x7D || f[1] != 0x49 || f[2] != 0x58 || f[3] != 0x02) return 0;
     for (k = 3; k < 6u + TIX_N; k++) cs += f[k];
     for (k = 0; k < TIX_N; k++) t[k] = (uint8_t)(f[6u + k] & 127u);
@@ -6747,7 +6822,7 @@ void app_init(void)
             shadow[k] = b[k];
         sy_load_patch(&S, shadow);       /* (before the audio starts) */
 #ifdef SY_TI_X
-        tix_read(set.patch, shadow + SH_TIX); tix_pb_from(shadow); tix_apply(&S, tix_pb);
+        tix_read(set.patch, shadow + SH_TIX); ap_read(set.patch, shadow + SH_AP); tix_pb_from(shadow); tix_apply(&S, tix_pb);
 #endif
 #ifdef HYB_SHIMMER
         shx_put(patch_ext(set.patch), shadow);
@@ -6764,7 +6839,7 @@ void app_init(void)
             shadow_o[k] = b[k];
         sy_load_patch(&SB, shadow_o);
 #ifdef SY_TI_X
-        tix_read(patch_o, shadow_o + SH_TIX); tix_pb_from(shadow_o); tix_apply(&SB, tix_pb);
+        tix_read(patch_o, shadow_o + SH_TIX); ap_read(patch_o, shadow_o + SH_AP); tix_pb_from(shadow_o); tix_apply(&SB, tix_pb);
 #endif
 #ifdef HYB_SHIMMER
         shx_put(patch_ext(patch_o), shadow_o);
@@ -19352,7 +19427,7 @@ static UI_LATE void sx_to_edit(const uint8_t *d)   /* a single into the edit buf
     shadow[256u + SHX_GL] = SHX_GDEF;
 #endif
 #ifdef SY_TI_X
-    for (k = 0; k < TIX_N; k++) shadow[SH_TIX + k] = 0;   /* (its frame follows, or it has none) */
+    for (k = 0; k < TIX_N + AP_N; k++) shadow[SH_TIX + k] = 0;   /* (its frames follow, or it has none) */
 #endif
     sx_edit = 1;
     shadow_send();

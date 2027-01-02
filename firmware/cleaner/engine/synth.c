@@ -425,6 +425,7 @@ SY_COLD void sy_init(sy_synth *s, float fs)
 }
 
 /* ---- parameters */
+#define WV_AT(p, m) ((int)((p) + (m) * (127.f / 128.f) + 0.008f))   /* (1.0.30) a wave with the matrix's offset (a full source is 127 / 128) */
 SY_CTLI static int wave_of(int w, int osc) { return w >= 65 || w < 0 || (osc == 2 && w == 64) ? 0 : w; }   /* (below 0: a
                                          * matrix offset on the wave; the sine, as above the range. Passed on, wave_at()
                                          * read a table of none: NULL + i on the device) */
@@ -445,13 +446,16 @@ SY_CTLI static int wave_of(int w, int osc) { return w >= 65 || w < 0 || (osc == 
 #define WTL_RB(s, wo) ((s)->patch[(wo) && WTL_BOTH(s) ? 12 : PB + 23 + (wo)])   /* the row's byte */
 #define WTL_MB(s, wo) ((s)->patch[(wo) && WTL_BOTH(s) ? 13 : PB + 24 - (wo)])   /* the model's */
 #define WTL_ON(s, wo) ((wo) == WTL_OSC(s) || ((wo) == 1 && WTL_BOTH(s)))
+/* the table of the image: the wave byte, a bad number table 0; (1.0.30) so the matrix's (destinations 8, 13) moving it under 0;
+ * anything else it asks for leaves the table (MEASURED, wsl, la5) */
+SY_CTLI static int WTL_TN(const sy_synth *s, int wo) { const int t = s->patch[wo ? O2_WAVE : O1_WAVE]; return t > 99 || s->wtl_z[wo] ? 0 : t; }
 SY_CTLI static int WTL_BASE(const sy_synth *s, int wo)   /* the first frame's wave: the oscillator's wave byte, its
                                          * bits 7 and 8 in page B 23's (osc 2: B 24's) bits 5 and 6 */
 {
     const int b0 = s->patch[wo ? O2_WAVE : O1_WAVE] | (WTL_RB(s, wo) >> 5 & 3) << 7;
 #ifdef SY_ROM_WAVES
     int n;
-    if (!(WTL_RB(s, wo) & 31)) return SY_FAR(sy_rom_table)(s->patch[wo ? O2_WAVE : O1_WAVE] > 99 ? 0 : s->patch[wo ? O2_WAVE : O1_WAVE], &n);   /* (1.0.29:
+    if (!(WTL_RB(s, wo) & 31)) return SY_FAR(sy_rom_table)(WTL_TN(s, wo), &n);   /* (1.0.29:
                                          * no frames counted: a table of the image, by its number in the wave byte) */
 #endif
     return b0 < 2 ? 2 : b0 > WTL_TOP - 2 ? WTL_TOP - 2 : b0;
@@ -460,7 +464,7 @@ SY_CTLI static int WTL_N(const sy_synth *s, int wo, int b0)   /* the frames: 2 .
 {
     int n = WTL_RB(s, wo) & 31;
 #ifdef SY_ROM_WAVES
-    if (!n) { (void)SY_FAR(sy_rom_table)(s->patch[wo ? O2_WAVE : O1_WAVE] > 99 ? 0 : s->patch[wo ? O2_WAVE : O1_WAVE], &n); return n; }
+    if (!n) { (void)SY_FAR(sy_rom_table)(WTL_TN(s, wo), &n); return n; }
 #endif
     if (n < 2) n = 2;
     if (n > 16) n = 16;
@@ -476,6 +480,7 @@ SY_CTLI static int WTL_MODEL(const sy_synth *s, int wo)
     const int m = WTL_ON(s, wo) ? WTL_MB(s, wo) & 7 : 0;
     return m >= 3 ? m : 0;
 }
+SY_CTLI static uint8_t WTL_SHP(const sy_synth *s, int wo) { const int m = WTL_MODEL(s, wo); return m >= 4 ? 2 : m == 3; }   /* (sy_wtab_t shp) */
 /* osc 2's wave beside osc 1's: at the place p, 1/16 of a frame (the wave itself as model 2 of the job) */
 /* (1.0.29) the Interpolation (osc 1's in A 14, osc 2's in A 15), MEASURED (set wk, 195 readings within 0.01): the way from one frame
  * to the next is gone in the part w = (1 - v / 128)^2 of it about its middle: 0 blends all along, 127 steps */
@@ -503,6 +508,11 @@ SY_COLD __attribute__((noinline)) int sy_wtl_service(sy_synth *s)
             (void)sy_waves_job_step();
             return 1;
         }
+        if (!q && id >= 2 && id <= 63 && !WTL_ON(s, o) && s->wt[o].id != id) {   /* (1.0.30: a wave the matrix asks for) */
+            sy_waves_job_c(&s->wt[o], s, id);
+            (void)sy_waves_job_step();
+            return 1;
+        }
     }
     return 0;
 }
@@ -517,6 +527,9 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
 {
     int i, id[3];
     int m3 = s->patch[B_O3_MODE];
+#ifdef SY_TI_WTL
+    s->wtl_z[0] = s->wtl_z[1] = 0;
+#endif
     id[0] = wave_of(s->patch[O1_WAVE], 1);
     id[1] = wave_of(s->patch[O2_WAVE], 2);
     id[2] = m3 >= 6 ? wave_of(m3 - 4 > 64 ? 0 : m3 - 4, 1) : m3 == 1 && O3_WT(s) == 2 ? id[1] : 0;
@@ -527,9 +540,9 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
             sy_wtab_t *w = &s->wt[i];
             const int b0 = WTL_BASE(s, i), n = WTL_N(s, i, b0);
             int q, k;
-            if (w->stale || w->shp != (WTL_MODEL(s, i) >= 3)) w->fr[0] = w->fr[1] = -1;   /* (a frame of its written anew; the grains'
+            if (w->stale || w->shp != WTL_SHP(s, i)) w->fr[0] = w->fr[1] = -1;   /* (a frame of its written anew; the grains'
                                          * sharp jumps, the plain table's smooth ones: MEASURED, hk) */
-            w->shp = WTL_MODEL(s, i) >= 3;
+            w->shp = WTL_SHP(s, i);
             sy_waves_job_cancel(s);     /* (a wave on its way for the patch before) */
             if (w->hi != 2 || w->fr[0] < b0 || w->fr[0] >= b0 + n || w->fr[1] < b0 || w->fr[1] >= b0 + n || w->fr[0] == w->fr[1]) {
                 sy_waves_job_forget();  /* (the peaks kept: a table may have been uploaded anew) */
@@ -543,6 +556,9 @@ SY_COLD __attribute__((noinline)) static void waves_update(sy_synth *s)
 #endif
     for (i = 0; i < 3; i++)
         if (id[i] >= 2 && id[i] <= 63 && (s->wt[i].id != id[i] || s->wt[i].hi == 2)) {
+#ifdef SY_TI_WTL
+            sy_waves_job_cancel(s);     /* (1.0.30: a wave on its way for the matrix) */
+#endif
             sy_waves_build(&s->wt[i], id[i]);
             s->wt[i].id = (int16_t)id[i];
             s->wt[i].stale = 0;
@@ -747,7 +763,9 @@ static SY_COLD __attribute__((noinline)) int flt_glide(sy_synth *s)   /* one blo
 
 static void arp_switch(sy_synth *s, int on);
 SY_COLD static void ped_release(sy_synth *s);
-#define ARP_HOLD_ON(s) ((s)->patch[B_ARP] && (s)->patch[B_ARP_HOLD])   /* (1.19.15: ARP HOLD acts, see ped_release) */
+/* (InfeKTIr 1.0.30) the bigger model's arpeggiator mode 7: the keys sound as played, its steps move the matrix (arp7_step) */
+#define ARP_NOTES(m) ((m) && (m) != 7)
+#define ARP_HOLD_ON(s) (ARP_NOTES((s)->patch[B_ARP]) && (s)->patch[B_ARP_HOLD])   /* (1.19.15: ARP HOLD acts, see ped_release) */
 #ifdef SY_UNI_CAP
 static SY_COLD void uni_live(sy_synth *s);
 #ifndef UNI_LIVE
@@ -760,9 +778,9 @@ SY_COLD void sy_set_param(sy_synth *s, int i, int val)
     if (i < 0 || i > 255) return;
     if (val < 0) val = 0;
     if (val > 127) val = 127;
-    if ((i == B_ARP || i == B_ARP_HOLD) && !val && ARP_HOLD_ON(s) && !s->sustain_hold) ped_release(s);   /* (1.19.15:
+    if ((i == B_ARP || i == B_ARP_HOLD) && (!val || (i == B_ARP && val == 7)) && ARP_HOLD_ON(s) && !s->sustain_hold) ped_release(s);   /* (1.19.15:
                                          * ARP HOLD or the arpeggiator off: the latched keys go) */
-    if (i == B_ARP && !val != !s->patch[B_ARP]) arp_switch(s, val);
+    if (i == B_ARP && ARP_NOTES(val) != ARP_NOTES(s->patch[B_ARP])) arp_switch(s, ARP_NOTES(val));
 #ifdef SY_UNI_CAP
     if (UNI_LIVE && i == UNISON && val != s->patch[UNISON]) { s->patch[i] = (uint8_t)val; uni_live(s); live = 1; }
 #endif
@@ -2190,6 +2208,7 @@ SY_COLD __attribute__((noinline)) void sy_all_off(sy_synth *s)
 }
 
 static void arp_note_on(sy_synth *s, int key, int vel);
+static void arp7_key(sy_synth *s);
 /* the tempo: an external MIDI clock's while it runs (the ticks' smoothed spacing: the clocked LFOs and
  * the delay), else the patch's (B 16 + 63) */
 /* the voices' control blocks in RAM (SY_CTL_RAM, a firmware's choice: on the FM-1 a cold line of the flash costs ~500
@@ -2368,7 +2387,7 @@ SY_COLD static void ped_release(sy_synth *s)   /* the keys let go that the pedal
     for (k = 0; k < 128; k++)
         if (s->ped_k[k >> 3] >> (k & 7) & 1u) {
             s->ped_k[k >> 3] &= (uint8_t)~(1u << (k & 7));
-            if (s->patch[B_ARP]) arp_note_off(s, k);
+            if (ARP_NOTES(s->patch[B_ARP])) arp_note_off(s, k);
             else note_off(s, k);        /* (the arpeggiator turned off meanwhile: its keys sound as plain notes) */
         }
 }
@@ -2420,7 +2439,8 @@ SY_COLD static void apply_event(sy_synth *s, const sy_event_t *e)
     switch (ty) {
     case 0x90:
         if (e->d2) {
-            if (s->patch[B_ARP] && !(e->d1 & SY_PLAIN)) {
+            if (s->patch[B_ARP] == 7) arp7_key(s);
+            if (ARP_NOTES(s->patch[B_ARP]) && !(e->d1 & SY_PLAIN)) {
                 if (s->patch[B_ARP_HOLD] && !s->sustain_hold) {   /* (1.19.15 ARP HOLD: no key down, only latched
                                          * ones: a new set) */
                     int k;
@@ -2435,7 +2455,7 @@ SY_COLD static void apply_event(sy_synth *s, const sy_event_t *e)
         /* velocity 0: a note off */
         /* fall through */
     case 0x80:
-        if (!s->patch[B_ARP] || (e->d1 & SY_PLAIN)) {
+        if (!ARP_NOTES(s->patch[B_ARP]) || (e->d1 & SY_PLAIN)) {
             ped_now = s->sustain_hold;
             note_off(s, e->d1 & 127);
             ped_now = 0;
@@ -2689,6 +2709,52 @@ SY_COLD static float arp_sw(const sy_synth *s, float q)
 #endif
 #define ARP_US(s, pat) ((pat) == 0 && (s)->arp_u && (s)->arp_u->loop)
 #define ARP_TAB(s, pat) (((pat) >= 1 && (pat) <= SY_ARP_NP) || ARP_US(s, pat))   /* (steps from a table) */
+typedef const uint8_t (*arp_ev_t)[2];
+SY_COLD static arp_ev_t arp_ev(int pat) { return SY_ARP_EV[pat - 1]; }
+SY_COLD static int arp_pv(int pat, int k)   /* step k's velocity of preset pattern pat (1 ..) */
+{
+    int i, o = k;
+    for (i = 0; i < pat - 1; i++) o += SY_ARP_N[i];
+    return SY_ARP_VEL[o];
+}
+/* (1.0.30) mode 7, the steps into the matrix. MEASURED (as2, apv: a sine's pitch by source 28): at a step that is on the source
+ * is (its velocity - 64) / 64, whatever the keys' velocity and its length; a rest keeps it. The first key starts the pattern;
+ * in the other modes the source stands still (0 on a fresh start) */
+SY_COLD static void arp7_key(sy_synth *s)
+{
+    int k;
+    for (k = 0; k < 128; k++) if (s->held[k]) return;
+    s->arp_t = 1e9f;
+}
+SY_COLD static void arp7_step(sy_synth *s)
+{
+    const int pat = s->patch[B_ARP_PAT], clk = s->patch[B_CLK_ARP], tab = ARP_TAB(s, pat);
+    const float q = CLK_Q[clk >= 1 && clk <= 19 ? clk : 4], tick = 60.f / arp_bpm(s) * q * (1.f / 12.f);
+    const uint8_t (*ev)[2] = pat ? arp_ev(pat) : tab ? s->arp_u->ev : 0;
+    const int ne = pat ? SY_ARP_N[pat - 1] : tab ? s->arp_u->n : 0;
+    const float lp = pat || !tab ? 192.f : (float)s->arp_u->loop;
+    float end;
+    if (pat > SY_ARP_NP) return;
+    if (!tab) { s->arp_src = 0.28125f; return; }   /* (no steps of its own: velocity 100 each) */
+    if (s->arp_t >= 1e8f) { s->arp_k = 0; end = 0.f; }
+    else end = s->arp_t + s->bdt / tick;
+#if ARP_LOCK
+    {
+        float w = arp_cph(s, q);
+        if (w >= 0.f && s->arp_t < 1e8f) {
+            w -= s->arp_t * (1.f / 12.f);
+            w -= (float)sy_floori(w + 0.5f);
+            end += s->bdt * sy_clampf(ARP_LK_K * 60.f / arp_bpm(s) * q * w, -ARP_LK_MAX, ARP_LK_MAX) / tick;
+        }
+    }
+#endif
+    while (s->arp_k < ne && (float)ev[s->arp_k][0] + ((ev[s->arp_k][0] % 12u) == 6u ? arp_sw(s, q) : 0.f) <= end) {
+        s->arp_src = (float)((pat ? arp_pv(pat, s->arp_k) : s->arp_u->dv[s->arp_k & 31] + 100) - 64) * (1.f / 128.f);   /* (a full source here is twice the amount byte) */
+        s->arp_k++;
+    }
+    if (end >= lp) { end -= lp; if (end >= lp || end < 0.f) end = 0.f; s->arp_k = 0; }
+    s->arp_t = end < 0.f ? 0.f : end;
+}
 SY_COLD static void arp_step(sy_synth *s)
 {
     arp_pending(s);
@@ -2737,7 +2803,7 @@ SY_COLD static void arp_step(sy_synth *s)
     }
     if (ARP_TAB(s, pat)) {
         float tick = step * (1.f / 12.f), pos, end;
-        const uint8_t (*ev)[2] = pat ? SY_ARP_EV[pat - 1] : s->arp_u->ev;
+        const uint8_t (*ev)[2] = pat ? arp_ev(pat) : s->arp_u->ev;
         int ne = pat ? SY_ARP_N[pat - 1] : s->arp_u->n;
         const float lp = pat ? 192.f : (float)s->arp_u->loop;
         int first = s->arp_t >= 1e8f;   /* (the first note after the keys: a chord sounds at once) */
@@ -2752,7 +2818,7 @@ SY_COLD static void arp_step(sy_synth *s)
 #endif
         while (s->arp_k < ne && ARP_EV0(s->arp_k) <= end) {
 #if ARP_QGATE
-            float g = arp_gq(2.f * q * ((float)ev[s->arp_k][1] - 1.f), L) * (0.25f / q) + (ARP_GK + 2.f * s->bdt) / tick;
+            float g = arp_gq(2.f * q * (!pat && s->arp_u->gl[s->arp_k & 31] ? (float)s->arp_u->gl[s->arp_k & 31] : (float)ev[s->arp_k][1] - 1.f), L) * (0.25f / q) + (ARP_GK + 2.f * s->bdt) / tick;
                                          /* (ticks of step / 12; the note sounds ARP_PC blocks after its start, as
                                          * pattern 0's). The grid is a 48th of a beat at every clock: the nominal
                                          * (ev - 1 at an eighth's clock) scaled by the clock into 48ths, N of them
@@ -2765,7 +2831,7 @@ SY_COLD static void arp_step(sy_synth *s)
             float g = (float)ev[s->arp_k][1] * 0.25f * gl * (1.f / 0.526f);
 #endif
             if (!(ARP_CPEND && mode == 6 && !first)) arp_release(s);   /* (a pending chord ends the last one itself) */
-            s->arp_dv = pat ? 0 : s->arp_u->dv[s->arp_k & 31];
+            s->arp_dv = pat ? arp_pv(pat, s->arp_k) - 100 : s->arp_u->dv[s->arp_k & 31];   /* (1.0.30: the presets' too, MEASURED apv) */
             arp_fire(s, notes, n, oct, mode, first);
             first = 0;
 #if ARP_QGATE
@@ -3121,9 +3187,10 @@ SY_CTL static float src_value(const sy_synth *s, const sy_voice_t *v, int src)
         if (src >= 29 && src <= 31) return 0.5f + 0.5f * v->lfo[src - 29].out;
         if (src == 32) return 0.01f;
         if (src == 33) return 0.1f;
+        if (src == 28) return s->patch[B_ARP] == 7 ? s->arp_src : 0.f;
         if (src == 38) return v->env3.lvl;
         if (src == 39) return v->env4.lvl;
-        /* (28, Arp Input, is 0 until an arpeggiator runs: MEASURED, e1 .. e3, the reference freshly started; afterwards it keeps the last
+        /* (28, Arp Input, but in mode 7, is 0 until an arpeggiator runs: MEASURED, e1 .. e3, the reference freshly started; afterwards it keeps the last
          * one's value, 63 / 128 in aq, -50 / 128 in z: not a property of the patch) */
         if (src >= 34 && src <= 37) {   /* AnaKey 1 and 2, fine and coarse: a small offset for every key, the same sixteen
                                          * steps read from four places (MEASURED, ak: keys 12 .. 115, each a sine's pitch) */
@@ -3227,7 +3294,7 @@ SY_CTL static int matrix(const sy_synth *s, const sy_voice_t *v, float *m, uint8
     for (i = 0; i < nt; i++) {
         const int b = touched[i];
         float e;
-        if ((b >= 105 && b <= 119) || b == O1_KF || b == O2_KF) continue;
+        if ((b >= 105 && b <= 119) || b == O1_KF || b == O2_KF || b == O1_WAVE || b == O2_WAVE) continue;   /* (the waves': wave_of, wave_ask) */
         e = s->pv[b] + m[b];
         if (e > 127.f) m[b] = 127.f - s->pv[b];
         else if (e < 0.f) m[b] = -s->pv[b];
@@ -3532,6 +3599,7 @@ SY_CTL static void gr_setup(const sy_synth *s, sy_vblk_t *b, int wo, float pw, f
     const int m = WTL_MODEL(s, wo);
     const float hz = (float)o->inc * (1.f / 4294967296.f) * s->fs;
     const float *ta, *tb;
+    const int g2 = s->wt[wo].shp == 2, fs = SY_WT_FS(s->wt[wo].shp);
     float rho;
     int l, k;
     b->gr[wo].model = 0; b->gr[wo].ld = 0; b->gr[wo].n[0] = 0.f;
@@ -3549,8 +3617,15 @@ SY_CTL static void gr_setup(const sy_synth *s, sy_vblk_t *b, int wo, float pw, f
     if (!m) rho = 1.f;
     else if (m == 3) rho = 0.5f * (1.f - pw * (1.f / 127.f));
     else {
-        rho = CEXP2((pw - 64.f) * (1.f / 12.f));
-        if (m >= 6) rho *= 261.6256f / sy_maxf(hz, 1.f);
+        if (m >= 6) rho = CEXP2((pw - 64.f) * (1.f / 12.f)) * 261.6256f / sy_maxf(hz, 1.f);
+        else {                          /* (1.0.30) the grains' semitones are whole ratios, between two a straight line (MEASURED, fsh,
+                                         * ji: within 0.01 at 64 .. 127; the formants' are tempered) */
+            static const float JI[13] = {1.f, 17.f / 16.f, 9.f / 8.f, 6.f / 5.f, 5.f / 4.f, 4.f / 3.f, 7.f / 5.f, 3.f / 2.f, 8.f / 5.f, 5.f / 3.f,
+                                         7.f / 4.f, 15.f / 8.f, 2.f};
+            const float x = sy_clampf(pw, 0.f, 127.f) + 8.f;   /* (72 = 6 octaves: the shift 64) */
+            const int i = (int)x, o12 = i / 12, n = i - 12 * o12;
+            rho = (JI[n] + (x - (float)i) * (JI[n + 1] - JI[n])) * (float)(1 << o12) * (1.f / 64.f);
+        }
     }
     for (k = 0; k < 2; k++) {
         float q = rho, hw;
@@ -3564,14 +3639,18 @@ SY_CTL static void gr_setup(const sy_synth *s, sy_vblk_t *b, int wo, float pw, f
                 b->gr[wo].off[k] = (k ? -0.014f : 0.014f) * x * x * hz * q * s->ifs * (float)SY_BLOCK;
             }
         }
-        if (m != 3 && q > 64.f) q = 64.f;        /* (no faster than 64 times the note: MEASURED, z: two low notes with a wide Spread) */
+        { const float qm = m == 5 || m == 7 ? 64.f : 128.f; if (m != 3 && q > qm) q = qm; }   /* (1.0.30: a simple grain no faster than
+                                         * 128 times, MEASURED, ji; a complex one, two periods long, no faster than 64 times the note: MEASURED, z: two low notes with a wide Spread) */
         hw = m == 3 ? hz : hz * q;
         l = wtl_lvl(s, hw);
         b->gr[wo].rho[k] = q; b->gr[wo].g[k] = hw < 0.5f * s->fs ? 1.f : 0.f;
-        b->gr[wo].n[k] = (float)SY_WF_N(l); b->gr[wo].a[k] = ta + SY_WF_AT(l); b->gr[wo].b[k] = tb ? tb + SY_WF_AT(l) : 0;
+        {
+            const int at = g2 ? SY_WG_AT(l) : SY_WF_AT(l);
+            b->gr[wo].n[k] = (float)(g2 ? SY_WG_N(l) : SY_WF_N(l)); b->gr[wo].a[k] = ta + at; b->gr[wo].b[k] = tb ? tb + at : 0;
+        }
         {
             const float *const t0 = s->wt[wo].tab;
-            b->gr[wo].ea[k] = l ? 0 : SY_WF_ED(t0, ta >= t0 + SY_WT_FR); b->gr[wo].eb[k] = l || !tb ? 0 : SY_WF_ED(t0, tb >= t0 + SY_WT_FR);
+            b->gr[wo].ea[k] = l ? 0 : SY_WF_ED(t0, ta >= t0 + fs, s->wt[wo].shp); b->gr[wo].eb[k] = l || !tb ? 0 : SY_WF_ED(t0, tb >= t0 + fs, s->wt[wo].shp);
         }
     }
 }
@@ -3616,13 +3695,19 @@ SY_CTL static void osc_setup(const sy_synth *s, sy_osc_t *o, osc_sc_t *sc, float
         int lvl = 0;
         while (lvl < SY_WAVE_LEVELS - 1 && (float)SY_WT_LVL(lvl) * hz > 0.45f * s->fs) lvl++;
         if (s->wt[slot].id == wave && s->wt[slot].hi == 1) { o->wt = s->wt[slot].tab + SY_WC_AT(lvl); o->wn = (float)SY_WC_N(lvl); }
+#ifdef SY_TI_WTL
+        else if (slot < 2 && s->wt[slot].id >= 2 && s->wt[slot].hi == 1 && !WTL_ON(s, slot)) {   /* (1.0.30: the matrix on
+                                         * the wave: the one before, till the new one is made, wave_ask) */
+            o->wt = s->wt[slot].tab + SY_WC_AT(lvl); o->wn = (float)SY_WC_N(lvl);
+        }
+#endif
         else o->wave = 0;
     }
 #ifdef SY_TI_WTL
     o->wt2 = 0; o->wx = 0.f;
     if (slot < 2 && WTL_ON(s, slot)) {   /* this oscillator plays a table: the two frames loaded, by the index (the shape) */
         const int P = slot, b0 = WTL_BASE(s, P), n = WTL_N(s, P, b0), i0 = s->wt[P].fr[0], i2 = s->wt[P].fr[1];
-        const float *const t0 = s->wt[P].tab, *const t1 = t0 + SY_WT_FR;
+        const float *const t0 = s->wt[P].tab, *const t1 = t0 + SY_WT_FS(s->wt[P].shp);
         /* (1.0.11) the place follows the index by at most WTL_SLEW of a frame a block (a whole table of 16 in a third
          * of a second), so that the frame it comes to is built by then (one a block: sy_wtl_service) and a jump of
          * the index is a quick run through the frames, not a step in the wave; a voice's first block takes the
@@ -4122,9 +4207,29 @@ static B2_LATE int16_t off256(float x)  /* an offset in 1/256 steps (rm_off, dry
 {
     return (int16_t)(sy_clampf(x, -127.f, 127.f) * 256.f);
 }
+#ifdef SY_TI_WTL
+/* (1.0.30) the matrix on a classic oscillator's wave (destinations 8 and 13). MEASURED (set dwn, 74 cases, all): the wave is the
+ * whole part of its byte + the amount x the source, outside 0 .. 63 the sine. An oscillator has one wave made at a time: the
+ * voice started last says which; made in slices after the blocks (sy_wtl_service), the old one plays meanwhile */
+static B2_LATE void wave_ask(sy_synth *s, const float *m)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        const int b = i ? O2_WAVE : O1_WAVE;
+        const int w = wave_of(WV_AT(s->pv[b], m[b]), 1 + i);
+        /* (a table: under 0 table 0, kept until the offset is not below 0 any more: MEASURED, la6) */
+        if (!WTL_ON(s, i) || m[b] >= 0.f) s->wtl_z[i] = 0;
+        else if (s->pv[b] + m[b] * (127.f / 128.f) + 0.008f < 0.f) s->wtl_z[i] = 1;
+        if (!WTL_ON(s, i) && w >= 2 && w <= 63 && s->wt[i].id != w) s->wtl_req[i][0] = (int16_t)w;
+    }
+}
+#endif
 static B2_LATE void fx_take(sy_synth *s, const sy_voice_t *v, const float *m)
 {
     int i, any = 0;
+#ifdef SY_TI_WTL
+    wave_ask(s, m);
+#endif
     NO_UNROLL for (i = 0; i < SY_FXN; i++) {   /* (A 105-119, then page B's: SY_FXB) */
         const float x = m[i < 15 ? 105 + i : SY_FXB[i - 15]];
         s->fxm[i] = x; any |= x != 0.f;
@@ -4945,7 +5050,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                      * until 1.27.15 one cycle from the note at twice the clock. Under the arp no end value: the cycles from
                      * the arp's start, unipolar (MEASURED the same way, the arp of B083's bytes) */
                     if (envm && ph >= v->t_on * lh) ph = 1.f;
-                    if (s->patch[B_ARP] && s->arp_on) {     /* under the arp the phase counts from its start */
+                    if (ARP_NOTES(s->patch[B_ARP]) && s->arp_on) {     /* under the arp the phase counts from its start */
                         float q = ARP_LFO_P0 + s->arp_lt * lh;
                         ph = q - (float)sy_floori(q);
                     }
@@ -5103,8 +5208,8 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
     if (l3d >= 4 && l3d <= 12 && l3d != 6) pw2 -= l3pw;
     if (hz3p > 0.f) osc_setup(s, &b->o3, &vc[vi].o[2], 127.f, pw2, 0, 2, hz3p);   /* (1.0.29: osc 3's pulse has osc 2's pulse
                                          * width, MEASURED (set p2: its lines at a width of 98 within 0.5 dB); before a square) */
-    osc_setup(s, &b->o1, &vc[vi].o[0], shape1, pw1, wave_of((int)(E(O1_WAVE) + 0.5f), 1), 0, hz1);
-    osc_setup(s, &b->o2, &vc[vi].o[1], shape2, pw2, wave_of((int)(E(O2_WAVE) + 0.5f), 2), 1, hz2);
+    osc_setup(s, &b->o1, &vc[vi].o[0], shape1, pw1, wave_of(WV_AT(s->pv[O1_WAVE], m[O1_WAVE]), 1), 0, hz1);
+    osc_setup(s, &b->o2, &vc[vi].o[1], shape2, pw2, wave_of(WV_AT(s->pv[O2_WAVE], m[O2_WAVE]), 2), 1, hz2);
 #ifdef SY_TI_WTL
     gr_setup(s, b, 0, sy_clampf(E(O1_PW), 0.f, 127.f), sy_clampf(E(1), 0.f, 127.f));
     gr_setup(s, b, 1, sy_clampf(E(O2_PW), 0.f, 127.f), sy_clampf(WTL_BOTH(s) ? E(2) : E(1), 0.f, 127.f));
@@ -5118,7 +5223,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
                                          * +d cents, this one at -d), 0.6 dB above osc 2; its own phase; without osc 2's
                                          * FM (MEASURED, tools/measure/o3_bal.py: its lines stay clean while osc 2's
                                          * spread; PROVENANCE.md). Its gain is set from osc 2's below, once g2 is known */
-        osc_setup(s, &b->o3, &vc[vi].o[2], shape2, pw2, wave_of((int)(E(O2_WAVE) + 0.5f), 2), O3_WT(s), hz2 * memo_exp2(vc[vi].mm[MM_O3M], -2.f * det2c / 1200.f));
+        osc_setup(s, &b->o3, &vc[vi].o[2], shape2, pw2, wave_of(WV_AT(s->pv[O2_WAVE], m[O2_WAVE]), 2), O3_WT(s), hz2 * memo_exp2(vc[vi].mm[MM_O3M], -2.f * det2c / 1200.f));
         b->o3_on = 1;
     }
     fmamt = E(O2_FM);                   /* (modes 0-3: LFO 2 and the velocity added below, as indices) */
@@ -6235,9 +6340,14 @@ static uint8_t out_zero;                /* the last block's output: zeros, known
 /* the effects at rest (sy_fx.c SY_FX_REST): part A's / the single engine's chain on its input (z: all 0), skipped
  * when it rests. HYB_MULTI: part A's space takes B's send, at rest only while that is held at 0 (sy_fx_quiet), B
  * sends nothing or A has no space */
+#if defined(HYB_MULTI) && defined(SY_TI_TD16) && defined(SY_TI_RV)
+#define MX_TI_LIVE SY_FAR(sy_ti_mx_live)()   /* (1.0.30: part B's sends into the tape delay and the reverb) */
+#else
+#define MX_TI_LIVE 0
+#endif
 #if SY_FX_REST
 #ifdef HYB_MULTI
-#define FXR_ZIN(s, z) ((z) && (!(s)->dr_on || !(s)->patch[112]) && (!(s)->mx_on || !(s)->patch[112] || (mx_m && mx_m->p[1]->mx_bz)))
+#define FXR_ZIN(s, z) ((z) && (!(s)->dr_on || !(s)->patch[112]) && (!(s)->mx_on || !(s)->patch[112] || (mx_m && mx_m->p[1]->mx_bz)) && !MX_TI_LIVE)
 #else
 #define FXR_ZIN(s, z) ((z) && (!(s)->dr_on || !(s)->patch[112]))   /* (the drums' signal into the space,
                                          * synth.h dr_on) */
@@ -6757,6 +6867,9 @@ SY_COLD void sy_multi_init(sy_multi_t *m, sy_synth *a, sy_synth *b, sy_shared_t 
         s->mx_bl = mx_b[0];
         s->mx_br = mx_b[1];
     }
+#if defined(SY_TI_TD16) && defined(SY_TI_RV)
+    sy_ti_mx_init(a, b);
+#endif
     b->channel = -1;                    /* (the setup routes: sy_multi_midi) */
     for (i = 0; i < SY_MAX_VOICES; i++) sh->v[i].rng = 0x9E3779B9u * (uint32_t)(i + 1);   /* (as A's, SINGLE) */
     m->mode = m->mode_now = SY_M_SINGLE;
@@ -7082,6 +7195,9 @@ void sy_multi_render(sy_multi_t *m, float *out_l, float *out_r, const float *in_
                                          * A's effects never rested (FXR_ZIN): the whole chain ran on the second
                                          * core every block with no voice (docs/v1.19.43.md) */
         m->p[0]->mx_wb = 0.f;
+#if defined(SY_TI_TD16) && defined(SY_TI_RV)
+        SY_FAR(sy_ti_mx_off)();
+#endif
         sy_render(m->p[0], out_l, out_r, in_l, in_r);
     } else render2(m, out_l, out_r, in_l, in_r);
 }

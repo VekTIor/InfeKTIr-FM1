@@ -230,6 +230,7 @@ static UI_LATE void sq_button(int shift) /* SEQ: part A's page, part B's, HOME; 
  * long, how loud; not its notes); no steps: the eighths as before */
 static sy_arp_u_t ss_au[2] PLAT_POOL;
 static uint32_t ss_ah[2] PLAT_POOL;
+static const uint8_t AP_L[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 73, 82, 91, 100, 109, 118, 127};   /* (the page's too) */
 static UI_LATE void ss_arp(void)
 {
     uint32_t i, k, n;
@@ -237,13 +238,42 @@ static UI_LATE void ss_arp(void)
         const sq_pat_t *q = &sqpa[i];
         const uint32_t h = fnv(q, sizeof *q) | 1u, st = SQ_STEPS(q->lc) > 32u ? 32u : SQ_STEPS(q->lc);
         sy_arp_u_t *u = &ss_au[i];
+#ifdef SY_TI_X
+        const uint8_t *ap = (i == ed_part ? shadow : shadow_o) + SH_AP;
         (i ? &SB : &S)->arp_u = u;
+        if (ap[0]) {                     /* (1.0.30: the patch has a rhythm of its own, app.c AP_N) */
+            static const uint8_t AP_V[8] = {0, 1, 30, 60, 80, 100, 114, 127};
+            const int m7 = (i == ed_part ? shadow : shadow_o)[129] == 7u;   /* (into the matrix: a step's byte is its velocity) */
+            const uint32_t ha = (fnv(ap, AP_N) & ~3u) | (m7 ? 2u : 0u), sn = ap[0];
+            if (ha == ss_ah[i]) continue;
+            ss_ah[i] = ha;
+            u->n = 0;
+            for (k = n = 0; k < sn; k++) {
+                const uint32_t st1 = ap[1u + k];
+                if (!(m7 ? st1 : st1 & 7u)) continue;
+                u->ev[n][0] = (uint8_t)(k * 6u); u->ev[n][1] = 1u;
+                u->gl[n] = (uint16_t)AP_L[st1 >> 3 & 15u];
+                u->dv[n++] = (int8_t)((int32_t)(m7 ? st1 : AP_V[st1 & 7u]) - 100);
+            }
+            for (k = 0; k < n; k++) {    /* (MEASURED, ap5: a step's gate is the time to the next one that is on (the last one's: to the pattern's end) x its length
+                                          * / 127, by the patch's LENGTH against 64; ticks of 6 a step, 2 of the gate's a tick) */
+                const uint32_t d = (k + 1u < n ? u->ev[k + 1u][0] : sn * 6u) - u->ev[k][0], g = (2u * d * u->gl[k] + 32u) >> 6;
+                u->gl[k] = (uint16_t)(g ? g : 1u);
+            }
+            u->loop = (uint8_t)(sn * 6u);
+            u->n = (uint8_t)n;
+            continue;
+        }
+#else
+        (i ? &SB : &S)->arp_u = u;
+#endif
         if (h == ss_ah[i]) continue;
         ss_ah[i] = h;
         for (k = n = 0; k < st; k++) {
             if (!(q->st[k].ev & SQ_ON) || !q->st[k].vel) continue;
             u->ev[n][0] = (uint8_t)(k * 6u);
             u->ev[n][1] = (uint8_t)((q->st[k].la & 31u) == SS_SLIDE ? 2u : q->st[k].la & 31u);
+            u->gl[n] = 0;
             u->dv[n++] = (int8_t)((int32_t)q->st[k].vel - 100);
         }
         for (k = 0; k < n; k++) {        /* (a step as written: half the time to the next one, the TI's as shipped;

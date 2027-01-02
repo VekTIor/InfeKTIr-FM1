@@ -60,6 +60,11 @@ static struct {
     float cl, cr, ol, orr, fx;          /* the two times in use, the ones faded from, the fade's place (1: none) */
     uint32_t w;
     uint8_t was;
+#ifdef SY_TI_TD16
+    uint32_t dirty;                     /* (1.0.30) the loop's 32 stretches not yet wiped since it came on, td_wipe */
+    uint8_t half;                       /* (1.0.30) the loop holds every second frame: 1 running, 2 a fade in due */
+    float hx[6], hl[3], hr[3];          /* the two half band filters' past */
+#endif
 } td;
 #define TI_TAPE_ON(s) (((s)->patch[PB + 62] & 64) && ((s)->patch[PB + 20] & 3) && (s)->patch[116])
 static int ti_tape_still(void)
@@ -93,7 +98,7 @@ static inline float td_rd(float d)      /* the loop d frames ago, by four points
  * (4e-4 of a frame off at most). Without them (whole frames) a read is one word: the same bits as four points at 0. The
  * loop before it (td_slow): a cross-fade of the times, times of a few frames */
 #define TD_SEG 16
-typedef struct { float fb, dry, wet, g, kq, a1, hk, hd, lk, ng, md, mr, tl, tr, ifs; int wide, bw, hold, dop; } td_par;
+typedef struct { float fb, dry, wet, g, kq, a1, hk, hd, lk, ng, md, mr, tl, tr, ifs; int wide, bw, hold, dop, len; } td_par;
 TD_FN void td_read(float *o, float d, float dd)          /* TD_SEG reads from d frames ago, d moving by dd a frame */
 {
     float w[TD_SEG + 5];                 /* the words around the reads as numbers, frame td.w - d0 - 3 first */
@@ -128,7 +133,7 @@ TD_FN void td_run(const td_par *q, float *l, float *r)
 {
     float el[TD_SEG], er[TD_SEG], x[TD_SEG];
     int n, i;
-    for (n = 0; n < SY_BLOCK; n += TD_SEG, l += TD_SEG, r += TD_SEG) {
+    for (n = 0; n < q->len; n += TD_SEG, l += TD_SEG, r += TD_SEG) {
         if (q->md == 0.f && !q->dop) {
             const uint32_t kl = td.w - (uint32_t)(int)td.cl, kr = td.w - (uint32_t)(int)td.cr;
             for (i = 0; i < TD_SEG; i++) { el[i] = TD_GET((kl + (uint32_t)i) & (TD_N - 1)); er[i] = TD_GET((kr + (uint32_t)i) & (TD_N - 1)); }
@@ -180,33 +185,119 @@ TD_FN void td_run(const td_par *q, float *l, float *r)
         for (i = 0; i < TD_SEG; i++) { l[i] = q->dry * l[i] + q->wet * el[i]; r[i] = q->dry * r[i] + q->wet * er[i]; }
     }
 }
+#ifdef SY_TI_TD16
+/* (1.0.30) the loop comes on from silence: its 32 stretches of 1,024 frames wiped as they are needed, before the block that
+ * writes into one or reads it (the times now and the ones they go to, 320 frames either side), and one more a block: done
+ * within 32 blocks (93 ms), what is heard the same as wiped at once */
+SY_COLD static __attribute__((noinline)) void td_wipe(float tl, float tr)
+{
+    const float t[5] = {0.f, td.cl, td.cr, tl, tr};
+    uint32_t want = td.dirty & (0u - td.dirty), k, i;
+    for (k = 0; k < 5u; k++) {
+        const uint32_t a = td.w - (uint32_t)(int)t[k];
+        if (!k) want |= 1u << (a >> 10 & 31u) | 1u << ((a + SY_BLOCK + 8u) >> 10 & 31u);
+        else want |= 1u << ((a - 320u) >> 10 & 31u) | 1u << ((a + SY_BLOCK + 320u) >> 10 & 31u);
+    }
+    want &= td.dirty;
+    for (k = 0; k < 32u; k++) if (want >> k & 1u) {
+        uint32_t *u = (uint32_t *)(void *)(TD_BUF + k * (TD_N / 32));
+        for (i = 0; i < TD_N / 64; i++) u[i] = 0u;
+    }
+    td.dirty &= ~want;
+}
+/* (1.0.30) a clocked time over the loop's 741 ms (5/16 under 101 BPM, 4/16 under 81, 3/16 under 61): the loop at half the
+ * rate, so twice as long (till 1.0.29 both times were halved then). A half band filter before it (seven points:
+ * -1 0 9 16 9 0 -1, / 32) and the same between its frames after it: the echoes' top from about 9 kHz on is less. A time
+ * that changes: one block faded out, one faded in */
+static __attribute__((noinline)) void td_half(td_par *q, float *l, float *r)
+{
+    SY_WORK_ATTR static float x[SY_BLOCK + 6], a[SY_BLOCK / 2], b[SY_BLOCK / 2];   /* (not on the stack) */
+    const float dry = q->dry, wet = q->wet;
+    const int out = sy_absf(td.cl - q->tl) + sy_absf(td.cr - q->tr) > 0.01f, in = td.half == 2;
+    int i, c;
+    for (i = 0; i < 6; i++) x[i] = td.hx[i];
+    for (i = 0; i < SY_BLOCK; i++) x[6 + i] = 0.5f * (l[i] + r[i]);
+    for (i = 0; i < 6; i++) td.hx[i] = x[SY_BLOCK + i];
+    for (i = 0; i < SY_BLOCK / 2; i++) {
+        const float *p = x + 2 * i + 1;
+        a[i] = b[i] = (1.f / 32.f) * (16.f * p[3] + 9.f * (p[2] + p[4]) - p[0] - p[6]);
+    }
+    q->len = SY_BLOCK / 2; q->dry = 0.f; q->wet = 1.f; q->dop = 0;
+    SY_FAR(td_run)(q, a, b);
+    for (c = 0; c < 2; c++) {
+        float *o = c ? r : l, *y = c ? b : a, *h = c ? td.hr : td.hl, g = in ? 0.f : 1.f;
+        const float dg = in == out ? 0.f : (out ? -1.f : 1.f) * (1.f / SY_BLOCK);
+        float h0 = h[0], h1 = h[1], h2 = h[2];
+        for (i = 0; i < SY_BLOCK / 2; i++) {
+            const float h3 = y[i];
+            o[2 * i] = dry * o[2 * i] + wet * g * h1; g += dg;
+            o[2 * i + 1] = dry * o[2 * i + 1] + wet * g * 0.0625f * (9.f * (h1 + h2) - h0 - h3); g += dg;
+            h0 = h1; h1 = h2; h2 = h3;
+        }
+        h[0] = h0; h[1] = h1; h[2] = h2;
+    }
+    td.half = 1;
+    if (out) { td.cl = q->tl; td.cr = q->tr; td.half = 2; }
+}
+#endif
 /* (1.0.29: the numbers once a block and the seldom loop in the flash, td_run and td_read in the RAM code) */
 static __attribute__((noinline)) void ti_tape(sy_synth *s, float *l, float *r)
 {
     static const float RL[7] = {0.25f, 0.5f, 0.75f, 1.f, 1.f, 1.f, 1.f}, RR[7] = {1.f, 1.f, 1.f, 1.f, 0.75f, 0.5f, 0.25f};
     static const float CK[6] = {0.03125f, 0.0625f, 0.125f, 0.1875f, 0.25f, 0.3125f};   /* of a bar of four beats */
+#ifdef SY_TI_MXB
+    const int bo = ti_mx.tw > 0.f, own = TI_TAPE_ON(s) || !bo;   /* (1.0.30, sy_fx.c: part B sends; whose settings) */
+    const uint8_t *p = own ? s->patch : ti_mx.b->patch;
+    float dk = 0.f;
+#else
     const uint8_t *p = s->patch;
+#endif
     const int type = p[PB + 20] & 3, ratio = (p[PB + 20] >> 2) & 7, fv = p[115] > 127 ? 127 : p[115], bw = p[118] > 127 ? 127 : p[118];
     const int mv = p[117] > 127 ? 127 : p[117], qv = p[119] > 127 ? 127 : p[119];
     float tl, tr, fb, dry, wet, g = 0.f, kq = 0.f, a1 = 0.f, md, mr, lim = (float)(TD_N - 64);
     float hk = 0.f, hd = 0.f, lk = 1.f, ng = 1.f;    /* (the wide band pass: a high pass, a low pass, the peak's gain) */
-    int i, wide = 0;
+    float ifs = s->ifs;
+    int i, wide = 0, half = 0;
 #ifdef SY_TI_TD16
     td_s = s;
+#ifdef SY_TI_MXB
+    if ((!bo && !TI_TAPE_ON(s)) || s->patch[112]) { td.was = 0; return; }
+#else
     if (!TI_TAPE_ON(s) || p[112]) { td.was = 0; return; }   /* (a classic delay or reverb mode: that one has the memory) */
+#endif
 #else
     if (!TI_TAPE_ON(s)) { td.was = 0; return; }
 #endif
+#ifdef SY_TI_TD16
+    if (type == 1) {
+        const float bar = 240.f / (s->dl_bpm >= 1.f ? s->dl_bpm : 120.f) * s->fs;
+        const int cl = p[114] & 7, cr = (p[114] >> 3) & 7;
+        const float m = bar * CK[cl > cr ? (cl > 5 ? 5 : cl) : cr > 5 ? 5 : cr];
+        half = m > (td.was && td.half ? 0.97f : 1.f) * lim;   /* (a tempo at the edge: no to and fro) */
+        if (half) ifs *= 2.f;
+    }
+    if ((td.half != 0) != half) td.was = 0;   /* (from one to the other: from silence) */
+#endif
     if (!td.was) {
+#ifdef SY_TI_TD16
+        td.dirty = 0xFFFFFFFFu;         /* (wiped in stretches, td_wipe: all at once was a dropout on the FM-1) */
+#else
         for (i = 0; i < TD_N; i++) TD_BUF[i] = 0;
+#endif
         td.z[0] = td.z[1] = 0.f; td.w = 0; td.was = 1;
         td.cl = 0.f;                    /* (the times: taken as they are, below) */
+#ifdef SY_TI_TD16
+        td.half = (uint8_t)half;
+        for (i = 0; i < 6; i++) td.hx[i] = 0.f;
+        for (i = 0; i < 3; i++) td.hl[i] = td.hr[i] = 0.f;
+#endif
     }
     if (type == 1) {
         const float bar = 240.f / (s->dl_bpm >= 1.f ? s->dl_bpm : 120.f) * s->fs;
         const int cl = p[114] & 7, cr = (p[114] >> 3) & 7;
         tl = bar * CK[cl > 5 ? 5 : cl]; tr = bar * CK[cr > 5 ? 5 : cr];
 #ifdef SY_TI_TD16
+        if (half) { tl *= 0.5f; tr *= 0.5f; }
         while (tl > lim || tr > lim) { tl *= 0.5f; tr *= 0.5f; }   /* (the loop's length: both halved, the pattern kept) */
 #endif
     } else {
@@ -218,22 +309,26 @@ static __attribute__((noinline)) void ti_tape(sy_synth *s, float *l, float *r)
     fb = -(fv <= 64 ? (float)fv * (1.f / 64.f) : 1.f + (float)((fv - 64) * (fv - 64)) * (1.f / 4096.f));   /* (each repeat turned over: +1.00 -0.50 +0.25 -0.125, te, st) */
     SY_FAR(send_law)((float)(p[116] > 127 ? 127 : p[116]), &dry, &wet);
     dry *= s->dry_g;
+#ifdef SY_TI_MXB
+    if (!own) { dry = 1.f; wet = 0.f; }
+    if (bo) { dk = dry; dry = 0.f; wet = ti_mx_join(l, r, ti_mxt, ti_mxt, wet, ti_mx.tw); }
+#endif
     if (bw) {                           /* the band pass: a state-variable filter, its band output x 1 / Q */
         const float fc = 20.7f * FEXP2((float)qv * (1.f / 12.f));   /* (1.0.29, te: 133, 336, 836, 2090, 5262, 13260 Hz at 32 .. 112) */
         const float q = FEXP2((-3.575f + 0.0408f * (float)bw) * 1.442695f);
         kq = 1.f / q;
         if (q < 0.5f) {                 /* two real corners, fc / rr and fc x rr (rr + 1 / rr = 1 / Q): one pole each, so
                                          * that a corner may lie above half the rate (the centre goes to 480 kHz) */
-            const float rr = 0.5f * (kq + SY_FAR(sy_sqrt)(kq * kq - 4.f)), fh = fc / rr * s->ifs, fl = fc * rr * s->ifs;
+            const float rr = 0.5f * (kq + SY_FAR(sy_sqrt)(kq * kq - 4.f)), fh = fc / rr * ifs, fl = fc * rr * ifs;
             wide = 1; ng = 1.f + 1.f / (rr * rr);
             if (fh > 0.2f) hd = 1.f / (6.2831853f * fh);                      /* far above: the slope alone */
             else hk = FTANPI(fh) / (1.f + FTANPI(fh));
             lk = fl > 0.45f ? 1.f : FTANPI(fl) / (1.f + FTANPI(fl));
-        } else { g = FTANPI(sy_minf(fc * s->ifs, 0.49f)); a1 = 1.f / (1.f + g * (g + kq)); }
+        } else { g = FTANPI(sy_minf(fc * ifs, 0.49f)); a1 = 1.f / (1.f + g * (g + kq)); }
     }
     /* the drift: +- 0.6 ms (less under 32), its rate rising with the value's 3.34th power to 4.93 Hz */
-    md = 0.0006f * s->fs * (mv < 32 ? (float)mv * (1.f / 32.f) : 1.f);
-    mr = mv ? 4.93f * FEXP2(3.34f * FLOG2((float)mv * (1.f / 127.f))) * s->ifs : 0.f;
+    md = (half ? 0.0003f : 0.0006f) * s->fs * (mv < 32 ? (float)mv * (1.f / 32.f) : 1.f);
+    mr = mv ? 4.93f * FEXP2(3.34f * FLOG2((float)mv * (1.f / 127.f))) * ifs : 0.f;
     /* The times when they move (a controller, the matrix, the tempo). MEASURED on the reference (the working folder's
      * dp1: a held sine, wet only, the time byte stepped 64 -> 96 -> 64 and swept): Tape Doppler (type 3) lets the time
      * follow its target by one pole of 100 ms and reads the loop straight, so the pitch glides (the down step's speed
@@ -241,7 +336,22 @@ static __attribute__((noinline)) void ti_tape(sy_synth *s, float *l, float *r)
      * starts backwards); Tape Free keeps the pitch and dips 2 to 4 dB for 0.1 to 0.4 s: a cross-fade from the old time
      * to the new one, here straight over 100 ms, a change inside one taken after it. Tape Clocked as Tape Free: not read */
     if (td.cl == 0.f) { td.cl = tl; td.cr = tr; td.fx = 1.f; }
-    else if (type != 3 && td.fx >= 1.f && (td.cl != tl || td.cr != tr)) { td.ol = td.cl; td.orr = td.cr; td.cl = tl; td.cr = tr; td.fx = 0.f; }
+#ifdef SY_TI_TD16
+    if (td.dirty) SY_FAR(td_wipe)(tl, tr);
+#endif
+#ifdef SY_TI_TD16
+    if (half) {
+        td_par q;
+        q.fb = fb; q.dry = dry; q.wet = wet; q.g = g; q.kq = kq; q.a1 = a1; q.hk = hk; q.hd = hd; q.lk = lk; q.ng = ng; q.md = md; q.mr = mr;
+        q.tl = tl; q.tr = tr; q.ifs = ifs; q.wide = wide; q.bw = bw; q.hold = fv > 64;
+        td_half(&q, l, r);
+#ifdef SY_TI_MXB
+        if (bo) { if (own) ti_mx_dry(l, r, dk); else ti_mx_echo(l, r); }
+#endif
+        return;
+    }
+#endif
+    if (td.cl != 0.f && type != 3 && td.fx >= 1.f && (td.cl != tl || td.cr != tr)) { td.ol = td.cl; td.orr = td.cr; td.cl = tl; td.cr = tr; td.fx = 0.f; }
     if (td.fx >= 1.f || type == 3) {
         td.fx = 1.f;
         if (sy_minf(sy_minf(td.cl, td.cr), sy_minf(tl, tr)) - md > (float)(TD_SEG + 3)
@@ -249,8 +359,11 @@ static __attribute__((noinline)) void ti_tape(sy_synth *s, float *l, float *r)
             && sy_maxf(sy_absf(td.cl - tl), sy_absf(td.cr - tr)) * s->ifs < 0.005f) {   /* (a glide over 5 ms: td_slow, its speed) */
             td_par q;
             q.fb = fb; q.dry = dry; q.wet = wet; q.g = g; q.kq = kq; q.a1 = a1; q.hk = hk; q.hd = hd; q.lk = lk; q.ng = ng; q.md = md; q.mr = mr;
-            q.tl = tl; q.tr = tr; q.ifs = s->ifs; q.wide = wide; q.bw = bw; q.hold = fv > 64; q.dop = td.cl != tl || td.cr != tr;
+            q.tl = tl; q.tr = tr; q.ifs = s->ifs; q.wide = wide; q.bw = bw; q.hold = fv > 64; q.dop = td.cl != tl || td.cr != tr; q.len = SY_BLOCK;
             SY_FAR(td_run)(&q, l, r);
+#ifdef SY_TI_MXB
+            if (bo) { if (own) ti_mx_dry(l, r, dk); else ti_mx_echo(l, r); }
+#endif
             return;
         }
     }
@@ -289,4 +402,7 @@ static __attribute__((noinline)) void ti_tape(sy_synth *s, float *l, float *r)
         r[i] = dry * r[i] + wet * er;
     }
     }
+#ifdef SY_TI_MXB
+    if (bo) { if (own) ti_mx_dry(l, r, dk); else ti_mx_echo(l, r); }
+#endif
 }

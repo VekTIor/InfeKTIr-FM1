@@ -27,22 +27,28 @@
  *   input by the mix; the delay one period of the frequency's note (0 = C0 .. 96 = C8, above 96 the same) less 0.18
  *   of a frame; the feedback 0.92 x resonance / 127. Fitted to the reference's response (25 cases: the two gains
  *   0.70 .. 0.73 at full mix; 0.92 / 0.18, 0.85 / 0.36, 0.78 / 0.53 at mix 32, 64, 96; the feedback 0.02, 0.24, 0.47,
- *   0.70, 0.92 at resonance 0, 32, 64, 96, 127). Its stereo phase is NOT played. */
+ *   0.70, 0.92 at resonance 0, 32, 64, 96, 127). Its stereo phase: half a
+ *   semitone either way (1.0.30). */
 #ifndef FBK_N
 #define FBK_N 4096                      /* the comb's frames a side (a power of two): its lowest note fs / FBK_N. A firmware
                                          * short of memory gives fewer (InfeKTIr on the FM-1: 1024, 43 Hz) */
 #endif
-SY_WORK_ATTR static struct {
+#ifdef HYB_MULTI
+#define FBK_P 2
+#else
+#define FBK_P 1
+#endif
+SY_WORK_ATTR static struct fbk_st {
     float ap[2][8][4];                  /* the all-pass sections' x1, x2, y1, y2: [side][section] */
     float i1[2];                        /* the first chain's one-frame delay */
     float ph;                           /* the oscillator's phase, turns */
     float sv[2][2][2];                  /* the vowel's resonators' two states: [side][resonator] */
     float lp[2];
     float fs[2][3][2];                  /* types 5 to 11: the filter sections' two states: [side][section] */
-    float cb[2][FBK_N];
     uint16_t cw;
     uint8_t was;
-} fbk;
+} fbk_s[FBK_P];
+SY_WORK_ATTR static float fbk_cb[2][FBK_N];   /* the comb's line: part A's alone (1.0.30; with part B a comb passes) */
 static const float FBK_AP[2][4] = {{0.6923878f, 0.9360654322959f, 0.9882295226860f, 0.9987488452737f},
                                    {0.4021921162426f, 0.8561710882420f, 0.9722909545651f, 0.9952884791278f}};
 static const float VW_F[17][2] = {{296.f, 642.f}, {438.f, 760.f}, {590.f, 891.f}, {764.f, 1082.f}, {997.f, 1398.f}, {762.f, 1695.f},
@@ -52,9 +58,9 @@ static const float VW_G[5] = {1.45f, 0.71f, 0.64f, 0.57f, 0.52f};   /* at resona
 
 static int ti_fbank_still(void)         /* nothing left in the comb's delay */
 {
-    const uint32_t *u = (const uint32_t *)(const void *)fbk.cb;
+    const uint32_t *u = (const uint32_t *)(const void *)fbk_cb;
     int i;
-    if (!fbk.was) return 1;
+    if (fbk_s[0].was != 4) return 1;
     for (i = 0; i < 2 * FBK_N; i++) if ((u[i] & 0x7f800000u) > 0x30000000u) return 0;   /* (above ~2^-31) */
     return 1;
 }
@@ -152,6 +158,11 @@ FB_FN float fb_v(float d)
 static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
 {
     const uint8_t *p = s->patch;
+#ifdef HYB_MULTI
+    struct fbk_st *const fk = &fbk_s[s->pidx ? 1 : 0];
+#else
+    struct fbk_st *const fk = &fbk_s[0];
+#endif
     const int type = p[PB + 29] & 15;
     const float vf = s->fxv[FB_BANK], rf = s->fxv[FB_BANK + 1];   /* (1.0.29: with the matrix's offsets) */
     const int v = (int)vf;
@@ -159,14 +170,15 @@ static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
     const float dry = FCOS2PI(0.25f * m), wet = FSIN2PI(0.25f * m);
     const float pt = ((float)p[PB + 39] - 64.f) * (1.f / 128.f);   /* the stereo phase, turns: -0.5 .. 0.5 */
     int i, c, k;
-    if (type < 1 || type > 11 || !p[PB + 37]) {
-        if (fbk.was) { fbk.was = 0; }
+    if (type < 1 || type > 11 || !p[PB + 37] || (type == 4 && s->pidx)) {
+        if (fk->was) { fk->was = 0; }
         return;
     }
-    if (fbk.was != type) {              /* (switched on or to another type: from silence) */
-        float keep = fbk.ph;
-        for (i = 0; i < (int)(sizeof fbk / sizeof(float)); i++) ((float *)(void *)&fbk)[i] = 0.f;
-        fbk.ph = keep; fbk.cw = 0; fbk.was = (uint8_t)type;
+    if (fk->was != type) {              /* (switched on or to another type: from silence) */
+        float keep = fk->ph;
+        for (i = 0; i < (int)(sizeof *fk / sizeof(float)); i++) ((float *)(void *)fk)[i] = 0.f;
+        if (type == 4) for (i = 0; i < FBK_N; i++) fbk_cb[0][i] = fbk_cb[1][i] = 0.f;
+        fk->ph = keep; fk->cw = 0; fk->was = (uint8_t)type;
     }
     if (type >= 5) {
         /* Types 5 to 11, the filters (MEASURED, fb3: a saw through each over the frequency, the resonance and the two
@@ -199,13 +211,13 @@ static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
                                          * resonance); a 1 with none, a half from 36 on (between them: ASSUMPTION) */
                 const float hh = sy_minf(1.f, 2.f * x23), ll = sy_minf(1.f, 2.f - 2.f * x23), a = sy_clampf(0.5f * kq, 0.5f, 1.f);
                 const float q[3] = {lv * hh, lv * (a * (ll + hh) - hh * kq), lv * (ll - hh)};
-                SY_FAR(fb_sect)(l, fbk.fs[0][0], q, g, a1); SY_FAR(fb_sect)(r, fbk.fs[1][0], q, g, a1);
+                SY_FAR(fb_sect)(l, fk->fs[0][0], q, g, a1); SY_FAR(fb_sect)(r, fk->fs[1][0], q, g, a1);
                 N = 0;
             }
             for (k = 0; k < N; k++) {
                 const float w = (k == N - 1 ? lv : 1.f) * (k == fl ? fr : 1.f), th = k == N - 1 && k == fl ? lv * (1.f - fr) : 0.f;
                 const float q[3] = {w * wh + th, w * cb, w * cl};
-                SY_FAR(fb_sect)(l, fbk.fs[0][k], q, g, a1); SY_FAR(fb_sect)(r, fbk.fs[1][k], q, g, a1);
+                SY_FAR(fb_sect)(l, fk->fs[0][k], q, g, a1); SY_FAR(fb_sect)(r, fk->fs[1][k], q, g, a1);
             }
         }
         (void)m; (void)dry; (void)wet; (void)pt;
@@ -224,7 +236,7 @@ static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
             const float th = (1.f - sh) * 0.125f;                    /* turns */
             gi[c] = FCOS2PI(th) + FSIN2PI(th); gq[c] = FCOS2PI(th) - FSIN2PI(th);
         }
-        float ph0 = d != 0.f ? fbk.ph + dph : 0.f;
+        float ph0 = d != 0.f ? fk->ph + dph : 0.f;
         const float tc = d != 0.f ? FCOS2PI(dph) : 1.f, ts = d != 0.f ? FSIN2PI(dph) : 0.f;
         ph0 -= (float)(int)ph0; if (ph0 < 0.f) ph0 += 1.f;
         for (c = 0; c < 2; c++) {
@@ -236,9 +248,9 @@ static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
                 for (i = 0; i < SY_BLOCK; i++) { const float t = co; x[i] *= dry + co; co = co * tc - si * ts; si = si * tc + t * ts; }
                 continue;
             }
-            SY_FAR(fb_shift)(c ? r : l, fbk.ap[c], &fbk.i1[c], u);
+            SY_FAR(fb_shift)(c ? r : l, fk->ap[c], &fk->i1[c], u);
         }
-        ph0 += d != 0.f ? dph * (float)(SY_BLOCK - 1) : 0.f; ph0 -= (float)(int)ph0; fbk.ph = ph0 < 0.f ? ph0 + 1.f : ph0;
+        ph0 += d != 0.f ? dph * (float)(SY_BLOCK - 1) : 0.f; ph0 -= (float)(int)ph0; fk->ph = ph0 < 0.f ? ph0 + 1.f : ph0;
     } else if (type == 3) {
         const int res = (int)rf, j = v >> 3, rj = res >> 5;
         const float u = j >= 16 ? 0.f : (vf - (float)(8 * j)) * (v >= 120 ? 1.f / 7.f : 0.125f), ru = rj >= 3 ? (rf - 96.f) * (1.f / 31.f) : (rf - (float)(32 * rj)) * (1.f / 32.f);
@@ -254,17 +266,20 @@ static __attribute__((noinline)) void ti_fbank(sy_synth *s, float *l, float *r)
         for (c = 0; c < 2; c++) {
             const float g0 = gg[c][0], g1 = gg[c][1];
             const float u[7] = {g0, 1.f / (1.f + g0 * (g0 + kq)), g1, 1.f / (1.f + g1 * (g1 + kq)), dry, g, lpk};
-            SY_FAR(fb_vowel)(c ? r : l, fbk.sv[c], &fbk.lp[c], u);
+            SY_FAR(fb_vowel)(c ? r : l, fk->sv[c], &fk->lp[c], u);
         }
     } else {
         const float fb = 0.92f * rf * (1.f / 127.f), ca = 1.f - 0.2929f * m, cbm = 0.7071f * m;
-        const float n = sy_minf(s->fs / (440.f * FEXP2((sy_minf(vf, 96.f) - 57.f) * (1.f / 12.f))) - 0.18f, (float)(FBK_N - 4));   /* (the line's length: a lower note stays at its lowest) */
+        for (c = 0; c < 2; c++) {       /* (1.0.30, MEASURED, cph, 50 cases: the stereo phase tunes the sides apart, the left up and the
+                                         * right down by half a semitone at +180 degrees, the other way at -180) */
+        const float n = sy_minf(s->fs / (440.f * FEXP2((sy_minf(vf, 96.f) - 57.f + (c ? -pt : pt)) * (1.f / 12.f))) - 0.18f, (float)(FBK_N - 4));   /* (the line's length: a lower note stays at its lowest) */
         const int ni = (int)n < 2 ? 2 : (int)n;
         const float nf = n - (float)ni;     /* the delay read by four points (Lagrange): flat enough inside the feedback */
         const float w0 = -nf * (nf - 1.f) * (nf - 2.f) * (1.f / 6.f), w1 = (nf + 1.f) * (nf - 1.f) * (nf - 2.f) * 0.5f,
                     w2 = -(nf + 1.f) * nf * (nf - 2.f) * 0.5f, w3 = (nf + 1.f) * nf * (nf - 1.f) * (1.f / 6.f);
         const float u[7] = {w0, w1, w2, w3, fb, ca, cbm};
-        SY_FAR(fb_comb)(l, fbk.cb[0], fbk.cw, ni, u); SY_FAR(fb_comb)(r, fbk.cb[1], fbk.cw, ni, u);
-        fbk.cw = (uint16_t)((fbk.cw + SY_BLOCK) & (FBK_N - 1));
+        SY_FAR(fb_comb)(c ? r : l, fbk_cb[c], fk->cw, ni, u);
+        }
+        fk->cw = (uint16_t)((fk->cw + SY_BLOCK) & (FBK_N - 1));
     }
 }

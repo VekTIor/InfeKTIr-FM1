@@ -1659,6 +1659,97 @@ SY_MX_ATTR
 SY_WORK_ATTR
 #endif
 static float mx_t[2][SY_BLOCK];         /* (part A's signal while the space takes B's or the drums' send too) */
+#if defined(HYB_MULTI) && defined(SY_TI_TD16) && defined(SY_TI_RV)
+/* SY_TI_MXB (InfeKTIr 1.0.30): part B into the tape delay and the bigger model's reverb. There is one of each (their
+ * loops are part A's memory): with A's own on, its settings count and B only sends; with A's off, B's settings are
+ * taken. Each part its own send (the send law). B's taps are after its Character, where A's tape and reverb stand, its
+ * dry by the same law; the echoes of a tape shared with A go through A's reverb with A's own signal. Where the classic delay / reverb (A 112)
+ * of part A holds the memory, B's tape / reverb send goes into that, and a classic delay send of B's into A's tape */
+#define SY_TI_MXB
+SY_MX_ATTR static float ti_mxt[SY_BLOCK], ti_mxr[2][SY_BLOCK];   /* B's signals to the tape (both sides' mean), the reverb */
+SY_WORK_ATTR static float ti_mxe[2][SY_BLOCK];   /* the echoes of a tape delay that is part B's alone: into the reverb by B's
+                                         * send, past A's (as one part's chain: the tape, then the reverb) */
+static struct {
+    const sy_synth *a, *b;
+    float tw, rw, rd;                   /* the two sends' wet, 0 none (held while B rests, its signals at 0); the reverb's dry */
+    uint8_t e;                          /* ti_mxe has echoes */
+    uint8_t live;                       /* B's signals are not 0 (A's chain may not rest) */
+} ti_mx;
+int sy_ti_mx_live(void) { return ti_mx.live; }
+SY_COLD void sy_ti_mx_init(const sy_synth *a, const sy_synth *b) { ti_mx.a = a; ti_mx.b = b; ti_mx.tw = ti_mx.rw = 0.f; ti_mx.live = 0; }
+void sy_ti_mx_off(void) { ti_mx.tw = ti_mx.rw = 0.f; ti_mx.live = 0; }   /* (SINGLE) */
+#define TI_TP_ON(p) (((p)[PB + 62] & 64) && ((p)[PB + 20] & 3) && (p)[116])
+#define TI_RV_ON(p) (((p)[PB + 62] & 6) && (p)[PB + 28])
+#define CM_RV(m) ((m) >= 2 && (m) <= 4)
+/* part B's three sends (0 .. 127): q[0] A's classic delay / reverb, q[1] the tape, q[2] the reverb */
+static __attribute__((noinline)) void ti_mx_sends(const sy_synth *s, float *q)
+{
+    const uint8_t *p = s->patch, *a = ti_mx.a->patch;
+    const int am = a[112], bm = p[112];
+    const float cs = s->send < 0 ? FXV(s, 113) : (float)s->send;
+    float ts = TI_TP_ON(p) && !bm ? (s->send < 0 ? (float)p[116] : (float)s->send) : 0.f, rs = TI_RV_ON(p) ? (float)p[PB + 28] : 0.f;
+    q[0] = q[1] = q[2] = 0.f;
+    if (am) {                           /* (A's classic delay or reverb has the memory) */
+        q[0] = cs;
+        if (!CM_RV(am)) q[0] = sy_maxf(q[0], ts);
+        else { q[0] = sy_maxf(q[0], rs); rs = 0.f; }
+    } else {
+        if (!ts && TI_TP_ON(a) && !CM_RV(bm)) ts = cs;
+        if (!rs && CM_RV(bm) && ((a[PB + 62] >> 1) & 3)) rs = cs;
+        q[1] = ts;
+    }
+    if (((a[PB + 62] >> 1) & 3) || TI_RV_ON(p)) q[2] = rs;
+}
+/* B's signal at the end of its chain: to the tape and the reverb, its dry left in l, r */
+static __attribute__((noinline)) void ti_mx_put(const sy_synth *s, float *l, float *r, const float *q)
+{
+    float dry, wet;
+    int i;
+    ti_mx.tw = ti_mx.rw = 0.f; ti_mx.live = 0;
+    if (q[1] > 0.f) {
+        SY_FAR(send_law)(q[1], &dry, &wet);
+        ti_mx.tw = wet; ti_mx.live = 1;
+        for (i = 0; i < SY_BLOCK; i++) { ti_mxt[i] = 0.5f * (l[i] + r[i]); l[i] *= dry; r[i] *= dry; }
+    }
+    if (q[2] > 0.f) {
+        SY_FAR(send_law)(q[2], &dry, &wet);
+        ti_mx.rw = wet; ti_mx.rd = dry; ti_mx.live = 1;
+        for (i = 0; i < SY_BLOCK; i++) { ti_mxr[0][i] = l[i]; ti_mxr[1][i] = r[i]; l[i] *= dry; r[i] *= dry; }
+    }
+    (void)s;
+}
+static __attribute__((noinline)) void ti_mx_rest(void)   /* (B rests: silence, the sends held, so the tails keep their level) */
+{
+    int i;
+    if (ti_mx.tw <= 0.f && ti_mx.rw <= 0.f) return;
+    for (i = 0; i < SY_BLOCK; i++) ti_mxt[i] = ti_mxr[0][i] = ti_mxr[1][i] = 0.f;
+    ti_mx.live = 0;
+}
+/* A's signal and B's for one loop: A's kept in mx_t, both scaled by their wet over the larger (returned) */
+static __attribute__((noinline)) float ti_mx_join(float *l, float *r, const float *bl, const float *br, float wa, float wb)
+{
+    const float W = wa > wb ? wa : wb, ka = wa / W, kb = wb / W;
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) { mx_t[0][i] = l[i]; mx_t[1][i] = r[i]; l[i] = ka * l[i] + kb * bl[i]; r[i] = ka * r[i] + kb * br[i]; }
+    return W;
+}
+static __attribute__((noinline)) void ti_mx_echo(float *l, float *r)   /* (l, r: the echoes alone; then A's signal) */
+{
+    const float w = ti_mx.rw > 0.f ? 1.f : 0.f, d = ti_mx.rw > 0.f ? ti_mx.rd : 1.f;
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) {
+        ti_mxr[0][i] += w * l[i]; ti_mxr[1][i] += w * r[i];
+        ti_mxe[0][i] = d * l[i]; ti_mxe[1][i] = d * r[i];
+        l[i] = mx_t[0][i]; r[i] = mx_t[1][i];
+    }
+    ti_mx.e = 1;
+}
+static __attribute__((noinline)) void ti_mx_dry(float *l, float *r, float dry)
+{
+    int i;
+    for (i = 0; i < SY_BLOCK; i++) { l[i] += dry * mx_t[0][i]; r[i] += dry * mx_t[1][i]; }
+}
+#endif
 #ifdef SY_TI_RV
 /* SY_TI_RV (the S3 variant): the bigger model's reverb, which it has beside its delay. Measured on the reference
  * (docs/s3-port.md): it is the classic reverb of modes 2-4 with its own values, so this is that reverb once more, on
@@ -1682,15 +1773,21 @@ static float ti_rv_ring[32768];
 static uint8_t ti_rv_was;
 TI_RV_FN void ti_reverb(sy_synth *s, float *l, float *r)
 {
+    const int cm = s->patch[112];
+#ifdef SY_TI_MXB
+    const int bo = ti_mx.rw > 0.f, own = ((s->patch[PB + 62] >> 1) & 3) || !bo;   /* (1.0.30: part B sends; A's settings) */
+    const uint8_t *p = own ? s->patch : ti_mx.b->patch;
+    float dk = 0.f;
+#else
     const uint8_t *p = s->patch;
-    const int mode = (p[PB + 62] >> 1) & 3, cm = p[112];
+#endif
+    const int mode = (p[PB + 62] >> 1) & 3;
     uint8_t q[120];
     float dry, wet;
     int i;
     if (!mode || (cm >= 2 && cm <= 4)) { ti_rv_was = 0; return; }
     if (!ti_rv_was) {                   /* (switched on: from silence) */
-        for (i = 0; i < TI_RV_WORDS; i++) ti_rv_ring[i] = 0.f;
-        SY_FAR(hyb_rv_reset)();
+        SY_FAR(hyb_rv_reset)();         /* (it wipes the ring itself, a part a block; till 1.0.29 all of it here first) */
         ti_rv_was = 1;
     }
     for (i = 0; i < 120; i++) q[i] = p[i];
@@ -1710,6 +1807,10 @@ TI_RV_FN void ti_reverb(sy_synth *s, float *l, float *r)
         }
     }
     SY_FAR(send_law)((float)q[113], &dry, &wet);
+#ifdef SY_TI_MXB
+    if (!own) { dry = 1.f; wet = 0.f; }
+    if (bo) { dk = dry; dry = 0.f; wet = ti_mx_join(l, r, ti_mxr[0], ti_mxr[1], wet, ti_mx.rw); }
+#endif
     {   /* the room's sound alone, then a shelf on it: the bigger model's is duller at the top than the classic room
          * at the same bytes (MEASURED, rv2: held noise, the wet level per octave at colour 64, 20 cases: level at
          * 250 Hz .. 1 kHz, 1.5 dB under at 2 kHz, 3.3 at 4 kHz, 2.0 at 8 kHz): one pole at 2.5 kHz, 2.8 dB */
@@ -1727,6 +1828,9 @@ TI_RV_FN void ti_reverb(sy_synth *s, float *l, float *r)
             l[i] = dry * l[i] + yl;
             r[i] = dry * r[i] + yr;
         }
+#ifdef SY_TI_MXB
+        if (bo) ti_mx_dry(l, r, dk);
+#endif
     }
 }
 #endif
@@ -1740,6 +1844,9 @@ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const
 {
     int i, mode = s->patch[112], ch = FX_CH_ON(s), dl = mode && FX_SEND_ON(s), routed = 0;
     float mx_d = 0.f;
+#ifdef SY_TI_MXB
+    float mxq[3];
+#endif
 #ifdef HYB_MULTI
     /* two parts: part B has no delay or reverb of its own (its mode byte not read: nothing of A's cleared), its
      * send goes into part A's (s->mx_bl, mx_wb, sy_multi_render); A's runs while either sends */
@@ -1794,6 +1901,10 @@ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const
 #ifdef HYB_MULTI
     if (s->pidx) {                      /* part B: its signal to A's space (by its send's wet), its dry by the send's law */
         float dry = s->dry_g, wet = 0.f, sv = s->send < 0 ? FXV(s, 113) : (float)s->send;
+#ifdef SY_TI_MXB
+        SY_FAR(ti_mx_sends)(s, mxq);
+        sv = mxq[0];
+#endif
         if (sv > 0.f) { send_law(sv, &dry, &wet); dry *= s->dry_g; }
         s->mx_wb = wet;
         if (wet > 0.f) for (i = 0; i < SY_BLOCK; i++) { s->mx_bl[i] = l[i]; s->mx_br[i] = r[i]; }
@@ -1869,17 +1980,26 @@ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const
     if (!routed) for (i = 0; i < SY_BLOCK; i++) { l[i] *= ROUTE_G; r[i] *= ROUTE_G; }   /* (after the reverb) */
     if (s->patch[PB + 85] || s->fxm[FB_PH] > 0.f) phaser(s, l, r);   /* (its mix or its offset) */
 #ifdef SY_TI_FB
-    if (!s->pidx) SY_FAR(ti_fbank)(s, l, r);
+    SY_FAR(ti_fbank)(s, l, r);
 #endif
     eq(s, l, r);
 #ifdef SY_TI_CHR
-    if (!s->pidx) ti_chr(s, l, r);
+    ti_chr(s, l, r);                    /* (1.0.30: part B too, as the filter bank) */
+#endif
+#ifdef SY_TI_MXB
+    if (s->pidx) SY_FAR(ti_mx_put)(s, l, r, mxq);
 #endif
 #ifdef SY_TI_TD
+#ifdef SY_TI_MXB
+    ti_mx.e = 0;
+#endif
     if (!s->pidx) TI_TD_CALL(s, l, r);
 #endif
 #ifdef SY_TI_RV
     if (!s->pidx) TI_RV_CALL(s, l, r);
+#endif
+#ifdef SY_TI_MXB
+    if (ti_mx.e) for (i = 0; i < SY_BLOCK; i++) { l[i] += ti_mxe[0][i]; r[i] += ti_mxe[1][i]; }
 #endif
 #if RVF_GATE
     /* (the float ring's rest, sy_cln_rv.c RVF_GATE: the part's output peak, after every gain but the master volume) */
@@ -2225,6 +2345,10 @@ int sy_fx_still(const sy_synth *s, const float *ol, const float *or_, const floa
     }
     if (!fxq_small(ol, SY_BLOCK) || !fxq_small(or_, SY_BLOCK)) return 0;
     if (s->mx_wb > 0.f && (!fxq_small(bl, SY_BLOCK) || !fxq_small(br, SY_BLOCK))) return 0;
+#ifdef SY_TI_MXB
+    if (ti_mx.tw > 0.f && !fxq_small(ti_mxt, SY_BLOCK)) return 0;
+    if (ti_mx.rw > 0.f && (!fxq_small(ti_mxr[0], SY_BLOCK) || !fxq_small(ti_mxr[1], SY_BLOCK))) return 0;
+#endif
     return 1;
 }
 int sy_fx_buf_still(const sy_synth *s)  /* the chorus's buffer below FXQ_T (or the chorus off: not read, not written),
@@ -2263,6 +2387,10 @@ void sy_fx_quiet(sy_synth *s, int sp, float *l, float *r)   /* a block skipped: 
     int i, t = s->patch[PB + 100];
     SY_FAR(fx_vals)(s);
     sv = s->send < 0 ? FXV(s, 113) : (float)s->send;
+#ifdef SY_TI_MXB
+    { float q[3]; SY_FAR(ti_mx_sends)(s, q); sv = q[0]; }
+    SY_FAR(ti_mx_rest)();
+#endif
     if (sv > 0.f) SY_FAR(send_law)(sv, &dry, &wet);
     s->mx_wb = wet;
     if (sp && wet > 0.f && !s->mx_bz && !(++look & (FXQ_SUBN - 1))

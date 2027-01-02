@@ -1830,7 +1830,12 @@ function parseFile0(bytes, file = "") {
     // one is ours as it stands (s.ours: tiMap leaves the bytes the engine reads the bigger model's things from)
     if (!big) for (let k = frames.indexOf(f) + 1, n = 0; n < 2 && k < frames.length; k++, n++) {
       const tx = tixOf(frames[k]);
-      if (tx && tx.prog === f[8] && tx.bank === f[7]) { s.tix = tx.tix; s.ours = true; break; }
+      if (tx && tx.prog === f[8] && tx.bank === f[7]) {
+        s.tix = tx.tix; s.ours = true;
+        const a = apOf(frames[k + 1]);
+        if (a && a.prog === f[8] && a.bank === f[7]) s.tix = s.tix.concat(a.ap);
+        break;
+      }
       if (!parseExt(frames[k])) break;
     }
     if (big) {
@@ -1839,7 +1844,7 @@ function parseFile0(bytes, file = "") {
     }
     out.push(s);
   }
-  const nx = frames.filter((f) => tixOf(f) || parseExt(f)).length;   // (extension and page C frames: not "other")
+  const nx = frames.filter((f) => tixOf(f) || apOf(f) || parseExt(f)).length;   // (extension and page C frames: not "other")
   return { singles: out, other: frames.length - out.length - dup - nx, big: out.filter((s) => s.conv).length, multi,
            ext: out.filter((s) => s.x).length };
 }
@@ -1889,7 +1894,7 @@ function tixOf(f) {
 }
 // an extension frame: {prog, bank, x (EXT.N bytes: a shorter frame's rest the defaults), ok (checksum)} or null
 function parseExt(f) {
-  if (tixOf(f)) return null;             // (InfeKTIr's page C frame: the same head, its type 02)
+  if (tixOf(f) || apOf(f)) return null;  // (InfeKTIr's page C frame: the same head, its type 02)
   if (f.length < 10 || f[0] !== 0xF0 || f[1] !== 0x7D || f[2] !== 0x49 || f[3] !== 0x58 || f[4] < 1 || f[f.length - 1] !== 0xF7) return null;
   const n = f[7];
   if (f.length !== 10 + n) return null;
@@ -1921,6 +1926,7 @@ function exportFrames(items, opts = {}) {
     // (InfeKTIr) the single's page C bytes after it, zeros too: the frame says the single is ours, so that a file
     // read back keeps what the 256 bytes carry of the bigger model (parseFile0, tiMap)
     if (!opts.compat && TI_CAPS) out.push(tixFrame(it.tix, it.bank == null ? 1 : it.bank, it.prog));
+    if (!opts.compat && hasAp(it.tix)) out.push(apFrame(it.tix, it.bank == null ? 1 : it.bank, it.prog));
   }
   return out;
 }
@@ -2096,9 +2102,36 @@ function wtlRom(s, at = () => null) {
   }
   return o;
 }
+// (1.0.30) the arpeggiator's user pattern of a single (app.c AP_N): 33 bytes, kept after its 28 page C bytes in the same
+// array (tix: 28 bytes, or 61 with a pattern), in a frame of its own; the steps' length and loudness in 16 and 7 levels
+const AP = { N: 33, L: [0, 8, 16, 24, 32, 40, 48, 56, 64, 73, 82, 91, 100, 109, 118, 127], V: [-1, 1, 30, 60, 80, 100, 114, 127], LEN: 42 };
+const near = (a, v, from = 0) => { let k = from; for (let i = from; i < a.length; i++) if (Math.abs(a[i] - v) < Math.abs(a[k] - v)) k = i; return k; };
+function apOfC(c, mode) {                      // page C 127 the steps - 1, 128 .. three bytes a step: length, velocity, on
+  const n = Math.min(c[127], 31) + 1, o = new Array(AP.N).fill(0);
+  o[0] = n;
+  for (let k = 0; k < n; k++) if (c[130 + 3 * k]) o[1 + k] = mode === 7 ? Math.max(c[129 + 3 * k], 1) : near(AP.L, c[128 + 3 * k]) << 3 | near(AP.V, c[129 + 3 * k], 1);
+  return o;
+}
+const hasAp = (tix) => !!tix && tix.length === 28 + AP.N && tix[28] > 0;
+function apFrame(tix, bank, slot) {
+  const b = [0x05, bank, slot, ...(hasAp(tix) ? tix.slice(28) : new Array(AP.N).fill(0))];
+  return Uint8Array.from([0xF0, 0x7D, 0x49, 0x58, ...b, b.reduce((x, y) => x + y, 0) & 0x7F, 0xF7]);
+}
+function apClear(bank, slots) {          // the patterns of these slots of a bank gone
+  const m = new Array(19).fill(0);
+  for (const s of slots) m[Math.floor(s / 7)] |= 1 << (s % 7);
+  const b = [0x06, bank, 0, ...m];
+  return Uint8Array.from([0xF0, 0x7D, 0x49, 0x58, ...b, b.reduce((x, y) => x + y, 0) & 0x7F, 0xF7]);
+}
+function apOf(f) {                       // such a frame: {bank, prog, ap} or null
+  if (!f || f.length !== AP.LEN || f[0] !== 0xF0 || f[1] !== 0x7D || f[2] !== 0x49 || f[3] !== 0x58 || f[4] !== 0x05 || f[AP.LEN - 1] !== 0xF7) return null;
+  let c = 0;
+  for (let i = 4; i < 40; i++) c += f[i];
+  return (c & 0x7F) === f[40] ? { bank: f[5], prog: f[6], ap: Array.from(f.subarray(7, 40)) } : null;
+}
 // a single's page C for the engine (app.c tix_frame): F0 7D 49 58 02 bb pp <28 bytes> cs F7; bb 7F the edit buffer
 function tixFrame(tix, bank, slot) {
-  const b = [0x02, bank, slot, ...(tix && tix.length === 28 ? tix : new Array(28).fill(0))];
+  const b = [0x02, bank, slot, ...(tix && tix.length >= 28 ? tix.slice(0, 28) : new Array(28).fill(0))];
   return Uint8Array.from([0xF0, 0x7D, 0x49, 0x58, ...b, b.reduce((x, y) => x + y, 0) & 0x7F, 0xF7]);
 }
 function tiMap(r, bytes, caps = {}) {
@@ -2228,6 +2261,14 @@ function tiMap(r, bytes, caps = {}) {
     // the bytes of its page C that the engine reads by themselves (synth.h SY_TI_X: Envelope 3 and 4, C80-C89, and
     // the matrix's further destinations and amounts, C90-C107): kept with the single and sent after it (tixFrame)
     s.tix = Array.from(c.subarray(80, 108));
+    // (1.0.30) its arpeggiator: the mode is B 15 there (1 up .. 6 chord, 7 its steps into the matrix, as the classic model's B 1, which its singles leave at
+    // 0: MEASURED, ap2 .. ap5), pattern 0 its user pattern
+    if (!s.data[128 + 1] && big[k][9 + 128 + 15] >= 1 && big[k][9 + 128 + 15] <= 7) s.data[128 + 1] = big[k][9 + 128 + 15];
+    if (s.data[128 + 1]) {
+      const pg = s.data[128 + 2] === 0;
+      if (pg) s.tix = s.tix.concat(apOfC(big[k].subarray(266), s.data[128 + 1]));
+      s.notes.push("arpeggiator: " + ["", "up", "down", "up and down", "as played", "random", "chord", "its steps move the matrix"][Math.min(s.data[128 + 1], 7)] + (pg ? ", a rhythm of its own" : ""));
+    }
     // (1.0.29, MEASURED: ve, vf, vh, vi, every destination against a plain patch) the bigger model's numbers that are not the
     // classic model's: 73 / 74 the velocity on osc 1's and osc 2's shape, 96 / 78 / 79 the filter bank's frequency, resonance
     // and shape (120 .. 122 here); the ones that do nothing there are 0, 62 (the chorus's mix) from format 11 on
@@ -2271,7 +2312,7 @@ function tiMap(r, bytes, caps = {}) {
 
 return { SX, BU, sxSum, isSingle, nameOf, buildSingle, framesOfSyx, framesOfMid, parseFile, plan, slotName, buMsg, buReply,
          EXT, isDefaultExt, buildExt, parseExt, compatData, exportFrames, syxOf, midOf, fileSafe, dumpLetter, bankByte, backupBanks, banksOf, parseSlots,
-         BIG, isBigSingle, bigConvert, BIG_SPEC, pyRound, noteName, previewNotes, chMsg, tixFrame, tixOf, tiMap, setTiCaps, wtlRom };
+         BIG, isBigSingle, bigConvert, BIG_SPEC, pyRound, noteName, previewNotes, chMsg, tixFrame, tixOf, tiMap, setTiCaps, wtlRom, apFrame, apOf, apClear, hasAp };
 })();
 if (typeof module !== "undefined") module.exports = BK;
 </script>
@@ -4408,6 +4449,22 @@ const bk = (() => {
     if (!r) r = await L.ask(BK.tixFrame(tix, bank, prog), want, ACK_MS);
     return !!r && r.args[2] === 0;
   }
+  // (1.0.30) the arpeggiator's rhythms of the slots just written ([[slot, tix]]; the edit buffer: its one): those of before
+  // gone, then each that has one. A firmware before 1.0.30 does not answer: nothing more is sent. -> the slots without room
+  async function sendAps(L, bank, list) {
+    const ask = async (f, slot) => { const w = (r) => r.cmd === BU.R_TACK && r.args[0] === bank && r.args[1] === slot;
+                                     return (await L.ask(f, w, ACK_MS)) || (await L.ask(f, w, ACK_MS)); };
+    const full = [];
+    if (bank !== BU.EDIT && !(await ask(BK.apClear(bank, list.map(([s]) => s)), 0))) return full;
+    for (const [slot, tix] of list) if (BK.hasAp(tix)) {
+      const r = await ask(BK.apFrame(tix, bank, slot), slot);
+      if (!r) break;
+      if (r.args[2] === 4) full.push(slot);
+    }
+    if (full.length) log(`Arpeggio rhythms: no room in bank ${BK.dumpLetter(bank)} for ${full.map((s) => BK.slotName(bank, s)).join(", ")} (52 a bank)`);
+    return full;
+  }
+  self.sendAps = sendAps;
   self.sendTix = sendTix;
   // ---- InfeKTIr-FM1: the table oscillator's frames (firmware app.c wf_get; engine synth.h SY_TI_WTL). The FM-1 keeps
   // WTL.N records of the user-wave form (64 harmonics); osc 1 of a patch plays a row of them as its table (wave 64 +
@@ -4715,6 +4772,7 @@ const bk = (() => {
         if (stop || !(s.st && s.st.c === "ok")) continue;
         if (!(await sendTix(L, s.tix, bank, slot))) { log("TI bytes not taken: " + BK.slotName(bank, slot)); break; }
       }
+      if (!stop) await sendAps(L, bank, send.filter(({ s }) => s.st && s.st.c === "ok").map(({ s, slot }) => [slot, s.tix]));
     }
     if (armed) {                         // the end: the last store object written, the count confirmed
       st.say("b_flashing");
@@ -4813,6 +4871,7 @@ const bk = (() => {
       if (r.args[2]) { st.say("b_inupload", { bank: BK.dumpLetter(r.args[2] - 1) }, true); continue; }
       if (!BK.isDefaultExt(x.x) && (L.ver | 0) >= 2) await sendExt(L, x.x, x.prog);   // (its shimmer too)
       if (x.tix && x.tix.some((v) => v)) await sendTix(L, x.tix, BU.EDIT, 0);        // (and its page C bytes)
+      if (BK.hasAp(x.tix)) await sendAps(L, BU.EDIT, [[0, x.tix]]);
       if (seq !== pvSeq) continue;
       st.say("b_pvok", { name: x.name, conv: x.conv ? t("b_pvconv") : "" });
       pvPlay(x, seq);
@@ -4868,22 +4927,23 @@ const bk = (() => {
   let xItems = [], xBank = 0, xFull = false, xStop = false;
   // one patch from the FM-1: {status (0 sent, 1 empty, 2 none such), data, x (null: none), name} or null (no answer)
   async function dump(L, bank, slot) {
-    let single = null, ext = null, tix = null;
+    let single = null, ext = null, tix = null, ap = null;
     const off = listen(L.input, (e) => {
       const f = e.data;
       if (BK.isSingle(f)) single = Uint8Array.from(f);
       else if (f.length === 37 && f[1] === 0x7D && f[2] === 0x49 && f[3] === 0x58 && f[4] === 0x02) tix = Array.from(f.subarray(7, 35));
+      else if (BK.apOf(f)) ap = BK.apOf(f).ap;
       else { const p = BK.parseExt(f); if (p && p.ok) ext = p; }
     });
     try {
       const want = (r) => r.cmd === BU.R_DUMP && r.args[0] === (bank & 0x7F) && r.args[1] === (slot & 0x7F);
       let r = await L.ask(BK.buMsg(BU.DUMP, bank, slot), want, ACK_MS);
-      if (!r) { single = ext = tix = null; r = await L.ask(BK.buMsg(BU.DUMP, bank, slot), want, ACK_MS); }
+      if (!r) { single = ext = tix = ap = null; r = await L.ask(BK.buMsg(BU.DUMP, bank, slot), want, ACK_MS); }
       if (!r) return null;
       const status = r.args[2] | 0;
       if (status || !single || BK.sxSum(single) !== single[265]) return { status: status || 3 };
       const data = single.slice(9, 265);
-      return { status: 0, data, x: (r.args[3] & 1) && ext ? ext.x : null, tix: (r.args[3] & 2) && tix ? tix : null, name: BK.nameOf(data) };
+      return { status: 0, data, x: (r.args[3] & 1) && ext ? ext.x : null, tix: (r.args[3] & 4) && ap ? ((r.args[3] & 2) && tix ? tix : new Array(28).fill(0)).concat(ap) : (r.args[3] & 2) && tix ? tix : null, name: BK.nameOf(data) };
     } finally { off(); }
   }
   self.dump = dump;
@@ -5079,7 +5139,7 @@ const org = (() => {
   }
   const same = (a, b) => (!a && !b) || (!!a && !!b && !!a.data && !!b.data && a.data.every((v, i) => v === b.data[i]) &&
                           BK.EXT.DEF.every((v, i) => (a.x && i < a.x.length ? a.x[i] : v) === (b.x && i < b.x.length ? b.x[i] : v)) &&
-                          Array.from({ length: 28 }, (_, i) => ((a.tix && a.tix[i]) | 0) === ((b.tix && b.tix[i]) | 0)).every((v) => v));
+                          Array.from({ length: 61 }, (_, i) => ((a.tix && a.tix[i]) | 0) === ((b.tix && b.tix[i]) | 0)).every((v) => v));
   // local banks: {name, file, slots: Array(N) of item or null, dirty}
   const LB = { banks: [], cur: -1 };
   // the FM-1's banks: slots as read (null empty, else {name, data?, x?}; data null until read), pending: slot -> item
@@ -5483,6 +5543,7 @@ const org = (() => {
         if (stop) break;
         if (!(await bk.sendTix(L, it ? it.tix : null, b, s))) { log("TI bytes not taken: " + slotName(b, s)); break; }
       }
+      if (!stop) await bk.sendAps(L, b, done.map(([s, it]) => [s, it ? it.tix : null]));
       st.say("b_flashing");
       const e = await L.ask(BK.buMsg(stop ? BU.CANCEL : BU.END), (r) => r.cmd === BU.R_END, END_MS);
       if (!e) { failed = failed || t("b_noend"); break; }

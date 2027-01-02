@@ -353,7 +353,7 @@ void sy_waves_build(sy_wtab_t *w, int id)   /* a classic wave, 2 .. 63 (a table'
 #define WJ_P 8192
 #endif
 SY_WORK_ATTR static struct {
-    float y[SY_WAVE_N + 1], A[128], B[128];
+    float y[SY_WC_N(0) + 1], A[128], B[128];
     float trim, pk[4];                  /* (the last waves' peaks, by id: the whole wave is summed for its peak once) */
     int16_t pkid[4];
     sy_wtab_t *w;
@@ -375,6 +375,17 @@ void sy_waves_job(sy_wtab_t *w, int q, const void *owner, int id)
     wj.n = 1; wj.lvl = 0; wj.src = 0;
     wj.ph = 1;
 }
+void sy_waves_job_c(sy_wtab_t *w, const void *owner, int id)   /* (1.0.30) a classic wave, sy_waves_build's, in slices */
+{
+    float trim;
+    int i;
+    wj.src = (uint8_t)wv_harm(id, uh.amp, uh.phs, &trim);
+    if (trim > 0.f) { sy_waves_build(w, id); w->id = (int16_t)id; return; }   /* (a user's wave, its level by its peak: at once) */
+    for (i = 0; i <= SY_WC_N(0); i++) wj.y[i] = 0.f;
+    for (i = 1; i <= wj.src; i++) { wj.A[i] = uh.amp[i] * FSIN2PI(uh.phs[i] + 0.25f); wj.B[i] = uh.amp[i] * FSIN2PI(uh.phs[i]); }
+    wj.w = w; wj.owner = owner; wj.id = (int16_t)id;
+    wj.n = 1; wj.lvl = 0; wj.ph = 3;
+}
 int sy_wj_pts = WJ_P;                   /* (1.0.29) what a step may take: app.c goes by the room its block has left */
 #ifdef SY_ROM_WAVES
 SY_COLD static void wj_edges(float s)    /* the jumps' own harmonics, as far as the frame's go, s times into the sums' factors */
@@ -391,6 +402,15 @@ SY_COLD static void wj_edges(float s)    /* the jumps' own harmonics, as far as 
     }
 }
 #endif
+/* (1.0.30) the grains' frames an octave and two up, as the reference loses there (MEASURED, lv, within 0.3 dB): a sample's own width,
+ * and two octaves up a pair's mean too; from three on the straight lines over 64 points, as they are */
+SY_COLD static float wg_gain(int n, int l)
+{
+    const float x = (float)n * (l == 1 ? 250.f / 44100.f : 500.f / 44100.f), y = 3.14159265f * x;
+    float g = FSIN2PI(0.5f * x) / y * wv_gain(n, SY_WG_N(l)) / wv_gain(n, SY_WAVE_N);
+    if (l == 2) g *= FSIN2PI(0.25f + (float)n * (1.f / 256.f));
+    return g;
+}
 int sy_waves_job_step(void)             /* 1: more to do; 0: none running, or this call ended it */
 {
     float *const amp = uh.amp, *const phs = uh.phs, t2;
@@ -420,21 +440,39 @@ int sy_waves_job_step(void)             /* 1: more to do; 0: none running, or th
         wj.src = (uint8_t)src;
 #ifdef SY_ROM_WAVES
         wj.ne = wj.w->shp ? (uint8_t)rom_edges(wj.id, wj.ep, wj.eh) : 0;
-        wj.dc = wj.w->shp ? rom_dc(wj.id) : 0.f;
+        wj.dc = wj.w->shp == 1 ? rom_dc(wj.id) : 0.f;   /* (1.0.30: none under the grains, MEASURED, fsh) */
         wj_edges(-1.f);                 /* (the whole level: the wave without its jumps, then the jumps themselves) */
 #endif
         wj.n = 1; wj.ph = 2;
         return 1;
     }
+    if (wj.ph == 3) {
+        while (budget > 0 && wj.lvl < SY_WAVE_LEVELS) {
+            const int pts = SY_WC_N(wj.lvl), top = SY_WT_LVL(wj.lvl) < wj.src ? SY_WT_LVL(wj.lvl) : wj.src;
+            for (; wj.n <= top && budget > 0; wj.n++, budget -= pts) { const float g = wv_gain(wj.n, pts); wv_sum(wj.y, g * wj.A[wj.n], g * wj.B[wj.n], wj.n, pts); }
+            if (wj.n > top) {
+                float *const o = wj.w->tab + SY_WC_AT(wj.lvl);
+                for (i = 0; i <= pts; i++) { o[i] = wj.y[i]; wj.y[i] = 0.f; }
+                wj.lvl++; wj.n = 1;
+            }
+        }
+        if (wj.lvl < SY_WAVE_LEVELS) return 1;
+        wj.w->id = wj.id; wj.w->hi = 1; wj.w->stale = 0;
+        wj.ph = 0;
+        return 0;
+    }
     while (budget > 0 && wj.lvl < SY_WAVE_LEVELS) {   /* the levels: summed aside, a whole level into the table at once */
-        const int pts = SY_WF_N(wj.lvl), full = pts / 2 - 1, top = full > wj.src ? wj.src : full;
-        for (; wj.n <= top && budget > 0; wj.n++, budget -= pts) wv_sum(wj.y, wj.A[wj.n], wj.B[wj.n], wj.n, pts);
+        const int g2 = wj.w->shp == 2, pts = g2 ? SY_WG_N(wj.lvl) : SY_WF_N(wj.lvl), full = SY_WF_N(wj.lvl) / 2 - !(g2 && wj.lvl && wj.lvl < 6), top = full > wj.src ? wj.src : full;
+        for (; wj.n <= top && budget > 0; wj.n++, budget -= pts) {
+            const float g = g2 && (wj.lvl == 1 || wj.lvl == 2) ? wg_gain(wj.n, wj.lvl) : 1.f;
+            wv_sum(wj.y, g * wj.A[wj.n], g * wj.B[wj.n], wj.n, pts);
+        }
         if (wj.n > top) {
-            float *o = wj.w->tab + (wj.q ? SY_WT_FR : 0) + SY_WF_AT(wj.lvl);
+            float *o = wj.w->tab + (wj.q ? SY_WT_FS(wj.w->shp) : 0) + (g2 ? SY_WG_AT(wj.lvl) : SY_WF_AT(wj.lvl));
 #ifdef SY_ROM_WAVES
             if (wj.lvl == 0) {          /* (1.0.29) the jumps, sharp: a grain that reads its wave slowly has its highs from them
                                          * (MEASURED, hk: a table's harmonics go on far past the 127 held here) */
-                uint8_t *const e = SY_WF_ED(wj.w->tab, wj.q);
+                uint8_t *const e = SY_WF_ED(wj.w->tab, wj.q, wj.w->shp);
                 for (i = 0; i < 256; i++) e[i] = 0;
                 for (k = 0; k < wj.ne; k++) {
                     const float x = wj.ep[k] * 256.f;

@@ -55,7 +55,8 @@
         float c = s->arp_clk + s->bdt * arp_bpm(s) * (48.f / 60.f);
         s->arp_clk = c - (float)sy_floori(c);
     }
-    if (s->patch[B_ARP]) { arp_step(s); s->arp_lt += s->bdt; }
+    if (s->patch[B_ARP] == 7) SY_FAR(arp7_step)(s);
+    else if (s->patch[B_ARP]) { arp_step(s); s->arp_lt += s->bdt; }
 #ifdef PTAB_DEBUG
     { int q, nv = 0; for (q = 0; q < s->max_voices; q++) nv += s->v[q].on ? 1 : 0; fprintf(stderr, "vc %u %d\n", s->block, nv); }
 #endif

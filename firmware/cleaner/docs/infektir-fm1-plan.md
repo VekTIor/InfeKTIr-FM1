@@ -549,3 +549,17 @@ effects; then whole patches, and the same on an FM-1 over USB.
 - Open: the arpeggiator of imported patches; digital waves moved by the matrix; synced HyperSaws with much unison on high
   notes are too dear.
 - SysEx 0E (remote.c `re_fig`) answers with the load's figures; it changes nothing. GOV_TUNE is for test builds alone.
+
+## 1.0.30 (2027-01-02)
+
+- The arpeggiator of imported patches: its mode, and its own rhythm (33 bytes a patch; 52 such patches a bank; SysEx 05 sets one,
+  06 clears). Mode 7, TO MATRIX: the keys sound as held, the steps' velocities are the matrix source 28 (ARP).
+- Part B: a filter bank (not the comb) and a Character of its own, its own sends into the tape delay and the reverb; those two are
+  one each: part A's settings while part A uses them, else part B's. The song setting REVERB for part B.
+- The comb's sides half a semitone apart either way. Clocked tape times over 741 ms: the loop at half the rate.
+- The matrix on a digital wave (destinations 8 and 13); on a table: under 0 table 0, nothing else. Not done: a slow LFO there moves the
+  reference's table in steps of three.
+- Grains: the Grain models' Formant Shift in whole ratios (17/16, 9/8, 6/5, 5/4, 4/3, 7/5, 3/2, 8/5, 5/3, 7/4, 15/8), the Formant
+  models' tempered; frames read fast with the reference's own loss; no constant under a grain; a simple grain up to 128 times the note.
+- A HyperSaw under sync goes from jump to jump. On an FM-1, the 32 heaviest patches: 251 dropouts with 1.0.29, 53 now.
+- Open: patches four octaves up with synced HyperSaws; a chord's first block with two heavy parts.

@@ -123,6 +123,21 @@ static UI_LATE void px_dump(uint32_t bank, uint32_t slot)   /* 05: the patch's s
                 plat_sysex_send(f, m);
                 fl |= 2u;
             }
+            {   /* (1.0.30) its arpeggiator's user pattern (app.c AP_N), when it has one: flags bit 2 */
+                uint8_t ap[AP_N];
+                if (bank == PX_EDIT) for (k = 0; k < AP_N; k++) ap[k] = shadow[SH_AP + k];
+                else ap_read(bank < UB_BANKS ? PU_0 + bank * UB_SLOTS + slot : PATCH_INIT, ap);
+                if (ap[0]) {
+                    m = 0;
+                    f[m++] = 0xF0; f[m++] = 0x7D; f[m++] = 0x49; f[m++] = 0x58; f[m++] = 0x05;
+                    f[m++] = (uint8_t)(bank & 0x7Fu); f[m++] = (uint8_t)(slot & 0x7Fu);
+                    for (k = 0; k < AP_N; k++) f[m++] = ap[k];
+                    for (s = 0, k = 4; k < m; k++) s += f[k];
+                    f[m++] = (uint8_t)(s & 0x7Fu); f[m++] = 0xF7;
+                    plat_sysex_send(f, m);
+                    fl |= 4u;
+                }
+            }
         }
 #endif
     }

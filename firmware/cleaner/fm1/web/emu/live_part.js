@@ -22,7 +22,7 @@ window.s3AppPart = (() => {
     if (!b) { if (multi) { two({ mode: 0 }); multi = false; await nap(60); } return; }
     two({ mode: 3 }); two({ part: 1 }); multi = true;
     await nap(80);
-    await sx([BK.buildSingle(b.data, 0x40, 0), ...(b.x && !BK.isDefaultExt(b.x) ? [BK.buildExt(b.x, 0x40, 0)] : []), BK.tixFrame(b.tix, 0x7F, 0)]);
+    await sx([BK.buildSingle(b.data, 0x40, 0), ...(b.x && !BK.isDefaultExt(b.x) ? [BK.buildExt(b.x, 0x40, 0)] : []), BK.tixFrame(b.tix, 0x7F, 0), ...(BK.hasAp(b.tix) ? [BK.apFrame(b.tix, 0x7F, 0)] : [])]);
     await nap(120);
     two({ part: 0 });
     await nap(80);
@@ -34,7 +34,7 @@ window.s3AppPart = (() => {
     data = BK.wtlRom(s);
     const f = [BK.buildSingle(data, 0x40, 0)];
     if (s.x && !BK.isDefaultExt(s.x)) f.push(BK.buildExt(s.x, 0x40, 0));
-    f.push(BK.tixFrame(s.tix, 0x7F, 0));
+    f.push(BK.tixFrame(s.tix, 0x7F, 0)); if (BK.hasAp(s.tix)) f.push(BK.apFrame(s.tix, 0x7F, 0));
     say((await sx(f)) ? `${name}. ${note}` : `${name} was not taken.`);
   }
   // a phrase into the worklet (frames at 44.1 kHz: the FM-1's clock there), a note's end before another's start at the same frame

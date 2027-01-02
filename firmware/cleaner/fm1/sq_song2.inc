@@ -180,7 +180,6 @@ static UI_LATE void sg2_knob(uint32_t c, int32_t e, uint32_t sh)
     else sg_mark();
     if (sh) {
         uint32_t n = (uint32_t)clamp((int32_t)t + e, 0, SY_SG_PTH);
-        if (n == SY_SG_REV && c >= 2u) n = e > 0 ? n + 1u : n - 1u;   /* (the TI's reverb: part A's alone) */
         if (n == SY_SG_PTH && t != n) { v = sg_cur(c >> 1); *x = (uint16_t)(SGX_P + (v >= PU_0 && v < PU_0 + SGX_NP ? v - PU_0 : 0u)); }
         else if (n != t) *x = n ? SGX_X(n, t && t != SY_SG_PTH ? SGX_V(*x) : 0) : 0u;
     } else if (t == SY_SG_PTH) {         /* (the next slot with a patch) */

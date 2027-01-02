@@ -1864,45 +1864,40 @@ static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk
 #if HS_JUMP
 /* the saws under their own sync (hs[o].r > 1): the saw r times as fast as its phase, back at its start with every wrap of it. A jump
  * of the saw is 2 high, the restart's as high as the saw has fallen since its last one; both sides' corrections from their
- * distance in samples (hs_corr's) */
-static inline __attribute__((always_inline)) float hs_ctau(float x, float bk)   /* x: the shape's 1 / 16 samples, 24 the jump */
-{
-    float r = 0.f;
-    if (x > 0.f && x < (float)(BLEPX_N - 1)) {
-        const int i = (int)x;
-        const float a = BLEPX[i];
-        r = bk * (a + (x - (float)i) * (BLEPX[i + 1] - a));
-        if (x < 40.f && x > 8.f) { const float d = x - 24.f, w = 1.f - sy_absf(d) * (1.f / 16.f); r += d < 0.f ? w * w : -w * w; }
-    }
-    return r;
-}
+ * distance in samples (hs_corr's). (1.0.30: as HS_JUMP: the saws of one level are one ramp, each goes from jump to jump; a jump's
+ * samples lie 16 of the shape's points apart, one place between two for all) */
 static SY_HOT __attribute__((noinline)) void hs_sync(sy_voice_t *v, const sy_vblk_t *b, int o, float *restrict out)
 {
     const int n = b->hs[o].n;
     const float R = b->hs[o].r, iR = 1.f / R, bk = blepx_k, wg = b->hs[o].wg, sg = b->hs[o].sg;
     const uint32_t Rq = (uint32_t)(int32_t)(R * 16777216.f);    /* (1 .. 16 in 24 bits behind the point) */
-    int32_t w[SY_BLOCK], u[SY_BLOCK];   /* the saws of one level summed as integers (HS_SUM), their subs' signs */
+    int64_t w[SY_BLOCK], acc = 0, st = 0;   /* the saws of one level: what their jumps take off a sample, the ramps' sum, its step */
+    int8_t u[SY_BLOCK];                 /* their subs' turns */
+    int32_t sn = 0;
     int k = (int)R, i, j;
     float h = R - (float)k;             /* the last jump before the restart is number k; the restart's height */
     if (h < 1e-4f) { k--; h = 1.f; }
-    for (i = 0; i < SY_BLOCK; i++) { out[i] = 0.f; w[i] = u[i] = 0; }
+    for (i = 0; i < SY_BLOCK; i++) { out[i] = 0.f; w[i] = 0; u[i] = 0; }
     for (j = 0; j < n; j++) {
         const uint32_t inc = b->hs[o].inc[j], is = (uint32_t)(((uint64_t)inc * Rq) >> 24), p0 = v->hs_ph[o][j];
         const float dt = (float)inc * U2F, idt = 1.f / dt, t0 = (float)p0 * U2F, g = b->hs[o].a[j];
         uint32_t ph = p0, ps = (uint32_t)(((uint64_t)p0 * Rq) >> 24);
         int q = (int)(t0 * R), s0 = v->hs_par[o] >> j & 1 ? 1 : -1, sz = q & 1 ? -s0 : s0;
         if (q > k) q = k;
-        if (j == n - 1 && n > 1) {      /* (the newest saw has a level of its own: the others' sum out first) */
-            const float ga = b->hs[o].a[0] * wg * (-1.f / 134217728.f), gs = b->hs[o].a[0] * sg;
-            for (i = 0; i < SY_BLOCK; i++) { out[i] += ga * (float)w[i] + gs * (float)u[i]; w[i] = u[i] = 0; }
-        }
-        for (i = 0; i < SY_BLOCK; i++) {
-            const uint32_t ol = ps;
-            ph += inc; ps += is;
-            if (ph < inc) { ps = (uint32_t)(((uint64_t)ph * Rq) >> 24); q = 0; s0 = -s0; sz = s0; }
-            else if (ps < ol) { if (q < k) { q++; sz = -sz; } else ps = 0xFFFFFFFFu; }   /* (a whole R: the restart's own jump, a rounding early) */
-            w[i] += (int32_t)(ps ^ 0x80000000u) >> 4;
-            u[i] += sz;
+        acc += (int32_t)(ps ^ 0x80000000u); st += is; sn += sz;
+        for (i = 0;;) {
+            const uint32_t m1 = ~ph / inc, m2 = ~ps / is, m = m1 < m2 ? m1 : m2;   /* (the samples before its next jump) */
+            const int z = sz;
+            uint32_t nw;
+            if (m >= (uint32_t)(SY_BLOCK - i)) break;
+            i += (int)m; ph += (m + 1u) * inc; ps += m * is;
+            if (ph < inc) { nw = (uint32_t)(((uint64_t)ph * Rq) >> 24); q = 0; s0 = -s0; sz = s0; }
+            else if (q < k) { nw = ps + is; q++; sz = -sz; }
+            else nw = 0xFFFFFFFFu;      /* (a whole R: the restart's own jump, a rounding early) */
+            w[i] += (int64_t)nw - ps - is;
+            u[i] = (int8_t)(u[i] + sz - z);
+            ps = nw;
+            if (++i >= SY_BLOCK) break;
         }
         {   /* the jumps whose correction reaches into the block, by the phase they lie at: cycle c's restart, then its k others */
             const float lo = t0 - 7.f * dt, hi = t0 + ((float)SY_BLOCK + 1.5f) * dt;
@@ -1913,22 +1908,39 @@ static SY_HOT __attribute__((noinline)) void hs_sync(sy_voice_t *v, const sy_vbl
                 for (; e <= k; e++) {
                     const float x = (float)c + (float)e * iR, tau = (x - t0) * idt - 1.f;
                     const float sa = ((c + e) & 1 ? -1.f : 1.f) * (float)s1;
-                    const float a = g * (e ? wg + sg * sa : wg * h + (k & 1 ? 0.f : sg * sa));
-                    int a0, a1;
+                    const float a = g * (e ? wg + sg * sa : wg * h + (k & 1 ? 0.f : sg * sa)), ab = a * bk;
+                    float y, f;
+                    int p;
                     if (x >= hi) goto done;
-                    a0 = (int)(tau + 6.5f) - 7; if (a0 < 0) a0 = 0;      /* (from 1.5 before) */
-                    a1 = (int)(tau + 17.f) - 8; if (a1 > SY_BLOCK) a1 = SY_BLOCK;
-                    for (i = a0; i < a1; i++) out[i] += a * hs_ctau(((float)i - tau) * 16.f + 24.f, bk);
+                    i = (int)(tau + 14.5f) - 15; if (i < 0) i = 0;       /* (from 1.5 before) */
+                    y = ((float)i - tau) * 16.f + 24.f;
+                    if (y < 0.f) { y += 16.f; i++; }
+                    p = (int)y; f = y - (float)p;
+                    {
+                        float *r = out + i;
+                        const float *const end = out + SY_BLOCK;
+                        float dd = y - 24.f;
+                        for (; dd < 16.f && r < end; dd += 16.f, r++) if (dd > -16.f) {   /* (the 2-point polyBLEP) */
+                            const float ww = 1.f - sy_absf(dd) * (1.f / 16.f);
+                            *r += dd < 0.f ? a * ww * ww : -a * ww * ww;
+                        }
+                        for (r = out + i; p < BLEPX_N - 1 && r < end; p += 16, r++) *r += ab * (BLEPX[p] + f * (BLEPX[p + 1] - BLEPX[p]));
+                    }
                 }
             }
 done:;
         }
-        v->hs_ph[o][j] = ph;
+        v->hs_ph[o][j] = p0 + inc * (uint32_t)SY_BLOCK;
         v->hs_par[o] = (uint16_t)((v->hs_par[o] & ~(1u << j)) | (s0 > 0 ? 1u << j : 0u));
-    }
-    {
-        const float ga = b->hs[o].a[n - 1] * wg * (-1.f / 134217728.f), gs = b->hs[o].a[n - 1] * sg;
-        for (i = 0; i < SY_BLOCK; i++) out[i] += ga * (float)w[i] + gs * (float)u[i];
+        if (j == n - 1 || j == n - 2) { /* (the newest saw has a level of its own: the others' sum out first) */
+            const float ga = g * wg * (-1.f / 134217728.f), gs = g * sg;
+            for (i = 0; i < SY_BLOCK; i++) {
+                acc += st + w[i]; sn += u[i];
+                out[i] += ga * (float)(int32_t)(acc >> 4) + gs * (float)sn;
+                w[i] = 0; u[i] = 0;
+            }
+            acc = st = 0; sn = 0;
+        }
     }
 }
 static SY_HOT __attribute__((noinline)) void hs_run(sy_voice_t *v, const sy_vblk_t *b, int o, float *out)

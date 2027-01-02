@@ -59,7 +59,12 @@ void sy_ti_wt_clear(void);
 #define SY_WF_AT(l) (512 - (512 >> (l)) + (l))
 #define SY_WT_FR 516                    /* a table oscillator's second frame, behind its first */
 #define SY_WT_FL 1528
-#define SY_WF_ED(tab, q) ((uint8_t *)((tab) + 1032 + 80 * (q)))   /* a frame's jumps, behind the two frames: a byte for each of
+/* (1.0.30) the grains' and formants' frames (shp 2): the same harmonics a level, on 256, 128, 64, 64, 64, 16, 16 points and with the
+ * reference's loss an octave (MEASURED, lv; sy_waves.c wg_gain); 127, 64, 32, 16, 8, 4, 1 harmonics */
+#define SY_WG_N(l) ((l) ? (l) == 1 ? 128 : (l) <= 4 ? 64 : 16 : 256)
+#define SY_WG_AT(l) ((l) ? (l) == 1 ? 257 : (l) <= 4 ? 256 + 65 * (l) : 581 + 17 * ((l) - 5) : 0)
+#define SY_WT_FS(shp) ((shp) == 2 ? 684 : SY_WT_FR)   /* (the second frame's place; the jumps behind both) */
+#define SY_WF_ED(tab, q, shp) ((uint8_t *)((tab) + 2 * SY_WT_FS(shp) + 80 * (q)))   /* a frame's jumps, behind the two frames: a byte for each of
                                          * its 256 steps, 0 none, else which: then, a jump k of up to 6 (from 1), two floats at
                                          * 256 + 8 k: where in the step, how high (sy_waves.c, sy_voice.c gr_rd) */
 #define SY_WAVE_LEVELS 7                /* band-limited levels: 64, 32, 16, 8, 4, 2, 1 harmonics */
@@ -114,7 +119,7 @@ typedef struct {
 #endif
 #ifdef SY_TI_WTL
     int16_t fr[2];                      /* (hi 2) the two frames in it, -1 none; id is -1 then */
-    uint8_t shp;                        /* 1: made with their jumps sharp (for the grains; synth.h SY_WF_ED) */
+    uint8_t shp;                        /* 1, 2: made with their jumps sharp (1 the Wave PWM, 2 the grains; SY_WF_ED, SY_WG_N) */
 #endif
 } sy_wtab_t;
 
@@ -254,7 +259,7 @@ typedef struct { float ph, r, t, n; } sy_dw_t;   /* (a detune wander: sy_synth's
  * its start and gate as SY_ARP_EV's and its velocity less 100. MEASURED (tools/titest arp2_tests.py, black box): a step's
  * length is its share (its byte / 127; 127 legato) of the time to the next step that is on, 24 gate quarters a step; a
  * note's velocity is the key's + the step's - 100 (keys 100 and 50 against steps 127 .. 16) */
-typedef struct { uint8_t loop, n, ev[32][2]; int8_t dv[32]; } sy_arp_u_t;
+typedef struct { uint8_t loop, n, ev[32][2]; int8_t dv[32]; uint16_t gl[32]; } sy_arp_u_t;   /* (gl, 1.0.30: a step's gate in place of ev[1] - 1, past 252 too; 0 none) */
 #ifndef UPEND_N                          /* the notes that may wait for voices to fade (InfeKTIr 1.0.29: 8, a fifth note of a
                                          * chord was left out) */
 #ifdef INFEKTIR
@@ -323,6 +328,7 @@ typedef struct sy_synth {
     uint8_t sl_now;                     /* (the note being started is one) */
     const sy_arp_u_t *arp_u;            /* (InfeKTIr 1.0.27) pattern 0's steps (the user pattern), or 0: eighths; its
                                          * maker's (app.c), read at each block */
+    float arp_src;                      /* (InfeKTIr 1.0.30) the matrix's source 28, Arp Input: mode 7's last step (arp7_step) */
     int arp_dv;                         /* the step's velocity - 100, added to the key's */
     int arp_k;                          /* patterns: the next note */
     float arp_lt;                       /* seconds since the arp (re)started (the clocked LFOs' phase) */
@@ -417,6 +423,7 @@ typedef struct sy_synth {
 #endif
     sy_wtab_t wt[3];                    /* waves of osc 1, 2, 3 */
 #ifdef SY_TI_WTL
+    uint8_t wtl_z[2];                   /* (1.0.30) the matrix holds the oscillator's table under 0: table 0 */
     int16_t wtl_req[2][2];              /* (SY_TI_WTL) the frames asked for, of osc 1's pair and osc 2's: a wave, 0 none */
     uint8_t wtl_alt;
 #endif

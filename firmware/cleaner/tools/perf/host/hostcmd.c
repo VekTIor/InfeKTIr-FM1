@@ -5285,7 +5285,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     if (!strcmp(cmd, "pset")) {          /* patch byte a to b, as an edit through the parameter path (part A's) */
         shadow[atoi(a) & 255] = (uint8_t)atoi(b);
 #ifdef HYB_MULTI
-        ev_put(EV_PARAM_A, (uint32_t)atoi(a) & 255u, (uint32_t)atoi(b));
+        ev_put(ed_part ? EV_PARAM_B : EV_PARAM_A, (uint32_t)atoi(a) & 255u, (uint32_t)atoi(b));   /* (the edited part's) */
 #else
         ev_put(EV_PARAM, (uint32_t)atoi(a) & 255u, (uint32_t)atoi(b));
 #endif

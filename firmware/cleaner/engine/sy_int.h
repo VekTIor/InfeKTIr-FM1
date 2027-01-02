@@ -301,6 +301,7 @@ int sy_rom_table(int t, int *n);        /* (1.0.29) one of the image's 100 table
 int sy_rom_which(int id);
 float sy_wave_dc(int t);                /* table t's constant, a sine's peak 1 */
 void sy_waves_job(sy_wtab_t *w, int q, const void *owner, int id);   /* (its frame q) */
+void sy_waves_job_c(sy_wtab_t *w, const void *owner, int id);   /* (a classic wave) */
 int sy_waves_job_step(void);
 int sy_waves_job_owner(const void *owner);
 int sy_waves_job_busy(void);
@@ -334,6 +335,9 @@ void sy_fx_snap(const sy_synth *s);     /* part B at rest (sy_fx.c, synth.c rend
 int sy_fx_still(const sy_synth *s, const float *ol, const float *or_, const float *bl, const float *br);
 int sy_fx_buf_still(const sy_synth *s);
 void sy_fx_quiet(sy_synth *s, int sp, float *l, float *r);
+int sy_ti_mx_live(void);                /* (InfeKTIr 1.0.30, sy_fx.c SY_TI_MXB) part B into the tape delay and the reverb */
+void sy_ti_mx_init(const sy_synth *a, const sy_synth *b);
+void sy_ti_mx_off(void);
 #endif
 
 #ifdef HYB_FAST_VOICE                   /* INAUDIBLE, off by default (sy_voice.c): the voices' sine from a table */
@@ -359,7 +363,7 @@ extern const float SY_DIST5_G[128], SY_DIST5_L[128];
 /* the arpeggiator's patterns 1-61 (sy_arp_tab.c) */
 #define SY_ARP_MAX 42
 #define SY_ARP_NP 63
-extern const uint8_t SY_ARP_N[SY_ARP_NP];
+extern const uint8_t SY_ARP_N[SY_ARP_NP], SY_ARP_VEL[];
 extern const uint8_t SY_ARP_EV[SY_ARP_NP][SY_ARP_MAX][2];
 
 #ifdef SY_CTL_RAM

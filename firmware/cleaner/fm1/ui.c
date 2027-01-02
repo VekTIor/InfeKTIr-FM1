@@ -263,7 +263,7 @@ static const char *const EN_LFOSH[] = {"SINE", "TRI", "SAW", "SQUARE", "S&H", "S
 static const char *const EN_DLYMODE[] = {"OFF", "DELAY", "REVERB", "REV+FB 1", "REV+FB 2", "2:1", "4:3", "4:1", "8:7",
     "SYNC 1+1", "SYNC 2+1", "SYNC 3+1", "SYNC 4+1", "SYNC 5+1", "SYNC 2+3", "SYNC 2+5", "SYNC 3+2", "SYNC 3+3",
     "SYNC 3+4", "SYNC 3+5", "SYNC 4+3", "SYNC 4+5", "SYNC 5+2", "SYNC 5+3", "SYNC 5+4", "SYNC 5+5", 0};   /* (26+: as 1) */
-static const char *const EN_ARP[] = {"OFF", "UP", "DOWN", "UP/DOWN", "PLAYED", "RANDOM", "CHORD", 0};
+static const char *const EN_ARP[] = {"OFF", "UP", "DOWN", "UP/DOWN", "PLAYED", "RANDOM", "CHORD", "TO MATRIX", 0};
 static const char *const EN_FILT[] = {"LP", "HP", "BP", "BS", "MUTE", "ANALOG 2", "BYPASS", "ANALOG 4", 0};
 static const char *const EN_SAT[] = {"OFF", "LIGHT", "SOFT", "MIDDLE", "HARD", "DIGITAL", "SHAPER", "RECTIFY",
     "BIT RED", "RATE RED", "RATE+FLW", "LOWPASS", "LP+FLW", "HIGHPASS", "HP+FLW", 0};
@@ -273,7 +273,7 @@ static const char *const EN_MXSRC[] = {"OFF", "BEND", "PRESSURE", "CC 1", "CC 2"
     "CC 9", "CC 11", "CC 12", "CC 13", "CC 14", "CC 15", "CC 16", "CC 64", "CC 65", "CC 66", "AMP ENV", "FILT ENV",
     "LFO 1", "LFO 2", "LFO 3", "VELOCITY", "VELO 2", "KEYFLW", "CONST",
 #ifdef UI_TIP
-    "--", "L1 UNI", "L2 UNI", "L3 UNI", "CONST 1", "CONST 10", "--", "--", "--", "--", "ENV 3", "ENV 4",   /* (docs/s3-port.md) */
+    "ARP", "L1 UNI", "L2 UNI", "L3 UNI", "CONST 1", "CONST 10", "--", "--", "--", "--", "ENV 3", "ENV 4",   /* (docs/s3-port.md) */
 #endif
     0};   /* (25: as 24; 27: a constant, measured) */
 static const char *const EN_MXDST[] = {"OFF", "VOLUME", "VOLUME 2", "PAN", "TRANSP", "PORTA", "O1 SHAPE", "O1 PW",
@@ -728,7 +728,15 @@ static int p_ofa(const u_param_t *p)     /* (1.19.55) a knob of part A's delay /
 {
     const uint32_t b = P_BYTE0(p);
 #ifdef UI_TIP
-    if (p->x) return p->byte <= TV_CHT;  /* (the TI's effects run on part A; the envelopes, the models, the mix each part's) */
+    if (p->x) {                          /* (1.0.30: the filter bank, the character each part's; the tape delay and the reverb are
+                                          * one each: part A's settings while its own is on, else the other's; type and send each
+                                          * part's own) */
+        const uint8_t *a = ed_part ? shadow_o : shadow;
+        const uint32_t t = p->byte;
+        if (t > TV_RVS && t <= TV_RVF) return (a[PB_(62)] >> 1 & 3u) != 0u;
+        if (t > TV_TPS && t <= TV_TPQ) return (a[PB_(62)] & 64u) && (a[PB_(20)] & 3u) && a[116];
+        return 0;
+    }
 #endif
     return p->label && (b >= 256u || b == 112u || (b >= 114u && b <= 119u) || b == PB_(20));
 }

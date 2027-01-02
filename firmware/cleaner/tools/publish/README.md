@@ -28,17 +28,19 @@ songs.
 **Effects**
 - Delay or tape delay, with a reverb beside it
 - Distortion, character, chorus (also Hyper, Air, Vibrato and Rotary), phaser and EQ
+- On both parts; the tape delay and the reverb are shared, with a send for each
 
 **Playing**
 - Two parts: one sound, two layered, split over the keys, or each on its own MIDI channel
-- Arpeggiator with the TI's patterns, and one that takes its rhythm from the sequencer
+- Arpeggiator with the TI's patterns, and one that takes its rhythm from the patch or the sequencer; the rhythm can also
+  move the sound
 - Sequencer: play the keys and every note is the next step, each with its own velocity, length and slide
 - Songs: patterns after each other for both parts, with repeats, tempo, patches and volumes, and settings per row that
   change the sound while the song plays
 - A home screen with the patch, its type, the levels of both parts and four knobs at hand
 
 **Your patches**
-- Import `.syx` and `.mid` files of Virus TI singles in the browser. Their TI settings go along
+- Import `.syx` and `.mid` files of Virus TI singles in the browser. Their TI settings go along, the arpeggio too
 - Move, rename, save and export patches on the site
 
 ## What is in it
@@ -59,8 +61,7 @@ songs.
 - Drums
 - Vocoder and audio input
 - Factory patches
-- The TI effects on part B: the FM-1 has room for them on part A only
-- For now: the arpeggiator settings of imported TI patches
+- The comb filter on part B: the FM-1 has room for one
 
 Both oscillators can play a wavetable, with up to 48 waves a table. Some TI settings are only close; the site marks those
 patches.
@@ -97,7 +98,7 @@ in `downloads/` as built), then:
         --lang en --brand infektir --demo ../../fm1/web/emu/live_demo.json      # the installer page
     cd firmware/cleaner/fm1 && sh build_live.sh live.html  # the Live tab's page (emcc, or pip install ziglang)
 
-The package's identity is `FM-1_2005` followed by the version (@VERSION@: `FM-1_2005010029`).
+The package's identity is `FM-1_2005` followed by the version (@VERSION@: `FM-1_2005010030`).
 `fm1/build_s3.sh` builds the browser variant with the memory budget of an ESP32-S3 (the full wavetable oscillator and
 the float reverb). `tools/publish/make_publish.sh` puts this repository's files together.
 
